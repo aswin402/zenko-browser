@@ -14,20 +14,22 @@
 #![cfg(target_os = "linux")]
 
 use crate::chrome::{
-    ChromeHandles, SidebarBookmarksCallbacks, apply_theme_css, attach_minimal_chrome,
-    build_webkit_scrollbar_user_css, focus_url_bar, hide_find_bar, hide_sidebar_bm_folder_bar,
-    hide_vault_prompt, is_find_bar_visible, is_sidebar_bm_folder_bar_visible, is_sidebar_visible,
-    is_vault_bar_visible, make_clean_tab_title, normalize_human_url_input_with_engine,
-    refresh_url_autocomplete, set_sidebar_bookmarks_mode, set_sidebar_visible, set_widget_name,
-    show_find_bar, show_sidebar_bm_folder_bar, show_vault_prompt, sync_sidebar_bookmarks_tree,
-    sync_sidebar_tabs, toggle_sidebar, update_bookmark_star, update_download_pill,
-    update_header_progress, update_header_title,
+    ChromeHandles, SidebarBookmarksCallbacks, apply_chrome_icons, apply_theme_css_with_font,
+    attach_minimal_chrome, build_webkit_scrollbar_user_css, focus_url_bar, hide_find_bar,
+    hide_sidebar_bm_folder_bar, hide_vault_prompt, is_find_bar_visible,
+    is_sidebar_bm_folder_bar_visible, is_sidebar_visible, is_vault_bar_visible,
+    make_clean_tab_title, normalize_human_url_input_with_engine, refresh_url_autocomplete,
+    set_sidebar_bookmarks_mode, set_sidebar_visible, set_widget_name, show_find_bar,
+    show_sidebar_bm_folder_bar, show_vault_prompt, sync_sidebar_bookmarks_tree, sync_sidebar_tabs,
+    toggle_sidebar, update_bookmark_star_with_style, update_download_pill, update_header_progress,
+    update_header_title,
 };
+use crate::icons::{ChromeIcon, IconPackStyle, icon_inner_svg};
 use crate::internal_pages::{
     build_bookmarks_state_payload, build_settings_state_payload, render_bookmarks_page_html,
     render_settings_page_html, safe_json_for_script,
 };
-use crate::start_page::{collect_url_autocomplete_entries, render_start_page_html};
+use crate::start_page::{collect_url_autocomplete_entries, render_start_page_html_with_style};
 use crate::content_filter::{
     create_filter_store, headless_asset_filter_spec, load_or_compile_filter_async,
     tracker_filter_spec,
@@ -108,6 +110,8 @@ pub struct SidecarLaunchConfig {
     pub save_history: bool,
     pub restore_session: bool,
     pub debug_logging: bool,
+    pub font_preset: String,
+    pub icon_pack: String,
     pub theme: BrowserThemeColors,
 }
 
@@ -190,6 +194,9 @@ struct EngineState {
     sidebar_bm_query: String,
     sidebar_bm_expanded: HashSet<String>,
     sidebar_bm_renaming_cat: Option<String>,
+    font_preset: String,
+    icon_pack: String,
+    active_bookmarked: bool,
     theme: BrowserThemeColors,
     overlay_config_json: Option<String>,
     devtools_open: bool,
@@ -347,7 +354,14 @@ fn toggle_active_tab_bookmark(state: &mut EngineState) {
     {
         let _ = write_owner_only_atomic(&path, &bytes);
     }
-    update_bookmark_star(&state.api, &state.chrome, now_bookmarked);
+    state.active_bookmarked = now_bookmarked;
+    update_bookmark_star_with_style(
+        &state.api,
+        &state.chrome,
+        &state.theme,
+        &state.icon_pack,
+        now_bookmarked,
+    );
     state.refresh_autocomplete();
     state.sync_sidebar_bookmarks_tree_ui();
     send_json_event(json!({
@@ -392,6 +406,17 @@ fn on_chrome_nav_action(action: &'static str) {
             "toggle_sidebar" => {
                 toggle_sidebar(&state.api, &state.chrome);
                 state.sync_tab_bar_visibility();
+                return;
+            }
+            "takeover_sync" => {
+                apply_chrome_icons(
+                    &state.api,
+                    &state.chrome,
+                    &state.theme,
+                    &state.icon_pack,
+                    state.active_bookmarked,
+                    state.sidebar_bookmarks_open,
+                );
                 return;
             }
             "home" => {
@@ -726,10 +751,14 @@ fn on_sidebar_bm_delete_item(bm_id: &str) {
         let _ = delete_bookmark_item(&state.data_dir, bm_id);
         if let Some(view) = state.active_view() {
             let (url, _) = state.tab_url_and_title(view);
-            update_bookmark_star(
+            let bm = is_url_bookmarked(&state.data_dir, &url);
+            state.active_bookmarked = bm;
+            update_bookmark_star_with_style(
                 &state.api,
                 &state.chrome,
-                is_url_bookmarked(&state.data_dir, &url),
+                &state.theme,
+                &state.icon_pack,
+                bm,
             );
         }
         state.refresh_autocomplete();
@@ -1050,10 +1079,14 @@ extern "C" fn on_view_title_changed(view: *mut c_void, _pspec: *mut c_void, _use
             if state.last_header_key != header_key {
                 state.last_header_key = header_key;
                 update_header_title(&state.api, &state.chrome, &title, &url);
-                update_bookmark_star(
+                let bm = is_url_bookmarked(&state.data_dir, &url);
+                state.active_bookmarked = bm;
+                update_bookmark_star_with_style(
                     &state.api,
                     &state.chrome,
-                    is_url_bookmarked(&state.data_dir, &url),
+                    &state.theme,
+                    &state.icon_pack,
+                    bm,
                 );
             }
         }
@@ -1998,11 +2031,23 @@ extern "C" fn on_internal_script_message(
                     bcfg.debug_logging = v;
                     state.debug_logging = v;
                 }
-                if let Some(theme_val) = patch.get("theme")
-                    && let Ok(next_theme) = serde_json::from_value::<BrowserThemeColors>(theme_val.clone())
+                if let Some(fp) = patch.get("font_preset").and_then(Value::as_str)
+                    && !fp.trim().is_empty()
                 {
-                    state.apply_live_theme(next_theme);
+                    bcfg.font_preset = fp.trim().to_ascii_lowercase();
+                    state.font_preset = bcfg.font_preset.clone();
                 }
+                if let Some(ip) = patch.get("icon_pack").and_then(Value::as_str)
+                    && !ip.trim().is_empty()
+                {
+                    bcfg.icon_pack = ip.trim().to_ascii_lowercase();
+                    state.icon_pack = bcfg.icon_pack.clone();
+                }
+                let next_theme = patch
+                    .get("theme")
+                    .and_then(|v| serde_json::from_value::<BrowserThemeColors>(v.clone()).ok())
+                    .unwrap_or_else(|| state.theme.clone());
+                state.apply_live_theme(next_theme);
 
                 let toast = match save_standalone_browser_settings(&cfg_path, bcfg, &state.theme) {
                     Ok(()) => "Settings saved",
@@ -2196,6 +2241,8 @@ fn create_container_window(
     no_focus_steal: bool,
     steal_focus: bool,
     theme: &BrowserThemeColors,
+    font_preset: &str,
+    icon_pack: &str,
 ) -> (*mut c_void, ChromeHandles, c_ulong) {
     if gui {
         crate::chrome::install_xdg_app_icon_and_desktop();
@@ -2227,6 +2274,8 @@ fn create_container_window(
                 api,
                 window,
                 theme,
+                font_preset,
+                icon_pack,
                 send_json_event,
                 on_chrome_nav_action,
                 on_chrome_url_submit,
@@ -2275,6 +2324,8 @@ impl EngineState {
                 loaded.browser.block_trackers = self.block_trackers;
                 loaded.browser.mute_audio_in_gui = self.mute_audio;
                 loaded.browser.no_focus_steal = self.no_focus_steal;
+                loaded.browser.font_preset = self.font_preset.clone();
+                loaded.browser.icon_pack = self.icon_pack.clone();
                 (
                     render_settings_page_html(
                         &self.data_dir,
@@ -2286,7 +2337,13 @@ impl EngineState {
                 )
             }
             _ => (
-                render_start_page_html(&self.data_dir, &self.theme, &self.search_engine),
+                render_start_page_html_with_style(
+                    &self.data_dir,
+                    &self.theme,
+                    &self.search_engine,
+                    &self.font_preset,
+                    &self.icon_pack,
+                ),
                 ZBROWSER_START_PAGE_URI,
             ),
         };
@@ -2370,7 +2427,15 @@ impl EngineState {
     }
 
     fn apply_live_theme(&mut self, theme: BrowserThemeColors) {
-        apply_theme_css(&self.api, self.chrome.css_provider, &theme);
+        apply_theme_css_with_font(&self.api, self.chrome.css_provider, &theme, &self.font_preset);
+        apply_chrome_icons(
+            &self.api,
+            &self.chrome,
+            &theme,
+            &self.icon_pack,
+            self.active_bookmarked,
+            self.sidebar_bookmarks_open,
+        );
         unsafe {
             apply_scrollbar_user_stylesheet(&self.api, self.user_content, &theme);
         }
@@ -2378,7 +2443,9 @@ impl EngineState {
             true => "light",
             false => "dark",
         };
-        let css_sync = json!({
+        let font = zenko_browser_core::find_font_preset(&self.font_preset);
+        let ip_style = IconPackStyle::parse(&self.icon_pack);
+        let appearance_sync = json!({
             "bg": theme.bg,
             "surface": theme.surface,
             "border": theme.border,
@@ -2386,9 +2453,23 @@ impl EngineState {
             "muted": theme.muted,
             "accent": theme.accent,
             "scheme": scheme,
+            "font_ui": font.css_stack,
+            "font_display": font.display_stack,
+            "font_mono": font.mono_stack,
+            "font_tracking": font.letter_spacing,
+            "icon_pack": self.icon_pack,
+            "icon_sw": ip_style.stroke_width(),
+            "icon_cap": ip_style.linecap(),
+            "icon_join": ip_style.linejoin(),
+            "icon_anim": ip_style.is_animated(),
+            "icons": {
+                "search": icon_inner_svg(ip_style, ChromeIcon::Search),
+                "forward": icon_inner_svg(ip_style, ChromeIcon::Forward),
+                "plus": icon_inner_svg(ip_style, ChromeIcon::Plus),
+            },
         });
         let css_expr = format!(
-            "(() => {{ const t = {css_sync}; const r = document.documentElement.style; r.colorScheme = t.scheme; r.setProperty('--bg', t.bg); r.setProperty('--surface', t.surface); r.setProperty('--border', t.border); r.setProperty('--text', t.text); r.setProperty('--muted', t.muted); r.setProperty('--accent', t.accent); }})()"
+            "(() => {{ const t = {appearance_sync}; if (window.__zenkoApplyAppearance) {{ window.__zenkoApplyAppearance(t); return; }} const r = document.documentElement.style; r.colorScheme = t.scheme; r.setProperty('--bg', t.bg); r.setProperty('--surface', t.surface); r.setProperty('--border', t.border); r.setProperty('--text', t.text); r.setProperty('--muted', t.muted); r.setProperty('--accent', t.accent); if (t.font_ui) r.setProperty('--font-ui', t.font_ui); if (t.font_display) r.setProperty('--font-display', t.font_display); if (t.font_mono) r.setProperty('--font-mono', t.font_mono); if (t.font_tracking) r.setProperty('--font-tracking', t.font_tracking); }})()"
         );
         for tab in &self.tabs {
             apply_webview_background(&self.api, tab.view, &theme);
@@ -2713,6 +2794,14 @@ impl EngineState {
             self.sidebar_bm_renaming_cat = None;
         }
         set_sidebar_bookmarks_mode(&self.api, &self.chrome, open);
+        apply_chrome_icons(
+            &self.api,
+            &self.chrome,
+            &self.theme,
+            &self.icon_pack,
+            self.active_bookmarked,
+            open,
+        );
         if open {
             self.sync_sidebar_bookmarks_tree_ui();
         }
@@ -2742,7 +2831,14 @@ impl EngineState {
         }
         if upsert_bookmark_item(&self.data_dir, trimmed, &title, category, Vec::new()).is_ok() {
             self.sidebar_bm_expanded.insert(category.trim().to_string());
-            update_bookmark_star(&self.api, &self.chrome, true);
+            self.active_bookmarked = true;
+            update_bookmark_star_with_style(
+                &self.api,
+                &self.chrome,
+                &self.theme,
+                &self.icon_pack,
+                true,
+            );
             self.refresh_autocomplete();
             self.sync_sidebar_bookmarks_tree_ui();
         }
@@ -2805,10 +2901,14 @@ impl EngineState {
         if let Some(view) = self.active_view() {
             let (url, title) = self.tab_url_and_title(view);
             update_header_title(&self.api, &self.chrome, &title, &url);
-            update_bookmark_star(
+            let bm = is_url_bookmarked(&self.data_dir, &url);
+            self.active_bookmarked = bm;
+            update_bookmark_star_with_style(
                 &self.api,
                 &self.chrome,
-                is_url_bookmarked(&self.data_dir, &url),
+                &self.theme,
+                &self.icon_pack,
+                bm,
             );
         }
         self.sync_sidebar_tabs_ui();
@@ -2972,6 +3072,8 @@ impl EngineState {
                 self.no_focus_steal,
                 steal_focus,
                 &self.theme,
+                &self.font_preset,
+                &self.icon_pack,
             );
 
             if let Some(set_req) = self.api.gtk_widget_set_size_request {
@@ -4359,19 +4461,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
         }
         "set_theme" => {
             if let Ok(theme) = serde_json::from_value::<BrowserThemeColors>(params) {
-                apply_theme_css(&state.api, state.chrome.css_provider, &theme);
-                unsafe {
-                    apply_scrollbar_user_stylesheet(&state.api, state.user_content, &theme);
-                }
-                for tab in &state.tabs {
-                    apply_webview_background(&state.api, tab.view, &theme);
-                    if !tab.ephemeral_ucm.is_null() {
-                        unsafe {
-                            apply_scrollbar_user_stylesheet(&state.api, tab.ephemeral_ucm, &theme);
-                        }
-                    }
-                }
-                state.theme = theme;
+                state.apply_live_theme(theme);
                 send_response(RpcResponse::ok(id, json!({ "ok": true })));
             } else {
                 send_response(RpcResponse::err(id, "invalid theme payload"));
@@ -5097,6 +5187,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             cfg.no_focus_steal,
             false,
             &cfg.theme,
+            &cfg.font_preset,
+            &cfg.icon_pack,
         );
 
         let notebook = (api.gtk_notebook_new)();
@@ -5193,6 +5285,9 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         sidebar_bm_query: String::new(),
         sidebar_bm_expanded: HashSet::from([String::new()]),
         sidebar_bm_renaming_cat: None,
+        font_preset: cfg.font_preset,
+        icon_pack: cfg.icon_pack,
+        active_bookmarked: false,
         theme: cfg.theme,
         overlay_config_json: None,
         devtools_open: false,

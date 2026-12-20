@@ -5,13 +5,15 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::icons::{ChromeIcon, IconPackStyle, ZENKO_ICON_MOTION_CSS, render_web_icon_svg};
 use crate::internal_pages::safe_json_for_script;
 use std::collections::HashSet;
 use std::path::Path;
 use zenko_browser_core::{
     BrowserBookmark, BrowserHistoryEntry, BrowserThemeColors, ZBROWSER_APP_NAME,
-    ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_HISTORY_FILENAME, ZBROWSER_SEARCH_BANGS,
-    ZBROWSER_URL_AUTOCOMPLETE_MAX, find_browser_search_engine, load_pinned_shortcuts,
+    ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_DEFAULT_FONT_PRESET, ZBROWSER_DEFAULT_ICON_PACK,
+    ZBROWSER_HISTORY_FILENAME, ZBROWSER_SEARCH_BANGS, ZBROWSER_URL_AUTOCOMPLETE_MAX,
+    find_browser_search_engine, find_font_preset, load_pinned_shortcuts,
 };
 
 fn escape_html(raw: &str) -> String {
@@ -127,6 +129,22 @@ pub fn render_start_page_html(
     theme: &BrowserThemeColors,
     search_engine_id: &str,
 ) -> String {
+    render_start_page_html_with_style(
+        data_dir,
+        theme,
+        search_engine_id,
+        ZBROWSER_DEFAULT_FONT_PRESET,
+        ZBROWSER_DEFAULT_ICON_PACK,
+    )
+}
+
+pub fn render_start_page_html_with_style(
+    data_dir: &Path,
+    theme: &BrowserThemeColors,
+    search_engine_id: &str,
+    font_preset_id: &str,
+    icon_pack_id: &str,
+) -> String {
     let bg = sanitize_css_token(&theme.bg, "#0a0a0b");
     let surface = sanitize_css_token(&theme.surface, "#141417");
     let border = sanitize_css_token(&theme.border, "#26262b");
@@ -137,6 +155,15 @@ pub fn render_start_page_html(
         true => "light",
         false => "dark",
     };
+    let font = find_font_preset(font_preset_id);
+    let icon_anim = match IconPackStyle::parse(icon_pack_id).is_animated() {
+        true => "true",
+        false => "false",
+    };
+    let search_svg = render_web_icon_svg(icon_pack_id, ChromeIcon::Search, "search-ico");
+    let forward_svg = render_web_icon_svg(icon_pack_id, ChromeIcon::Forward, "");
+    let plus_svg_json =
+        safe_json_for_script(&serde_json::json!(render_web_icon_svg(icon_pack_id, ChromeIcon::Plus, "")));
 
     let eng = find_browser_search_engine(search_engine_id);
     let shortcuts = load_pinned_shortcuts(data_dir);
@@ -163,7 +190,7 @@ pub fn render_start_page_html(
 
     format!(
         r#"<!doctype html>
-<html lang="en">
+<html lang="en" data-icon-anim="{icon_anim}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -177,6 +204,10 @@ pub fn render_start_page_html(
   --text: {text};
   --muted: {muted};
   --accent: {accent};
+  --font-ui: {font_ui};
+  --font-display: {font_display};
+  --font-mono: {font_mono};
+  --font-tracking: {font_tracking};
   --raised: color-mix(in srgb, var(--text) 7%, var(--surface));
   --rule: color-mix(in srgb, var(--border) 78%, transparent);
   --ctrl-border: color-mix(in srgb, var(--text) 16%, var(--surface));
@@ -186,10 +217,14 @@ html, body {{
   min-height: 100%;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: var(--font-tracking);
   -webkit-font-smoothing: antialiased;
 }}
 button, input {{ font-family: inherit; }}
+{icon_motion_css}
 
 .canvas {{
   min-height: 100vh;
@@ -208,6 +243,7 @@ button, input {{ font-family: inherit; }}
   margin-bottom: 28px;
 }}
 .clock {{
+  font-family: var(--font-display);
   font-size: 32px;
   font-weight: 500;
   letter-spacing: -0.025em;
@@ -524,15 +560,11 @@ button, input {{ font-family: inherit; }}
 
   <section class="search-wrap" aria-label="Search">
     <form class="search" id="sf">
-      <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
-      </svg>
+      {search_svg}
       <span class="bang-badge" id="bb"></span>
       <input id="q" type="text" autofocus autocomplete="off" placeholder="Search with {eng_label} or enter address" aria-label="Search or enter address" />
       <button class="search-go" type="submit" aria-label="Search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>
-        </svg>
+        {forward_svg}
       </button>
     </form>
   </section>
@@ -554,6 +586,7 @@ button, input {{ font-family: inherit; }}
 <script>
 const DEFAULT_TPL = {default_tpl_json};
 const BANGS = {bang_map_json};
+let PLUS_SVG = {plus_svg_json};
 let SHORTCUTS = {shortcuts_json};
 let editingId = null;
 
@@ -615,7 +648,7 @@ setInterval(updateClock, 15000);
 function renderShortcuts() {{
   const editSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>';
   const delSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
-  const addSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+  const addSvg = PLUS_SVG;
 
   const tiles = (SHORTCUTS || []).map((sc) => {{
     const href = safeHref(sc.url);
@@ -767,12 +800,48 @@ document.getElementById('sf').addEventListener('submit', (e) => {{
   location.href = DEFAULT_TPL.replace('{{query}}', encodeURIComponent(raw));
 }});
 
+window.__zenkoApplyAppearance = (ap) => {{
+  if (!ap) return;
+  const r = document.documentElement.style;
+  if (ap.scheme) r.colorScheme = ap.scheme;
+  if (ap.bg) r.setProperty('--bg', ap.bg);
+  if (ap.surface) r.setProperty('--surface', ap.surface);
+  if (ap.border) r.setProperty('--border', ap.border);
+  if (ap.text) r.setProperty('--text', ap.text);
+  if (ap.muted) r.setProperty('--muted', ap.muted);
+  if (ap.accent) r.setProperty('--accent', ap.accent);
+  if (ap.font_ui) r.setProperty('--font-ui', ap.font_ui);
+  if (ap.font_display) r.setProperty('--font-display', ap.font_display);
+  if (ap.font_mono) r.setProperty('--font-mono', ap.font_mono);
+  if (ap.font_tracking) r.setProperty('--font-tracking', ap.font_tracking);
+  if (typeof ap.icon_anim === 'boolean') {{
+    document.documentElement.dataset.iconAnim = ap.icon_anim ? 'true' : 'false';
+  }}
+  if (ap.icons) {{
+    document.querySelectorAll('svg[data-zi]').forEach((svg) => {{
+      const k = svg.dataset.zi;
+      if (ap.icons[k]) svg.innerHTML = ap.icons[k];
+      if (ap.icon_sw) svg.setAttribute('stroke-width', ap.icon_sw);
+      if (ap.icon_cap) svg.setAttribute('stroke-linecap', ap.icon_cap);
+      if (ap.icon_join) svg.setAttribute('stroke-linejoin', ap.icon_join);
+    }});
+    if (ap.icons.plus) {{
+      PLUS_SVG = `<svg class="zi zi-anim-scale" data-zi="plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${{ap.icon_sw || '1.75'}}" stroke-linecap="${{ap.icon_cap || 'round'}}" stroke-linejoin="${{ap.icon_join || 'round'}}" aria-hidden="true">${{ap.icons.plus}}</svg>`;
+    }}
+  }}
+}};
+
 renderShortcuts();
 </script>
 </body>
 </html>"#,
         app_name = escape_html(ZBROWSER_APP_NAME),
         eng_label = escape_html(eng.label),
+        font_ui = font.css_stack,
+        font_display = font.display_stack,
+        font_mono = font.mono_stack,
+        font_tracking = font.letter_spacing,
+        icon_motion_css = ZENKO_ICON_MOTION_CSS,
     )
 }
 

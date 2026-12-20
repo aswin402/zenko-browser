@@ -2,6 +2,14 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.5] - 2026-12-21
+
+### Added
+- **Live Browser Typography System (14 Curated Font Presets):** Added `BrowserFontPreset`, `ZBROWSER_FONT_PRESETS`, and `find_font_preset` in [`crates/zenko-browser-core/src/registry.rs`](crates/zenko-browser-core/src/registry.rs) plus `font_preset` persistence in [`crates/zenko-browser-core/src/config.rs`](crates/zenko-browser-core/src/config.rs), spanning flagship company fonts (`Apple SF Pro`, `Samsung One UI`, `Google Sans`, `Segoe Fluent`), modern product sans (`Geist / Inter`, `Swiss Grotesk`, `Sora Neo`, `Poppins Studio`), luxury editorial pairings (`Instrument Luxury`, `Playfair Maison`, `Fraunces Atelier`), and developer monospaced fonts (`OpenMono` by Anomaly, `JetBrains Mono`, `IBM Plex Mono`).
+- **Multi-Pack Vector SVG Icon Engine (10 Curated Packs):** Added `BrowserIconPack` / `ZBROWSER_ICON_PACKS` in [`crates/zenko-browser-core/src/registry.rs`](crates/zenko-browser-core/src/registry.rs) and the pure-Rust 24×24 SVG icon engine [`crates/zenko-webkit/src/icons.rs`](crates/zenko-webkit/src/icons.rs) featuring `Lucide Animated`, `Hugeicons Animated`, `Rune Icons Duotone`, `Rune Icons Outline`, `BigBull UI`, `OpenMono Glyph`, `Apple SF Symbols`, `Samsung One UI`, `Luxury Hairline`, and `Phosphor Duotone` (with spring hover micro-animations for animated packs).
+- **Live GTK3 Chrome SVG Icons & Typography Sync:** Wired `gtk_button_set_image` + `gdk_pixbuf_loader` (`librsvg`) SVG rendering in [`crates/zenko-webkit/src/chrome.rs`](crates/zenko-webkit/src/chrome.rs) and [`crates/zenko-webkit/src/ffi.rs`](crates/zenko-webkit/src/ffi.rs), applying font families and pack-matched vector icons live across GTK3 topbar, left sidebar, `zenko://settings`, and `zenko://home` ([`crates/zenko-webkit/src/engine.rs`](crates/zenko-webkit/src/engine.rs), [`crates/zenko-webkit/src/start_page.rs`](crates/zenko-webkit/src/start_page.rs)).
+- **Appearance Typography & Icon Pack Pickers (`zenko://settings`):** Added filterable specimen-grid pickers for Typography (`Aa` cards rendered in each preset's real typeface) and Icon Packs (live 4-icon specimen cards with animated hover previews) to Settings → Appearance in [`crates/zenko-webkit/src/internal_pages.rs`](crates/zenko-webkit/src/internal_pages.rs).
+
 ## [0.1.4] - 2026-12-21
 
 ### Changed

@@ -964,6 +964,8 @@ pub const ZBROWSER_RESOURCE_POLICY_TEXT_ONLY_PATTERNS: &[&str] = &[
 ];
 pub const ZBROWSER_DEFAULT_CHROME_STYLE: &str = "minimal";
 pub const ZBROWSER_DEFAULT_WINDOW_CONTROLS: &str = "minimal_glyphs";
+pub const ZBROWSER_DEFAULT_FONT_PRESET: &str = "apple_sf";
+pub const ZBROWSER_DEFAULT_ICON_PACK: &str = "lucide_animated";
 pub const ZBROWSER_DEFAULT_BEAM_STYLE: &str = "md";
 pub const ZBROWSER_DEFAULT_BEAM_COLOR: &str = "theme_accent";
 pub const ZBROWSER_DEFAULT_BEAM_STRENGTH: f32 = 0.75;

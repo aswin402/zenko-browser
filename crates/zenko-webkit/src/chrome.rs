@@ -10,6 +10,7 @@ use crate::ffi::{
     GTK_ORIENTATION_VERTICAL, GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER,
     GTK_STYLE_PROVIDER_PRIORITY_USER, GtkTreeIter, PANGO_ELLIPSIZE_END, WebKitApi,
 };
+use crate::icons::{ChromeIcon, render_gtk_icon_svg};
 use libc::{c_int, c_void};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -17,12 +18,13 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use zenko_browser_core::{
     BrowserBookmark, BrowserThemeColors, ZBROWSER_APP_ID, ZBROWSER_APP_NAME,
-    ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_DESKTOP_BINARY, ZBROWSER_DESKTOP_CATEGORIES,
-    ZBROWSER_DESKTOP_COMMENT, ZBROWSER_DESKTOP_GENERIC_NAME, ZBROWSER_DESKTOP_MIME_TYPES,
-    ZBROWSER_SCROLLBAR_THUMB_MAX_PX, ZBROWSER_SCROLLBAR_THUMB_MIN_PX, ZBROWSER_SCROLLBAR_WIDTH_PX,
-    ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI,
-    ZBROWSER_URL_BAR_MAX_WIDTH_CHARS, ZBROWSER_URL_BAR_WIDTH_CHARS,
-    ZBROWSER_VIEWPORT_CORNER_RADIUS_PX, find_browser_bang, find_browser_search_engine,
+    ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_DEFAULT_FONT_PRESET, ZBROWSER_DEFAULT_ICON_PACK,
+    ZBROWSER_DESKTOP_BINARY, ZBROWSER_DESKTOP_CATEGORIES, ZBROWSER_DESKTOP_COMMENT,
+    ZBROWSER_DESKTOP_GENERIC_NAME, ZBROWSER_DESKTOP_MIME_TYPES, ZBROWSER_SCROLLBAR_THUMB_MAX_PX,
+    ZBROWSER_SCROLLBAR_THUMB_MIN_PX, ZBROWSER_SCROLLBAR_WIDTH_PX, ZBROWSER_SETTINGS_PAGE_URI,
+    ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI, ZBROWSER_URL_BAR_MAX_WIDTH_CHARS,
+    ZBROWSER_URL_BAR_WIDTH_CHARS, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX, find_browser_bang,
+    find_browser_search_engine, find_font_preset,
 };
 #[cfg(test)]
 use zenko_browser_core::ZBROWSER_DEFAULT_SEARCH_ENGINE;
@@ -419,8 +421,8 @@ where
     }))
 }
 
-/// Decodes the embedded PNG into a newly-referenced `GdkPixbuf*` (caller must `g_object_unref`).
-fn decode_embedded_icon_pixbuf(api: &WebKitApi) -> *mut c_void {
+/// Decodes raw image/SVG bytes into a newly-referenced `GdkPixbuf*` (caller must `g_object_unref`).
+fn decode_bytes_pixbuf(api: &WebKitApi, bytes: &[u8]) -> *mut c_void {
     let (Some(new_fn), Some(write_fn), Some(close_fn), Some(get_fn)) = (
         api.gdk_pixbuf_loader_new,
         api.gdk_pixbuf_loader_write,
@@ -435,12 +437,7 @@ fn decode_embedded_icon_pixbuf(api: &WebKitApi) -> *mut c_void {
             return ptr::null_mut();
         }
         let mut err: *mut crate::ffi::GError = ptr::null_mut();
-        let wrote = write_fn(
-            loader,
-            ZENKO_BROWSER_ICON_PNG.as_ptr(),
-            ZENKO_BROWSER_ICON_PNG.len(),
-            &mut err,
-        );
+        let wrote = write_fn(loader, bytes.as_ptr(), bytes.len(), &mut err);
         if !err.is_null() {
             let _ = api.take_gerror(err);
             err = ptr::null_mut();
@@ -462,6 +459,186 @@ fn decode_embedded_icon_pixbuf(api: &WebKitApi) -> *mut c_void {
         (api.g_object_unref)(loader);
         out
     }
+}
+
+/// Decodes the embedded PNG into a newly-referenced `GdkPixbuf*` (caller must `g_object_unref`).
+fn decode_embedded_icon_pixbuf(api: &WebKitApi) -> *mut c_void {
+    decode_bytes_pixbuf(api, ZENKO_BROWSER_ICON_PNG)
+}
+
+/// Renders an icon from the active vector pack onto a GTK3 button via `librsvg`/`GdkPixbuf`,
+/// falling back cleanly to `fallback_glyph` if SVG pixbuf decoding is unavailable.
+#[allow(clippy::too_many_arguments)]
+fn set_button_svg_icon(
+    api: &WebKitApi,
+    btn: *mut c_void,
+    pack_id: &str,
+    icon: ChromeIcon,
+    color_hex: &str,
+    bg_hex: &str,
+    size_px: u32,
+    fallback_glyph: &str,
+    text_label: Option<&str>,
+) {
+    if btn.is_null() {
+        return;
+    }
+    let svg = render_gtk_icon_svg(pack_id, icon, color_hex, bg_hex, size_px);
+    let pb = decode_bytes_pixbuf(api, svg.as_bytes());
+    if !pb.is_null()
+        && let (Some(img_new), Some(set_img)) = (api.gtk_image_new_from_pixbuf, api.gtk_button_set_image)
+    {
+        unsafe {
+            let img = img_new(pb);
+            (api.g_object_unref)(pb);
+            if !img.is_null() {
+                set_img(btn, img);
+                if let Some(always) = api.gtk_button_set_always_show_image {
+                    always(btn, 1);
+                }
+                if let Some(set_lbl) = api.gtk_button_set_label {
+                    let lbl = text_label.unwrap_or("");
+                    let c = WebKitApi::cstring(lbl);
+                    set_lbl(btn, c.as_ptr());
+                }
+                return;
+            }
+        }
+    } else if !pb.is_null() {
+        unsafe { (api.g_object_unref)(pb) };
+    }
+    if let Some(set_img) = api.gtk_button_set_image {
+        unsafe { set_img(btn, ptr::null_mut()) };
+    }
+    if let Some(set_lbl) = api.gtk_button_set_label {
+        let lbl = match text_label {
+            Some(t) if !t.is_empty() => format!("{fallback_glyph}{t}"),
+            _ => fallback_glyph.to_string(),
+        };
+        let c = WebKitApi::cstring(&lbl);
+        unsafe { set_lbl(btn, c.as_ptr()) };
+    }
+}
+
+/// Applies the active vector icon pack across every GTK3 topbar and left-sidebar button live.
+pub fn apply_chrome_icons(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    theme: &BrowserThemeColors,
+    icon_pack_id: &str,
+    bookmarked: bool,
+    bookmarks_panel_open: bool,
+) {
+    let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
+    let text = sanitize_css_color(&theme.text, "#f5f5f6");
+    let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
+    let accent = sanitize_css_color(&theme.accent, "#ea5829");
+    let nav_color = &muted;
+    let primary_color = &text;
+
+    set_button_svg_icon(api, handles.sidebar_toggle_btn, icon_pack_id, ChromeIcon::Sidebar, nav_color, &bg, 15, "◧", None);
+    set_button_svg_icon(api, handles.back_btn, icon_pack_id, ChromeIcon::Back, nav_color, &bg, 15, "‹", None);
+    set_button_svg_icon(api, handles.forward_btn, icon_pack_id, ChromeIcon::Forward, nav_color, &bg, 15, "›", None);
+    set_button_svg_icon(api, handles.reload_btn, icon_pack_id, ChromeIcon::Reload, nav_color, &bg, 14, "↻", None);
+    set_button_svg_icon(api, handles.new_tab_btn, icon_pack_id, ChromeIcon::Plus, nav_color, &bg, 15, "+", None);
+    set_button_svg_icon(
+        api,
+        handles.bookmark_btn,
+        icon_pack_id,
+        match bookmarked {
+            true => ChromeIcon::BookmarkFilled,
+            false => ChromeIcon::Bookmark,
+        },
+        match bookmarked {
+            true => &accent,
+            false => nav_color,
+        },
+        &bg,
+        14,
+        match bookmarked {
+            true => "★",
+            false => "☆",
+        },
+        None,
+    );
+    set_button_svg_icon(api, handles.devtools_btn, icon_pack_id, ChromeIcon::DevTools, nav_color, &bg, 15, "</>", None);
+
+    let takeover_active = !handles.takeover_btn.is_null()
+        && api
+            .gtk_toggle_button_get_active
+            .map(|f| unsafe { f(handles.takeover_btn) != 0 })
+            .unwrap_or(false);
+    set_button_svg_icon(
+        api,
+        handles.takeover_btn,
+        icon_pack_id,
+        match takeover_active {
+            true => ChromeIcon::Play,
+            false => ChromeIcon::Pause,
+        },
+        match takeover_active {
+            true => &bg,
+            false => primary_color,
+        },
+        &bg,
+        13,
+        match takeover_active {
+            true => "▶",
+            false => "⏸",
+        },
+        None,
+    );
+
+    if theme.window_controls.trim() == "macos_dots" {
+        for (btn, glyph) in [
+            (handles.win_min_btn, "—"),
+            (handles.win_max_btn, "□"),
+            (handles.win_close_btn, "×"),
+        ] {
+            if !btn.is_null() {
+                if let Some(set_img) = api.gtk_button_set_image {
+                    unsafe { set_img(btn, ptr::null_mut()) };
+                }
+                if let Some(set_lbl) = api.gtk_button_set_label {
+                    let c = WebKitApi::cstring(glyph);
+                    unsafe { set_lbl(btn, c.as_ptr()) };
+                }
+            }
+        }
+    } else {
+        set_button_svg_icon(api, handles.win_min_btn, icon_pack_id, ChromeIcon::WinMin, nav_color, &bg, 13, "—", None);
+        set_button_svg_icon(api, handles.win_max_btn, icon_pack_id, ChromeIcon::WinMax, nav_color, &bg, 12, "□", None);
+        set_button_svg_icon(api, handles.win_close_btn, icon_pack_id, ChromeIcon::WinClose, nav_color, &bg, 13, "×", None);
+    }
+
+    set_button_svg_icon(api, handles.sidebar_home_btn, icon_pack_id, ChromeIcon::Home, nav_color, &bg, 15, "⌂", None);
+    set_button_svg_icon(api, handles.sidebar_new_tab_btn, icon_pack_id, ChromeIcon::Plus, nav_color, &bg, 15, "+", None);
+    set_button_svg_icon(
+        api,
+        handles.sidebar_bm_action_btn,
+        icon_pack_id,
+        ChromeIcon::Bookmarks,
+        match bookmarks_panel_open {
+            true => &accent,
+            false => nav_color,
+        },
+        &bg,
+        15,
+        "★",
+        None,
+    );
+    set_button_svg_icon(api, handles.sidebar_find_btn, icon_pack_id, ChromeIcon::Search, nav_color, &bg, 15, "⌕", None);
+    set_button_svg_icon(
+        api,
+        handles.sidebar_settings_btn,
+        icon_pack_id,
+        ChromeIcon::Settings,
+        nav_color,
+        &bg,
+        14,
+        "⚙",
+        Some("  Settings"),
+    );
 }
 
 /// Applies the embedded Zenko Fox-Z icon to the GTK window & default icon list, returning
@@ -505,7 +682,11 @@ pub struct ChromeHandles {
     pub window: *mut c_void,
     pub content_box: *mut c_void,
     pub sidebar: *mut c_void,
+    pub sidebar_home_btn: *mut c_void,
+    pub sidebar_new_tab_btn: *mut c_void,
     pub sidebar_bm_action_btn: *mut c_void,
+    pub sidebar_find_btn: *mut c_void,
+    pub sidebar_settings_btn: *mut c_void,
     pub sidebar_tabs_pane: *mut c_void,
     pub sidebar_tabs_box: *mut c_void,
     pub sidebar_bm_pane: *mut c_void,
@@ -515,6 +696,15 @@ pub struct ChromeHandles {
     pub sidebar_bm_folder_entry: *mut c_void,
     pub sidebar_bm_folder_ok_btn: *mut c_void,
     pub sidebar_toggle_btn: *mut c_void,
+    pub back_btn: *mut c_void,
+    pub forward_btn: *mut c_void,
+    pub reload_btn: *mut c_void,
+    pub new_tab_btn: *mut c_void,
+    pub devtools_btn: *mut c_void,
+    pub takeover_btn: *mut c_void,
+    pub win_min_btn: *mut c_void,
+    pub win_max_btn: *mut c_void,
+    pub win_close_btn: *mut c_void,
     pub title_label: *mut c_void,
     pub url_entry: *mut c_void,
     pub url_completion_store: *mut c_void,
@@ -533,7 +723,11 @@ impl Default for ChromeHandles {
             window: ptr::null_mut(),
             content_box: ptr::null_mut(),
             sidebar: ptr::null_mut(),
+            sidebar_home_btn: ptr::null_mut(),
+            sidebar_new_tab_btn: ptr::null_mut(),
             sidebar_bm_action_btn: ptr::null_mut(),
+            sidebar_find_btn: ptr::null_mut(),
+            sidebar_settings_btn: ptr::null_mut(),
             sidebar_tabs_pane: ptr::null_mut(),
             sidebar_tabs_box: ptr::null_mut(),
             sidebar_bm_pane: ptr::null_mut(),
@@ -543,6 +737,15 @@ impl Default for ChromeHandles {
             sidebar_bm_folder_entry: ptr::null_mut(),
             sidebar_bm_folder_ok_btn: ptr::null_mut(),
             sidebar_toggle_btn: ptr::null_mut(),
+            back_btn: ptr::null_mut(),
+            forward_btn: ptr::null_mut(),
+            reload_btn: ptr::null_mut(),
+            new_tab_btn: ptr::null_mut(),
+            devtools_btn: ptr::null_mut(),
+            takeover_btn: ptr::null_mut(),
+            win_min_btn: ptr::null_mut(),
+            win_max_btn: ptr::null_mut(),
+            win_close_btn: ptr::null_mut(),
             title_label: ptr::null_mut(),
             url_entry: ptr::null_mut(),
             url_completion_store: ptr::null_mut(),
@@ -675,12 +878,17 @@ fn sanitize_css_color(raw: &str, fallback: &str) -> String {
 }
 
 pub fn build_zenko_gtk_css(theme: &BrowserThemeColors) -> String {
+    build_zenko_gtk_css_with_font(theme, ZBROWSER_DEFAULT_FONT_PRESET)
+}
+
+pub fn build_zenko_gtk_css_with_font(theme: &BrowserThemeColors, font_preset_id: &str) -> String {
     let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
     let surface = sanitize_css_color(&theme.surface, "#141417");
     let border = sanitize_css_color(&theme.border, "#26262b");
     let text = sanitize_css_color(&theme.text, "#f5f5f6");
     let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
     let accent = sanitize_css_color(&theme.accent, "#ea5829");
+    let gtk_font = find_font_preset(font_preset_id).gtk_family;
 
     let (bar_min_h, bar_pad, bar_border, btn_min_h) = match theme.chrome_style.trim() {
         "compact" => ("34px", "4px 8px 4px 8px", "none".to_string(), "24px"),
@@ -762,6 +970,7 @@ headerbar#zenko-topbar button#zenko-win-close:hover {{
 window#zenko-window {{
     background-color: {bg};
     color: {text};
+    font-family: {gtk_font};
 }}
 headerbar#zenko-topbar {{
     min-height: {bar_min_h};
@@ -769,6 +978,7 @@ headerbar#zenko-topbar {{
     background-color: {bg};
     background-image: none;
     color: {text};
+    font-family: {gtk_font};
     border-bottom: {bar_border};
     box-shadow: none;
 }}
@@ -929,6 +1139,7 @@ box#zenko-viewport-frame-solo {{
 }}
 box#zenko-sidebar {{
     background-color: {bg};
+    font-family: {gtk_font};
     border-right: none;
     padding: 2px 4px 7px 7px;
 }}
@@ -1252,6 +1463,7 @@ tooltip > box {{
 }}
 tooltip label {{
     color: {text};
+    font-family: {gtk_font};
     font-size: 11px;
     font-weight: 500;
     text-shadow: none;
@@ -1275,6 +1487,7 @@ menu menuitem,
     background-color: transparent;
     background-image: none;
     color: {text};
+    font-family: {gtk_font};
     border-radius: 7px;
     padding: 5px 10px;
     min-height: 22px;
@@ -1504,11 +1717,20 @@ pub fn build_webkit_scrollbar_user_css(theme: &BrowserThemeColors) -> String {
 }
 
 pub fn apply_theme_css(api: &WebKitApi, provider: *mut c_void, theme: &BrowserThemeColors) {
+    apply_theme_css_with_font(api, provider, theme, ZBROWSER_DEFAULT_FONT_PRESET);
+}
+
+pub fn apply_theme_css_with_font(
+    api: &WebKitApi,
+    provider: *mut c_void,
+    theme: &BrowserThemeColors,
+    font_preset_id: &str,
+) {
     if provider.is_null() {
         return;
     }
     if let Some(load_fn) = api.gtk_css_provider_load_from_data {
-        let css = build_zenko_gtk_css(theme);
+        let css = build_zenko_gtk_css_with_font(theme, font_preset_id);
         let c_css = WebKitApi::cstring(&css);
         unsafe {
             let _ = load_fn(provider, c_css.as_ptr(), -1, ptr::null_mut());
@@ -1517,6 +1739,14 @@ pub fn apply_theme_css(api: &WebKitApi, provider: *mut c_void, theme: &BrowserTh
 }
 
 pub fn install_global_css_provider(api: &WebKitApi, theme: &BrowserThemeColors) -> *mut c_void {
+    install_global_css_provider_with_font(api, theme, ZBROWSER_DEFAULT_FONT_PRESET)
+}
+
+pub fn install_global_css_provider_with_font(
+    api: &WebKitApi,
+    theme: &BrowserThemeColors,
+    font_preset_id: &str,
+) -> *mut c_void {
     let (Some(new_fn), Some(add_fn), Some(screen_fn)) = (
         api.gtk_css_provider_new,
         api.gtk_style_context_add_provider_for_screen,
@@ -1529,7 +1759,7 @@ pub fn install_global_css_provider(api: &WebKitApi, theme: &BrowserThemeColors) 
         if provider.is_null() {
             return ptr::null_mut();
         }
-        apply_theme_css(api, provider, theme);
+        apply_theme_css_with_font(api, provider, theme, font_preset_id);
         let screen = screen_fn();
         if !screen.is_null() {
             add_fn(screen, provider, GTK_STYLE_PROVIDER_PRIORITY_USER);
@@ -1640,17 +1870,48 @@ pub fn focus_url_bar(api: &WebKitApi, handles: &ChromeHandles) {
 }
 
 pub fn update_bookmark_star(api: &WebKitApi, handles: &ChromeHandles, bookmarked: bool) {
+    update_bookmark_star_with_style(
+        api,
+        handles,
+        &BrowserThemeColors::default(),
+        ZBROWSER_DEFAULT_ICON_PACK,
+        bookmarked,
+    );
+}
+
+pub fn update_bookmark_star_with_style(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    theme: &BrowserThemeColors,
+    icon_pack_id: &str,
+    bookmarked: bool,
+) {
     if handles.bookmark_btn.is_null() {
         return;
     }
-    if let Some(set_lbl) = api.gtk_button_set_label {
-        let glyph = match bookmarked {
+    let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
+    let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
+    let accent = sanitize_css_color(&theme.accent, "#ea5829");
+    set_button_svg_icon(
+        api,
+        handles.bookmark_btn,
+        icon_pack_id,
+        match bookmarked {
+            true => ChromeIcon::BookmarkFilled,
+            false => ChromeIcon::Bookmark,
+        },
+        match bookmarked {
+            true => &accent,
+            false => &muted,
+        },
+        &bg,
+        14,
+        match bookmarked {
             true => "★",
             false => "☆",
-        };
-        let c = WebKitApi::cstring(glyph);
-        unsafe { set_lbl(handles.bookmark_btn, c.as_ptr()) };
-    }
+        },
+        None,
+    );
     set_widget_name(
         api,
         handles.bookmark_btn,
@@ -2468,6 +2729,7 @@ pub struct TakeoverCtx {
     pub api: WebKitApi,
     pub status_label: *mut c_void,
     pub emit_event: fn(serde_json::Value),
+    pub on_after_toggle: fn(&'static str),
 }
 
 pub struct NavActionCtx {
@@ -2537,18 +2799,12 @@ extern "C" fn on_maximize_clicked(btn: *mut c_void, user_data: *mut c_void) {
         if let Some(f) = ctx.api.gtk_window_unmaximize {
             unsafe { f(ctx.window) };
         }
-        if let Some(set_lbl) = ctx.api.gtk_button_set_label {
-            let c = WebKitApi::cstring("□");
-            unsafe { set_lbl(btn, c.as_ptr()) };
-        }
+        set_tooltip(&ctx.api, btn, "Maximize");
     } else {
         if let Some(f) = ctx.api.gtk_window_maximize {
             unsafe { f(ctx.window) };
         }
-        if let Some(set_lbl) = ctx.api.gtk_button_set_label {
-            let c = WebKitApi::cstring("❐");
-            unsafe { set_lbl(btn, c.as_ptr()) };
-        }
+        set_tooltip(&ctx.api, btn, "Restore");
     }
 }
 
@@ -2572,26 +2828,21 @@ extern "C" fn on_takeover_toggled(button: *mut c_void, user_data: *mut c_void) {
         .gtk_toggle_button_get_active
         .map(|f| unsafe { f(button) != 0 })
         .unwrap_or(false);
-    let (btn_lbl, tip_txt, status_tip) = match active {
+    let (tip_txt, status_tip) = match active {
         true => (
-            "▶",
             "Resume Agent — Return control to Zenko",
             "Human Control Active",
         ),
         false => (
-            "⏸",
             "Take Over — Pause agent for human control",
             "Zenko Active",
         ),
     };
-    if let Some(set_lbl) = ctx.api.gtk_button_set_label {
-        let c = WebKitApi::cstring(btn_lbl);
-        unsafe { set_lbl(button, c.as_ptr()) };
-    }
     set_tooltip(&ctx.api, button, tip_txt);
     if !ctx.status_label.is_null() {
         set_tooltip(&ctx.api, ctx.status_label, status_tip);
     }
+    (ctx.on_after_toggle)("takeover_sync");
     (ctx.emit_event)(json!({
         "event": "human_takeover_toggled",
         "human_control": active,
@@ -2610,6 +2861,8 @@ pub fn attach_minimal_chrome(
     api: &WebKitApi,
     window: *mut c_void,
     theme: &BrowserThemeColors,
+    font_preset_id: &str,
+    icon_pack_id: &str,
     emit_event: fn(serde_json::Value),
     on_nav_action: fn(&'static str),
     on_url_submit: fn(&str),
@@ -2618,7 +2871,7 @@ pub fn attach_minimal_chrome(
     on_bm_folder_submit: fn(&str),
 ) -> ChromeHandles {
     set_widget_name(api, window, "zenko-window");
-    let css_provider = install_global_css_provider(api, theme);
+    let css_provider = install_global_css_provider_with_font(api, theme, font_preset_id);
 
     let (
         Some(hb_new),
@@ -2689,6 +2942,10 @@ pub fn attach_minimal_chrome(
         );
         box_pack_start(left_box, sidebar_toggle_btn, 0, 0, 0);
 
+        let mut back_btn = ptr::null_mut();
+        let mut forward_btn = ptr::null_mut();
+        let mut reload_btn = ptr::null_mut();
+        let mut new_tab_btn = ptr::null_mut();
         let nav_specs: [(&str, &'static str, &str); 4] = [
             ("‹", "back", "Back (Alt+Left)"),
             ("›", "forward", "Forward (Alt+Right)"),
@@ -2712,6 +2969,13 @@ pub fn attach_minimal_chrome(
                 ptr::null(),
                 0,
             );
+            match act {
+                "back" => back_btn = b,
+                "forward" => forward_btn = b,
+                "reload" => reload_btn = b,
+                "new_tab" => new_tab_btn = b,
+                _ => {}
+            }
             box_pack_start(left_box, b, 0, 0, 0);
         }
         hb_pack_start(hb, left_box);
@@ -2904,6 +3168,7 @@ pub fn attach_minimal_chrome(
             api: *api,
             status_label,
             emit_event,
+            on_after_toggle: on_nav_action,
         });
         let sig_toggled = WebKitApi::cstring("toggled");
         (api.g_signal_connect_data)(
@@ -2957,7 +3222,10 @@ pub fn attach_minimal_chrome(
 
         let sb_actions = box_new(GTK_ORIENTATION_HORIZONTAL, 2);
         set_widget_name(api, sb_actions, "zenko-sidebar-actions");
+        let mut sidebar_home_btn = ptr::null_mut();
+        let mut sidebar_new_tab_btn = ptr::null_mut();
         let mut sidebar_bm_action_btn = ptr::null_mut();
+        let mut sidebar_find_btn = ptr::null_mut();
         for (glyph, act, tip) in [
             ("⌂", "home", "Start Page (zenko://home)"),
             ("+", "new_tab", "New Tab (Ctrl+T)"),
@@ -2980,8 +3248,12 @@ pub fn attach_minimal_chrome(
                 ptr::null(),
                 0,
             );
-            if act == "toggle_bookmarks_panel" {
-                sidebar_bm_action_btn = b;
+            match act {
+                "home" => sidebar_home_btn = b,
+                "new_tab" => sidebar_new_tab_btn = b,
+                "toggle_bookmarks_panel" => sidebar_bm_action_btn = b,
+                "find_open" => sidebar_find_btn = b,
+                _ => {}
             }
             box_pack_start(sb_actions, b, 1, 1, 0);
         }
@@ -3384,12 +3656,16 @@ pub fn attach_minimal_chrome(
         box_pack_start(root_box, content_box, 1, 1, 0);
         (api.gtk_container_add)(window, root_box);
 
-        ChromeHandles {
+        let handles = ChromeHandles {
             css_provider,
             window,
             content_box,
             sidebar,
+            sidebar_home_btn,
+            sidebar_new_tab_btn,
             sidebar_bm_action_btn,
+            sidebar_find_btn,
+            sidebar_settings_btn: settings_btn,
             sidebar_tabs_pane,
             sidebar_tabs_box,
             sidebar_bm_pane,
@@ -3399,6 +3675,15 @@ pub fn attach_minimal_chrome(
             sidebar_bm_folder_entry,
             sidebar_bm_folder_ok_btn,
             sidebar_toggle_btn,
+            back_btn,
+            forward_btn,
+            reload_btn,
+            new_tab_btn,
+            devtools_btn,
+            takeover_btn,
+            win_min_btn: min_btn,
+            win_max_btn: max_btn,
+            win_close_btn: close_btn,
             title_label,
             url_entry,
             url_completion_store,
@@ -3408,7 +3693,9 @@ pub fn attach_minimal_chrome(
             find_entry,
             vault_bar: vbar,
             vault_label,
-        }
+        };
+        apply_chrome_icons(api, &handles, theme, icon_pack_id, false, false);
+        handles
     }
 }
 
@@ -3438,6 +3725,9 @@ mod tests {
         assert!(css.contains("scrollbar.vertical slider"));
         assert!(css.contains("background-color: #101216;"));
         assert!(css.contains("#ea5829"));
+        assert!(css.contains("font-family:"));
+        let mono_css = build_zenko_gtk_css_with_font(&theme, "openmono");
+        assert!(mono_css.contains("OpenMono Nerd"));
         assert!(css.contains("button#zenko-win-close:hover"));
 
         let wk_scroll = build_webkit_scrollbar_user_css(&theme);

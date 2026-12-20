@@ -246,6 +246,12 @@ pub struct BrowserConfig {
     /// Restore previously open HTTP(S) tabs automatically when opening Zenko Browser in GUI mode.
     #[serde(default)]
     pub restore_last_session: bool,
+    /// Active UI typography preset ID (`apple_sf`, `samsung_one`, `google_sans`, `openmono`, ...).
+    #[serde(default = "default_browser_font_preset")]
+    pub font_preset: String,
+    /// Active vector icon pack ID (`lucide_animated`, `hugeicons_animated`, `rune_duotone`, `bigbull`, `openmono`, ...).
+    #[serde(default = "default_browser_icon_pack")]
+    pub icon_pack: String,
     /// Visual agent overlay customization (Border Beam, Bibata Cursor, Floating Menu, Page-Agent HUD).
     #[serde(default)]
     pub overlay: BrowserOverlayConfig,
@@ -283,6 +289,8 @@ impl Default for BrowserConfig {
             auto_domain_routing: true,
             domain_backends: std::collections::BTreeMap::new(),
             restore_last_session: false,
+            font_preset: default_browser_font_preset(),
+            icon_pack: default_browser_icon_pack(),
             overlay: BrowserOverlayConfig::default(),
         }
     }
@@ -318,6 +326,12 @@ fn default_browser_viewport_width() -> u32 {
 }
 fn default_browser_viewport_height() -> u32 {
     ZBROWSER_DEFAULT_VIEWPORT_HEIGHT
+}
+fn default_browser_font_preset() -> String {
+    ZBROWSER_DEFAULT_FONT_PRESET.to_string()
+}
+fn default_browser_icon_pack() -> String {
+    ZBROWSER_DEFAULT_ICON_PACK.to_string()
 }
 
 /// Atomically updates `[browser]` and `[browser_theme]` sections inside `zenko.toml` while
@@ -367,6 +381,8 @@ mod tests {
         bcfg.search_engine = "brave".into();
         bcfg.restore_last_session = true;
         bcfg.viewport_width = 1440;
+        bcfg.font_preset = "openmono".into();
+        bcfg.icon_pack = "hugeicons_animated".into();
 
         let mut theme = BrowserThemeColors::default();
         theme.accent = "#3b82f6".into();
@@ -380,6 +396,8 @@ mod tests {
         assert_eq!(loaded.browser.search_engine, "brave");
         assert!(loaded.browser.restore_last_session);
         assert_eq!(loaded.browser.viewport_width, 1440);
+        assert_eq!(loaded.browser.font_preset, "openmono");
+        assert_eq!(loaded.browser.icon_pack, "hugeicons_animated");
         assert_eq!(loaded.browser_theme.accent, "#3b82f6");
         assert_eq!(loaded.browser_theme.chrome_style, "compact");
 

@@ -21,6 +21,8 @@ pub mod engine;
 #[cfg(target_os = "linux")]
 pub mod ffi;
 #[cfg(target_os = "linux")]
+pub mod icons;
+#[cfg(target_os = "linux")]
 mod input;
 #[cfg(target_os = "linux")]
 pub mod internal_pages;
@@ -450,6 +452,8 @@ pub fn run_cli(default_standalone: bool) {
             (true, false) => zcfg.browser_theme.clone(),
             _ => theme,
         };
+        let font_preset = zcfg.browser.font_preset.clone();
+        let icon_pack = zcfg.browser.icon_pack.clone();
 
         let res = engine::run_sidecar(engine::SidecarLaunchConfig {
             gui,
@@ -471,6 +475,8 @@ pub fn run_cli(default_standalone: bool) {
             save_history,
             restore_session,
             debug_logging,
+            font_preset,
+            icon_pack,
             theme: effective_theme,
         });
         if private_mode {

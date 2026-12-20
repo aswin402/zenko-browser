@@ -7,13 +7,15 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::icons::{IconPackStyle, ZENKO_ICON_MOTION_CSS, build_icon_packs_svg_payload};
 use serde_json::{Value, json};
 use std::path::Path;
 use zenko_browser_core::{
     BrowserConfig, BrowserThemeColors, SavedLoginMeta, StandaloneBrowserSettings,
     ZBROWSER_APP_NAME, ZBROWSER_CHROME_STYLES, ZBROWSER_ENGINE_DESCRIPTORS,
-    ZBROWSER_IPC_SOCKET_NAME, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS,
-    ZBROWSER_SEARCH_ENGINES, ZBROWSER_THEME_PRESETS, ZBROWSER_WINDOW_CONTROL_STYLES,
+    ZBROWSER_FONT_PRESETS, ZBROWSER_ICON_PACKS, ZBROWSER_IPC_SOCKET_NAME,
+    ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES,
+    ZBROWSER_THEME_PRESETS, ZBROWSER_WINDOW_CONTROL_STYLES, find_font_preset,
     load_bookmark_categories, load_bookmarks_store,
 };
 
@@ -115,6 +117,9 @@ pub fn build_settings_state_payload(
         "theme": theme,
         "search_engines": search_engines,
         "theme_presets": ZBROWSER_THEME_PRESETS,
+        "font_presets": ZBROWSER_FONT_PRESETS,
+        "icon_packs": ZBROWSER_ICON_PACKS,
+        "icon_svgs": build_icon_packs_svg_payload(),
         "chrome_styles": ZBROWSER_CHROME_STYLES,
         "window_controls": ZBROWSER_WINDOW_CONTROL_STYLES,
         "engines": ZBROWSER_ENGINE_DESCRIPTORS,
@@ -638,6 +643,11 @@ pub fn render_settings_page_html(
     theme: &BrowserThemeColors,
 ) -> String {
     let vars = shared_theme_css(theme);
+    let font = find_font_preset(&config.font_preset);
+    let icon_anim = match IconPackStyle::parse(&config.icon_pack).is_animated() {
+        true => "true",
+        false => "false",
+    };
     let init_json = safe_json_for_script(&build_settings_state_payload(
         data_dir,
         profile_dir,
@@ -647,7 +657,7 @@ pub fn render_settings_page_html(
     ));
     format!(
         r#"<!doctype html>
-<html lang="en">
+<html lang="en" data-icon-anim="{icon_anim}">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -655,6 +665,10 @@ pub fn render_settings_page_html(
 <style>
 {vars}
 :root {{
+  --font-ui: {font_ui};
+  --font-display: {font_display};
+  --font-mono: {font_mono}; /* taste-skill-ignore: monospace font token */
+  --font-tracking: {font_tracking};
   --raised: color-mix(in srgb, var(--text) 6%, var(--surface));
   --rule: color-mix(in srgb, var(--border) 78%, transparent);
   --ctrl-border: color-mix(in srgb, var(--text) 16%, var(--surface));
@@ -666,12 +680,16 @@ html, body {{
   min-height: 100%;
   background: var(--bg);
   color: var(--text);
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: var(--font-tracking);
   -webkit-font-smoothing: antialiased;
 }}
 button, input, select {{
   font-family: inherit;
 }}
+{icon_motion_css}
 
 /* Open-plane two-column app shell: 236px left sidebar on page ground + fluid main settings canvas */
 .shell {{
@@ -835,6 +853,7 @@ button, input, select {{
   border-bottom: 1px solid var(--rule);
 }}
 .page-head h1 {{
+  font-family: var(--font-display);
   font-size: 24px;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -1071,7 +1090,7 @@ body.searching .sec.has-matches {{ display: block; }}
 }}
 .hex-in {{
   width: 92px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; /* taste-skill-ignore: hex color literal */
+  font-family: var(--font-mono); /* taste-skill-ignore: hex color literal */
   text-transform: lowercase;
 }}
 .dim-pair {{
@@ -1342,6 +1361,164 @@ body.searching .sec.has-matches {{ display: block; }}
 }}
 .preset.active .preset-mark {{ opacity: 1; }}
 
+/* Category filter row for Typography & Icon Packs */
+.row-head {{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}}
+.seg-tabs {{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  flex-shrink: 0;
+}}
+.seg-btn {{
+  appearance: none;
+  -webkit-appearance: none;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}}
+.seg-btn:hover {{ color: var(--text); }}
+.seg-btn.active {{
+  background: var(--raised);
+  color: var(--text);
+}}
+
+/* Typography specimen grid */
+.font-grid {{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 14px;
+}}
+.font-card {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 13px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}}
+.font-card:hover {{ border-color: var(--ctrl-border); }}
+.font-card.active {{ border-color: var(--text); }}
+.font-card.card-span,
+.icon-card.card-span {{ grid-column: 1 / -1; }}
+.font-left {{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}}
+.font-aa {{
+  font-size: 22px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text);
+  min-width: 30px;
+  text-align: center;
+  flex-shrink: 0;
+}}
+.font-name {{
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.font-brand {{
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.font-card.active .preset-mark,
+.icon-card.active .preset-mark {{ opacity: 1; }}
+
+/* Icon pack specimen grid */
+.icon-grid {{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 14px;
+}}
+.icon-card {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 13px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}}
+.icon-card:hover {{ border-color: var(--ctrl-border); }}
+.icon-card.active {{ border-color: var(--text); }}
+.icon-top {{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}}
+.icon-name {{
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.3;
+}}
+.icon-meta {{
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.icon-strip {{
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--text);
+  padding-top: 2px;
+}}
+.icon-strip svg {{
+  width: 17px;
+  height: 17px;
+}}
+
 /* Vault logins list */
 .login-list {{ margin-top: 12px; }}
 .login-item {{
@@ -1384,7 +1561,7 @@ body.searching .sec.has-matches {{ display: block; }}
 .kv-row:nth-last-child(-n+2) {{ border-bottom: 0; }}
 .kv-name {{ color: var(--text); }}
 kbd {{
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono); /* taste-skill-ignore: keyboard shortcut literal */
   font-size: 12px;
   color: var(--text);
   background: var(--raised);
@@ -1410,7 +1587,7 @@ kbd {{
   max-width: 68%;
 }}
 .mono {{
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; /* taste-skill-ignore: filesystem path literal */
+  font-family: var(--font-mono); /* taste-skill-ignore: filesystem path literal */
   font-size: 12px;
   color: var(--muted);
   white-space: nowrap;
@@ -1478,7 +1655,9 @@ kbd {{
   .dd-menu {{ left: 0; right: 0; max-width: 100%; }}
   .path-row {{ flex-direction: column; align-items: flex-start; gap: 6px; }}
   .path-val {{ max-width: 100%; }}
-  .preset-grid {{ grid-template-columns: 1fr; }}
+  .preset-grid,
+  .font-grid,
+  .icon-grid {{ grid-template-columns: 1fr; }}
   .pv-body {{ grid-template-columns: 1fr; height: auto; }}
   .pv-side {{ display: none; }}
 }}
@@ -1499,7 +1678,7 @@ kbd {{
     </div>
 
     <label class="search-wrap">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <svg class="zi zi-anim-tilt" data-zi="search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
       <input id="searchSettings" type="text" autocomplete="off" placeholder="Search settings" aria-label="Search settings" />
       <button class="search-clear" id="searchClear" type="button" aria-label="Clear search">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
@@ -1512,11 +1691,11 @@ kbd {{
       <span class="save-stamp" id="saveStamp" role="status" aria-live="polite">Saved</span>
       <div class="side-links">
         <button class="btn ghost" id="btnHome" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+          <svg class="zi zi-anim-pop" data-zi="home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
           <span>Home</span>
         </button>
         <button class="btn ghost" id="btnBookmarks" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"/></svg>
+          <svg class="zi zi-anim-pop" data-zi="bookmarks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"/></svg>
           <span>Bookmarks</span>
         </button>
       </div>
@@ -1654,6 +1833,58 @@ kbd {{
               <span class="swatch-btn"><input type="color" id="cfgAccentColor" aria-label="Pick accent color" /></span>
               <input class="hex-in" id="cfgAccentHex" type="text" maxlength="7" aria-label="Accent hex color" />
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Typography</h2>
+          <p class="band-desc">Change the interface font across the top bar, left sidebar, start page, and settings.</p>
+          <p class="band-summary" id="sumFont"></p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="font typography apple sf pro samsung one ui google sans microsoft segoe fluent vercel geist inter swiss grotesk sora poppins luxury instrument serif playfair fraunces openmono anomaly jetbrains ibm plex mono">
+            <div class="row-head">
+              <div class="row-copy">
+                <div class="row-label">Interface font</div>
+                <div class="row-hint">Flagship company, modern geometric, luxury editorial, and developer monospace pairings.</div>
+              </div>
+              <div class="seg-tabs" id="fontFilter" role="tablist" aria-label="Filter fonts">
+                <button class="seg-btn active" data-font-cat="all" type="button">All</button>
+                <button class="seg-btn" data-font-cat="company" type="button">Company</button>
+                <button class="seg-btn" data-font-cat="modern" type="button">Modern</button>
+                <button class="seg-btn" data-font-cat="luxury" type="button">Luxury</button>
+                <button class="seg-btn" data-font-cat="mono" type="button">Mono</button>
+              </div>
+            </div>
+            <div class="font-grid" id="fontGrid"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Icon pack</h2>
+          <p class="band-desc">Switch vector iconography across desktop chrome and internal pages. Animated packs respond smoothly on hover.</p>
+          <p class="band-summary" id="sumIcons"></p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="icons icon pack lucide animated hugeicons animated rune icons duotone outline bigbull ui openmono apple sf symbols samsung one ui luxury hairline phosphor duotone">
+            <div class="row-head">
+              <div class="row-copy">
+                <div class="row-label">Browser and page icons</div>
+                <div class="row-hint">Includes Lucide Animated, Hugeicons Animated, Rune Icons, BigBull UI, OpenMono, Apple SF, Samsung One UI, and Luxury Hairline.</div>
+              </div>
+              <div class="seg-tabs" id="iconFilter" role="tablist" aria-label="Filter icon packs">
+                <button class="seg-btn active" data-icon-cat="all" type="button">All</button>
+                <button class="seg-btn" data-icon-cat="animated" type="button">Animated</button>
+                <button class="seg-btn" data-icon-cat="modern" type="button">Modern</button>
+                <button class="seg-btn" data-icon-cat="company" type="button">Company</button>
+                <button class="seg-btn" data-icon-cat="minimal" type="button">Minimal</button>
+              </div>
+            </div>
+            <div class="icon-grid" id="iconGrid"></div>
           </div>
         </div>
       </div>
@@ -1905,17 +2136,17 @@ kbd {{
 </div>
 
 <script>
-const NAV_ICONS = {{
-  general: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2" fill="var(--bg)"/><circle cx="15" cy="12" r="2" fill="var(--bg)"/><circle cx="11" cy="17" r="2" fill="var(--bg)"/></svg>',
-  appearance: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".75" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".75" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".75" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".75" fill="currentColor"/><path d="M12 2a10 10 0 0 0 0 20c1.4 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.3-.3-.3-.5-.8-.5-1.3 0-1 .8-1.6 1.8-1.6H17a5 5 0 0 0 5-5c0-5-4.5-9-10-9z"/></svg>',
-  privacy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/></svg>',
-  ai: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
-  about: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M9 13h6"/></svg>',
+const SEC_ICON_KEY = {{
+  general: 'general',
+  appearance: 'appearance',
+  privacy: 'privacy',
+  ai: 'engine',
+  about: 'about',
 }};
 
 const SECTIONS = [
   {{ id: 'general', label: 'General', title: 'General', sub: 'Search provider, session restore, viewport dimensions, and desktop registration.' }},
-  {{ id: 'appearance', label: 'Appearance', title: 'Appearance', sub: '60/30/10 theme palette, accent token, top bar density, and window controls.' }},
+  {{ id: 'appearance', label: 'Appearance', title: 'Appearance', sub: 'Theme palette, typography, vector icon packs, top bar density, and window controls.' }},
   {{ id: 'privacy', label: 'Privacy', title: 'Privacy & Vault', sub: 'Native tracker filtering, local storage, and ChaCha20-Poly1305 Vault logins.' }},
   {{ id: 'ai', label: 'Engine', title: 'AI & Engine', sub: 'Multi-engine routing, RAM governance, hibernation timers, and agent behavior.' }},
   {{ id: 'about', label: 'Shortcuts', title: 'Shortcuts & About', sub: 'Keyboard shortcuts, !bang search commands, and local runtime files.' }},
@@ -1923,7 +2154,61 @@ const SECTIONS = [
 
 let STATE = {init_json};
 let activeSec = 'general';
+let fontCatFilter = 'all';
+let iconCatFilter = 'all';
 let stampTimer = null;
+
+function activeFontObj() {{
+  const id = (STATE.config && STATE.config.font_preset) || 'apple_sf';
+  return (STATE.font_presets || []).find((f) => f.id === id) || (STATE.font_presets || [])[0] || null;
+}}
+
+function activeIconPackId() {{
+  return (STATE.config && STATE.config.icon_pack) || 'lucide_animated';
+}}
+
+function iconAnimClass(key) {{
+  if (key === 'reload' || key === 'settings') return 'zi-anim-spin';
+  if (key === 'back') return 'zi-anim-nudge-l';
+  if (key === 'forward') return 'zi-anim-nudge-r';
+  if (key === 'search' || key === 'appearance') return 'zi-anim-tilt';
+  if (key === 'bookmark' || key === 'bookmark_filled' || key === 'bookmarks' || key === 'home' || key === 'privacy') return 'zi-anim-pop';
+  if (key === 'plus' || key === 'check') return 'zi-anim-scale';
+  return 'zi-anim-lift';
+}}
+
+function packSvg(packId, iconKey, extraClass, sizePx) {{
+  const packs = STATE.icon_svgs || {{}};
+  const p = packs[packId] || packs.lucide_animated || {{ sw: '1.75', cap: 'round', join: 'round', icons: {{}} }};
+  const inner = (p.icons && p.icons[iconKey]) || '';
+  const cls = ['zi', iconAnimClass(iconKey), extraClass || ''].filter(Boolean).join(' ');
+  const sz = sizePx ? ` width="${{sizePx}}" height="${{sizePx}}"` : '';
+  return `<svg class="${{cls}}" data-zi="${{esc(iconKey)}}"${{sz}} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${{esc(p.sw || '1.75')}}" stroke-linecap="${{esc(p.cap || 'round')}}" stroke-linejoin="${{esc(p.join || 'round')}}" aria-hidden="true">${{inner}}</svg>`;
+}}
+
+function applyActiveIconPackDom(packId) {{
+  const packs = STATE.icon_svgs || {{}};
+  const p = packs[packId] || packs.lucide_animated;
+  if (!p) return;
+  document.documentElement.dataset.iconAnim = p.anim ? 'true' : 'false';
+  document.querySelectorAll('svg[data-zi]').forEach((svg) => {{
+    if (svg.closest('.icon-strip')) return;
+    const k = svg.dataset.zi;
+    if (p.icons && p.icons[k]) svg.innerHTML = p.icons[k];
+    svg.setAttribute('stroke-width', p.sw || '1.75');
+    svg.setAttribute('stroke-linecap', p.cap || 'round');
+    svg.setAttribute('stroke-linejoin', p.join || 'round');
+  }});
+}}
+
+function applyLiveFontVars(fontObj) {{
+  if (!fontObj) return;
+  const r = document.documentElement.style;
+  if (fontObj.css_stack) r.setProperty('--font-ui', fontObj.css_stack);
+  if (fontObj.display_stack) r.setProperty('--font-display', fontObj.display_stack);
+  if (fontObj.mono_stack) r.setProperty('--font-mono', fontObj.mono_stack); // taste-skill-ignore: monospace font token
+  if (fontObj.letter_spacing) r.setProperty('--font-tracking', fontObj.letter_spacing);
+}}
 
 function postInternal(payload) {{
   try {{
@@ -1973,9 +2258,10 @@ function renderHeaderForSection(searching, matchCount, query) {{
 }}
 
 function renderNav() {{
+  const packId = activeIconPackId();
   document.getElementById('secNav').innerHTML = SECTIONS.map((s) => `
     <button class="nav-btn ${{activeSec === s.id ? 'active' : ''}}" data-sec="${{s.id}}" type="button">
-      ${{NAV_ICONS[s.id] || ''}}<span>${{s.label}}</span>
+      ${{packSvg(packId, SEC_ICON_KEY[s.id] || 'general', '', 0)}}<span>${{s.label}}</span>
     </button>
   `).join('');
   for (const s of SECTIONS) {{
@@ -1995,10 +2281,14 @@ function renderLivePreview(th) {{
   const mut = esc(th.muted || '#a1a1aa');
   const acc = esc(th.accent || '#ea5829');
   const padY = th.chrome_style === 'compact' ? '4px' : th.chrome_style === 'stealth' ? '2px' : '6px';
-  const starSvg = `<svg width="10" height="10" viewBox="0 0 24 24" fill="${{acc}}" stroke="${{acc}}" stroke-width="1.8" aria-hidden="true"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>`;
-  const sideSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>`;
-  const chevL = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`;
-  const chevR = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>`;
+  const packId = activeIconPackId();
+  const fontObj = activeFontObj();
+  const pvFont = fontObj ? fontObj.css_stack : 'inherit';
+  const pvDisp = fontObj ? fontObj.display_stack : 'inherit';
+  const starSvg = `<span style="color:${{acc}};display:inline-flex">${{packSvg(packId, 'bookmark_filled', '', 11)}}</span>`;
+  const sideSvg = packSvg(packId, 'sidebar', '', 11);
+  const chevL = packSvg(packId, 'back', '', 10);
+  const chevR = packSvg(packId, 'forward', '', 10);
   const minSvg = `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
   const maxSvg = `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>`;
   const clsSvg = `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
@@ -2009,7 +2299,7 @@ function renderLivePreview(th) {{
     ctrls = `<span class="pv-ctrl-pill" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};display:inline-flex;align-items:center">${{minSvg}}</span><span class="pv-ctrl-pill" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};display:inline-flex;align-items:center">${{clsSvg}}</span>`;
   }}
   host.innerHTML = `
-    <div class="preview-frame" style="background:${{bg}};border-color:${{bdr}}">
+    <div class="preview-frame" style="background:${{bg}};border-color:${{bdr}};font-family:${{esc(pvFont)}}">
       <div class="pv-bar" style="padding:${{padY}} 2px">
         <span class="pv-nav" style="color:${{mut}}">
           ${{sideSvg}}${{chevL}}${{chevR}}
@@ -2026,14 +2316,88 @@ function renderLivePreview(th) {{
         </div>
         <div class="pv-page" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}}">
           <div class="pv-page-top">
-            <span>Zenko Browser</span>
-            <span class="pv-page-meta" style="color:${{mut}}">12px radius</span>
+            <span style="font-family:${{esc(pvDisp)}}">Zenko Browser</span>
+            <span class="pv-page-meta" style="color:${{mut}}">${{esc(fontObj ? fontObj.label : 'SF Pro')}}</span>
           </div>
           <div class="pv-accent-bar" style="background:${{acc}}"></div>
         </div>
       </div>
     </div>
   `;
+}}
+
+function renderFontGrid() {{
+  const grid = document.getElementById('fontGrid');
+  if (!grid) return;
+  const activeId = (STATE.config && STATE.config.font_preset) || 'apple_sf';
+  const allFonts = STATE.font_presets || [];
+  const filtered = fontCatFilter === 'all' ? allFonts : allFonts.filter((f) => f.category === fontCatFilter);
+  const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+  grid.innerHTML = filtered.map((f, idx) => {{
+    const active = f.id === activeId;
+    const spanCls = (filtered.length % 2 === 1 && idx === filtered.length - 1) ? ' card-span' : '';
+    return `
+      <button class="font-card${{active ? ' active' : ''}}${{spanCls}}" data-font="${{esc(f.id)}}" type="button" title="${{esc(f.note)}}">
+        <div class="font-left">
+          <span class="font-aa" style="font-family:${{esc(f.display_stack)}}" aria-hidden="true">Aa</span>
+          <div style="min-width:0">
+            <div class="font-name" style="font-family:${{esc(f.css_stack)}}">${{esc(f.label)}}</div>
+            <div class="font-brand">${{esc(f.brand)}}</div>
+          </div>
+        </div>
+        ${{checkSvg}}
+      </button>
+    `;
+  }}).join('');
+  document.querySelectorAll('#fontFilter .seg-btn').forEach((b) => {{
+    b.classList.toggle('active', b.dataset.fontCat === fontCatFilter);
+  }});
+  const curFont = allFonts.find((f) => f.id === activeId) || allFonts[0];
+  const sumFont = document.getElementById('sumFont');
+  if (sumFont && curFont) sumFont.textContent = `${{curFont.label}} · ${{curFont.brand}}`;
+}}
+
+function renderIconGrid() {{
+  const grid = document.getElementById('iconGrid');
+  if (!grid) return;
+  const activeId = activeIconPackId();
+  const allPacks = STATE.icon_packs || [];
+  const filtered = iconCatFilter === 'all'
+    ? allPacks
+    : iconCatFilter === 'minimal'
+      ? allPacks.filter((p) => p.category === 'minimal' || p.category === 'luxury')
+      : iconCatFilter === 'modern'
+        ? allPacks.filter((p) => p.category === 'modern' || p.category === 'famous')
+        : allPacks.filter((p) => p.category === iconCatFilter);
+  const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+  grid.innerHTML = filtered.map((p, idx) => {{
+    const active = p.id === activeId;
+    const spanCls = (filtered.length % 2 === 1 && idx === filtered.length - 1) ? ' card-span' : '';
+    const strip = ['home', 'search', 'bookmarks', 'settings']
+      .map((k) => packSvg(p.id, k, '', 17))
+      .join('');
+    const meta = p.animated ? `${{p.source}} · Animated` : `${{p.source}}`;
+    return `
+      <button class="icon-card${{active ? ' active' : ''}}${{spanCls}}" data-icon-pack="${{esc(p.id)}}" data-anim="${{p.animated ? 'true' : 'false'}}" type="button" title="${{esc(p.note)}}">
+        <div class="icon-top">
+          <div style="min-width:0">
+            <div class="icon-name">${{esc(p.label)}}</div>
+            <div class="icon-meta">${{esc(meta)}}</div>
+          </div>
+          ${{checkSvg}}
+        </div>
+        <div class="icon-strip" aria-hidden="true">${{strip}}</div>
+      </button>
+    `;
+  }}).join('');
+  document.querySelectorAll('#iconFilter .seg-btn').forEach((b) => {{
+    b.classList.toggle('active', b.dataset.iconCat === iconCatFilter);
+  }});
+  const curPack = allPacks.find((p) => p.id === activeId) || allPacks[0];
+  const sumIcons = document.getElementById('sumIcons');
+  if (sumIcons && curPack) {{
+    sumIcons.textContent = `${{curPack.label}} · ${{curPack.animated ? 'Hover motion' : curPack.source}}`;
+  }}
 }}
 
 function applySearchFilter() {{
@@ -2149,8 +2513,11 @@ function hydrateControls() {{
   const cfg = STATE.config || {{}};
   const th = STATE.theme || {{}};
   applyLiveCssVars(th);
+  applyLiveFontVars(activeFontObj());
+  applyActiveIconPackDom(activeIconPackId());
+  renderNav();
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.4');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.5');
 
   renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);
@@ -2194,6 +2561,9 @@ function hydrateControls() {{
   const accentVal = /^#[0-9a-fA-F]{{6}}$/.test(th.accent || '') ? th.accent : '#ea5829';
   document.getElementById('cfgAccentColor').value = accentVal;
   document.getElementById('cfgAccentHex').value = accentVal;
+
+  renderFontGrid();
+  renderIconGrid();
 
   renderDropdown('cfgChrome', STATE.chrome_styles || [], th.chrome_style);
   renderDropdown('cfgControls', STATE.window_controls || [], th.window_controls);
@@ -2290,14 +2660,42 @@ function saveCurrentSettings(themePatch) {{
     no_focus_steal: document.getElementById('cfgNoFocus').checked,
     mute_audio_in_gui: document.getElementById('cfgMuteGui').checked,
     debug_logging: document.getElementById('cfgDebug').checked,
+    font_preset: (STATE.config && STATE.config.font_preset) || 'apple_sf',
+    icon_pack: (STATE.config && STATE.config.icon_pack) || 'lucide_animated',
     theme: nextTheme,
   }};
   STATE.theme = nextTheme;
   applyLiveCssVars(nextTheme);
+  applyLiveFontVars(activeFontObj());
+  applyActiveIconPackDom(activeIconPackId());
   renderLivePreview(nextTheme);
   setStamp('Saving...');
   postInternal({{ op: 'settings_save', patch }});
 }}
+
+window.__zenkoApplyAppearance = (ap) => {{
+  if (!ap) return;
+  applyLiveCssVars({{
+    bg: ap.bg,
+    surface: ap.surface,
+    border: ap.border,
+    text: ap.text,
+    muted: ap.muted,
+    accent: ap.accent,
+    mode: ap.scheme,
+  }});
+  if (ap.font_ui) {{
+    applyLiveFontVars({{
+      css_stack: ap.font_ui,
+      display_stack: ap.font_display,
+      mono_stack: ap.font_mono,
+      letter_spacing: ap.font_tracking,
+    }});
+  }}
+  if (ap.icon_pack) {{
+    applyActiveIconPackDom(ap.icon_pack);
+  }}
+}};
 
 window.__zenkoSyncState = (next) => {{
   if (!next) return;
@@ -2393,6 +2791,39 @@ document.addEventListener('click', (e) => {{
     return;
   }}
 
+  const fontCatBtn = e.target.closest('[data-font-cat]');
+  if (fontCatBtn) {{
+    fontCatFilter = fontCatBtn.dataset.fontCat || 'all';
+    renderFontGrid();
+    return;
+  }}
+
+  const fontBtn = e.target.closest('[data-font]');
+  if (fontBtn) {{
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ font_preset: fontBtn.dataset.font }});
+    applyLiveFontVars(activeFontObj());
+    renderFontGrid();
+    saveCurrentSettings(null);
+    return;
+  }}
+
+  const iconCatBtn = e.target.closest('[data-icon-cat]');
+  if (iconCatBtn) {{
+    iconCatFilter = iconCatBtn.dataset.iconCat || 'all';
+    renderIconGrid();
+    return;
+  }}
+
+  const iconBtn = e.target.closest('[data-icon-pack]');
+  if (iconBtn) {{
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ icon_pack: iconBtn.dataset.iconPack }});
+    applyActiveIconPackDom(activeIconPackId());
+    renderNav();
+    renderIconGrid();
+    saveCurrentSettings(null);
+    return;
+  }}
+
   const delLogin = e.target.closest('[data-del-login]');
   if (delLogin) {{
     postInternal({{ op: 'vault_delete_login', id: delLogin.dataset.delLogin }});
@@ -2459,6 +2890,11 @@ hydrateControls();
 </body>
 </html>"#,
         app_name = ZBROWSER_APP_NAME,
+        font_ui = font.css_stack,
+        font_display = font.display_stack,
+        font_mono = font.mono_stack,
+        font_tracking = font.letter_spacing,
+        icon_motion_css = ZENKO_ICON_MOTION_CSS,
     )
 }
 
@@ -2504,6 +2940,15 @@ mod tests {
         assert!(set_html.contains("<svg"));
         assert!(set_html.contains("class=\"dd-menu\""));
         assert!(set_html.contains("role=\"listbox\""));
+        assert!(set_html.contains("fontGrid"));
+        assert!(set_html.contains("iconGrid"));
+        assert!(set_html.contains("OpenMono"));
+        assert!(set_html.contains("Hugeicons Animated"));
+        assert!(set_html.contains("Lucide Animated"));
+        assert!(set_html.contains("Rune Icons Duotone"));
+        assert!(set_html.contains("BigBull UI"));
+        assert!(set_html.contains("Apple SF Pro"));
+        assert!(set_html.contains("Samsung One UI"));
         assert!(!set_html.contains("<select"));
         assert!(!set_html.contains("radial-gradient"));
         assert!(!set_html.contains("backdrop-filter"));
