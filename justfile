@@ -1,4 +1,4 @@
-# Zenko Browser Build & Maintenance Recipes (Forge + Cargo fallback)
+# Zenko Browser Build & Maintenance Recipes (Forge primary + Cargo fallback)
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
@@ -7,6 +7,9 @@ default:
 
 check *args:
     ./scripts/build.sh check {{args}}
+
+clippy *args:
+    ./scripts/build.sh clippy {{args}}
 
 test *args:
     ./scripts/build.sh test {{args}}
@@ -18,8 +21,7 @@ release *args:
     ./scripts/build.sh release {{args}}
 
 install *args:
-    ./scripts/build.sh release -j 1
-    ./target/release/zenko-browser --install-desktop {{args}}
+    ./scripts/build.sh install {{args}}
 
 sweep:
     ./scripts/build.sh sweep

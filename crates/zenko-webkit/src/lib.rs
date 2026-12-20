@@ -27,13 +27,15 @@ pub mod ipc;
 pub mod protocol;
 #[cfg(target_os = "linux")]
 pub mod start_page;
+#[cfg(target_os = "linux")]
+pub mod tui;
 
 use std::path::PathBuf;
 use zenko_browser_core::{
     BrowserThemeColors, BROWSER_HUB_SUBDIR_DOWNLOADS, ZBROWSER_APP_NAME,
     ZBROWSER_DEFAULT_PROFILE, ZBROWSER_DEFAULT_SEARCH_ENGINE, ZBROWSER_DEFAULT_VIEWPORT_HEIGHT,
-    ZBROWSER_DEFAULT_VIEWPORT_WIDTH, ZBROWSER_IPC_SOCKET_NAME, ZBROWSER_PROFILES_DIR_NAME,
-    StandaloneBrowserSettings,
+    ZBROWSER_DEFAULT_VIEWPORT_WIDTH, ZBROWSER_INSTALL_STEPS, ZBROWSER_IPC_SOCKET_NAME,
+    ZBROWSER_PROFILES_DIR_NAME, ZBROWSER_UNINSTALL_STEPS, StandaloneBrowserSettings,
 };
 
 fn print_help(default_standalone: bool) {
@@ -55,10 +57,11 @@ OPTIONS:\n  \
   --downloads-dir <path>  Downloads directory\n  \
   --socket <path>         Override owner-only UNIX IPC socket path\n  \
   --no-ipc                Disable UNIX IPC socket listener\n  \
-  --search-engine <id>    Search engine id (duckduckgo, brave, startpage, kagi, ...)\n  \
+  --search-engine <id>    Search engine id (duckduckgo, brave, startpage, qwant, ...)\n  \
   --install-desktop       Install ~/.local/bin/zenko-browser + XDG .desktop entry & icon\n  \
   --set-default           With --install-desktop, also register as system default browser\n  \
   --uninstall-desktop     Remove desktop entry, icon, and ~/.local/bin/zenko-browser\n  \
+  --json                  Print raw JSON output for install/uninstall (disables TUI animation)\n  \
   --check                 Verify WebKit2GTK-4.1 runtime libraries and exit\n  \
   -V, --version           Print version\n  \
   -h, --help              Show this help",
@@ -76,6 +79,7 @@ pub fn run_cli(default_standalone: bool) {
     let mut install_desktop = false;
     let mut uninstall_desktop = false;
     let mut set_default = false;
+    let mut json_output = false;
     let mut profile_dir: Option<PathBuf> = None;
     let mut data_dir: Option<PathBuf> = None;
     let mut downloads_dir: Option<PathBuf> = None;
@@ -125,6 +129,7 @@ pub fn run_cli(default_standalone: bool) {
             "--install-desktop" => install_desktop = true,
             "--uninstall-desktop" => uninstall_desktop = true,
             "--set-default" => set_default = true,
+            "--json" => json_output = true,
             "--mode" => {
                 if let Some(val) = args.next() {
                     gui = val.eq_ignore_ascii_case("gui");
@@ -236,31 +241,70 @@ pub fn run_cli(default_standalone: bool) {
     {
         if install_desktop {
             let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("zenko-browser"));
-            match chrome::install_standalone_desktop_app(&exe, set_default) {
+            let res = if !json_output && tui::is_interactive_tty() {
+                let exe_bg = exe.clone();
+                tui::run_animated_steps(
+                    "Installing Desktop App",
+                    env!("CARGO_PKG_VERSION"),
+                    ZBROWSER_INSTALL_STEPS,
+                    &theme,
+                    move |report| {
+                        chrome::install_standalone_desktop_app_with_progress(
+                            &exe_bg,
+                            set_default,
+                            |ev| report(ev),
+                        )
+                    },
+                )
+            } else {
+                chrome::install_standalone_desktop_app(&exe, set_default)
+            };
+            match res {
                 Ok(report) => {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
-                    );
+                    if json_output || !tui::is_interactive_tty() {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
+                        );
+                    }
                     std::process::exit(0);
                 }
                 Err(err) => {
-                    eprintln!("zenko-browser install failed: {err}");
+                    if json_output || !tui::is_interactive_tty() {
+                        eprintln!("zenko-browser install failed: {err}");
+                    }
                     std::process::exit(1);
                 }
             }
         }
         if uninstall_desktop {
-            match chrome::uninstall_standalone_desktop_app() {
+            let res = if !json_output && tui::is_interactive_tty() {
+                tui::run_animated_steps(
+                    "Uninstalling Desktop App",
+                    env!("CARGO_PKG_VERSION"),
+                    ZBROWSER_UNINSTALL_STEPS,
+                    &theme,
+                    move |report| {
+                        chrome::uninstall_standalone_desktop_app_with_progress(|ev| report(ev))
+                    },
+                )
+            } else {
+                chrome::uninstall_standalone_desktop_app()
+            };
+            match res {
                 Ok(report) => {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
-                    );
+                    if json_output || !tui::is_interactive_tty() {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
+                        );
+                    }
                     std::process::exit(0);
                 }
                 Err(err) => {
-                    eprintln!("zenko-browser uninstall failed: {err}");
+                    if json_output || !tui::is_interactive_tty() {
+                        eprintln!("zenko-browser uninstall failed: {err}");
+                    }
                     std::process::exit(1);
                 }
             }
@@ -368,6 +412,7 @@ pub fn run_cli(default_standalone: bool) {
             true => zcfg.browser.remember_sessions,
             false => true,
         });
+        let save_history = !private_mode && standalone && zcfg.browser.save_history;
         let restore_session = restore_session_override.unwrap_or(match standalone {
             true => zcfg.browser.restore_last_session,
             false => false,
@@ -392,6 +437,7 @@ pub fn run_cli(default_standalone: bool) {
         let res = engine::run_sidecar(engine::SidecarLaunchConfig {
             gui,
             standalone,
+            private_mode,
             profile_dir: resolved_profile_dir.clone(),
             data_dir: resolved_data_dir,
             downloads_dir: resolved_downloads,
@@ -405,6 +451,7 @@ pub fn run_cli(default_standalone: bool) {
             no_focus_steal,
             search_engine,
             remember_sessions,
+            save_history,
             restore_session,
             debug_logging,
             theme,
@@ -429,6 +476,7 @@ pub fn run_cli(default_standalone: bool) {
             install_desktop,
             uninstall_desktop,
             set_default,
+            json_output,
             profile_dir,
             data_dir,
             downloads_dir,

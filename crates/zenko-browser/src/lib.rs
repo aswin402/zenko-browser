@@ -694,20 +694,35 @@ impl BrowserManager {
     }
 
     /// Per-tab PSS memory governor (inspired by Obscura / Lightpanda / Netzhaut memory discipline):
-    /// when total process-tree PSS exceeds the mode's budget and multiple tabs are open, suspends
-    /// the oldest non-active, non-audio-playing tab (preserving URL & title) and trims caches.
-    async fn enforce_pss_memory_governor_locked(active: &mut ActiveSession) -> usize {
-        let Some(pid) = active.backend.process_id() else {
+    /// measures process-tree PSS off the async executor via `spawn_blocking` without holding
+    /// `self.session`, and only acquires the session lock to suspend oldest non-active,
+    /// non-audio-playing tabs when total PSS exceeds the mode's budget.
+    async fn enforce_pss_memory_governor(
+        &self,
+        probe: Option<(u32, BrowserDisplayMode)>,
+    ) -> usize {
+        let Some((pid, mode)) = probe else {
             return 0;
         };
-        let Some((_, pss_mb, _)) = measure_process_tree_stats(pid) else {
-            return 0;
-        };
-        let budget_mb = match active.backend.mode() {
+        let budget_mb = match mode {
             BrowserDisplayMode::Gui => ZBROWSER_AUTO_SUSPEND_PSS_GUI_MB,
             _ => ZBROWSER_AUTO_SUSPEND_PSS_HEADLESS_MB,
         };
+        let stats = tokio::task::spawn_blocking(move || measure_process_tree_stats(pid))
+            .await
+            .ok()
+            .flatten();
+        let Some((_, pss_mb, _)) = stats else {
+            return 0;
+        };
         if pss_mb <= budget_mb {
+            return 0;
+        }
+        let mut guard = self.session.lock().await;
+        let Some(active) = guard.as_mut() else {
+            return 0;
+        };
+        if active.backend.process_id() != Some(pid) {
             return 0;
         }
         let Ok(tabs) = active.backend.list_tabs().await else {
@@ -1566,11 +1581,15 @@ impl BrowserManager {
                 "url": res.0,
             }),
         );
-        let _ = Self::enforce_pss_memory_governor_locked(active).await;
+        let pss_probe = active
+            .backend
+            .process_id()
+            .map(|pid| (pid, active.backend.mode()));
         let save_hist = cfg.save_history;
         let theme = self.current_theme();
         Self::sync_overlay_locked(active, cfg, &theme).await;
         drop(guard);
+        let _ = self.enforce_pss_memory_governor(pss_probe).await;
         if save_hist {
             profile_store::record_history_visit(&self.data_dir, &res.0, &res.1);
         }
@@ -3487,7 +3506,7 @@ impl BrowserManager {
         profile_store::delete_saved_login(&self.data_dir, self.vault.as_ref(), id_or_domain)
     }
 
-    /// Injects an AES-256-GCM encrypted saved login directly into the active browser page's
+    /// Injects a ChaCha20-Poly1305 encrypted saved login directly into the active browser page's
     /// login inputs without EVER exposing the raw password to LLM outputs, logs, or metadata.
     pub async fn autofill_saved_login(
         &self,
@@ -3758,7 +3777,12 @@ impl BrowserManager {
     /// search engines, bookmarks/history/vault counts, and live media/fidelity probe if running).
     pub async fn doctor_report(&self) -> Value {
         let cfg = self.current_config();
-        let mut report = profile_store::browser_doctor_report(&self.data_dir, &cfg);
+        let data_dir = self.data_dir.clone();
+        let mut report = tokio::task::spawn_blocking(move || {
+            profile_store::browser_doctor_report(&data_dir, &cfg)
+        })
+        .await
+        .unwrap_or_else(|_| json!({ "error": "doctor report task failed" }));
         let live_media = {
             let mut guard = self.session.lock().await;
             match guard.as_mut() {

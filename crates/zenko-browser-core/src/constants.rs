@@ -689,6 +689,24 @@ pub const ZBROWSER_DESKTOP_COMMENT: &str = "Ultra-light native Linux web browser
 pub const ZBROWSER_DESKTOP_MIME_TYPES: &str =
     "text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;";
 pub const ZBROWSER_DESKTOP_CATEGORIES: &str = "Network;WebBrowser;";
+pub const ZBROWSER_TUI_SPINNER_FRAMES: &[&str] =
+    &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+pub const ZBROWSER_TUI_SPINNER_FRAME_MS: u64 = 60;
+pub const ZBROWSER_TUI_BAR_WIDTH: usize = 28;
+pub const ZBROWSER_INSTALL_STEPS: &[&str] = &[
+    "Resolving target paths",
+    "Installing binary (~/.local/bin)",
+    "Writing 256x256 app icon",
+    "Registering XDG desktop launcher",
+    "Refreshing desktop & icon caches",
+    "Applying default browser setting",
+];
+pub const ZBROWSER_UNINSTALL_STEPS: &[&str] = &[
+    "Removing ~/.local/bin binary",
+    "Removing XDG desktop entry",
+    "Removing hicolor app icon",
+    "Refreshing desktop database",
+];
 pub const ZBROWSER_IPC_CONNECT_TIMEOUT_MS: u64 = 1_500;
 pub const ZBROWSER_IPC_DISPATCH_ID_BASE: u64 = 1u64 << 40;
 pub const ZBROWSER_LAST_SESSION_FILENAME: &str = "browser_last_session.json";

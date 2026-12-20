@@ -14,7 +14,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
@@ -38,6 +38,7 @@ struct BidiRpc {
     tx: mpsc::UnboundedSender<String>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
     events: Arc<Mutex<BidiEventState>>,
+    connected: Arc<AtomicBool>,
     _reader_handle: tokio::task::JoinHandle<()>,
 }
 
@@ -54,6 +55,8 @@ impl BidiRpc {
         let events = Arc::new(Mutex::new(BidiEventState::default()));
         let pending_reader = pending.clone();
         let events_reader = events.clone();
+        let connected = Arc::new(AtomicBool::new(true));
+        let connected_reader = connected.clone();
 
         let writer_handle = tokio::spawn(async move {
             while let Some(msg) = rx.recv().await {
@@ -123,6 +126,7 @@ impl BidiRpc {
                     }
                 }
             }
+            connected_reader.store(false, Ordering::Relaxed);
             writer_handle.abort();
             let mut map = pending_reader.lock().await;
             for (_, waiter) in map.drain() {
@@ -135,8 +139,13 @@ impl BidiRpc {
             tx,
             pending,
             events,
+            connected,
             _reader_handle: reader_handle,
         })
+    }
+
+    fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
     }
 
     async fn call(&self, method: &str, params: Value, timeout_secs: u64) -> Result<Value> {
@@ -161,6 +170,13 @@ impl BidiRpc {
                 )))
             }
         }
+    }
+}
+
+impl Drop for BidiRpc {
+    fn drop(&mut self) {
+        self.connected.store(false, Ordering::Relaxed);
+        self._reader_handle.abort();
     }
 }
 
@@ -403,6 +419,9 @@ impl BrowserBackend for BidiBackend {
     }
 
     fn is_alive(&mut self) -> bool {
+        if !self.rpc.is_connected() {
+            return false;
+        }
         match self.child.as_mut() {
             Some(c) => matches!(c.try_wait(), Ok(None)),
             None => true,
@@ -653,19 +672,8 @@ impl BrowserBackend for BidiBackend {
         Ok(self.current_url_and_title().await)
     }
 
-    async fn dispatch_key(&mut self, key: &str, _modifiers: u8) -> Result<()> {
-        let mapped = match key {
-            "Enter" => "\u{E007}",
-            "Tab" => "\u{E004}",
-            "Escape" => "\u{E00C}",
-            "Backspace" => "\u{E003}",
-            "ArrowDown" => "\u{E015}",
-            "ArrowUp" => "\u{E013}",
-            "ArrowLeft" => "\u{E012}",
-            "ArrowRight" => "\u{E014}",
-            " " | "Space" => " ",
-            other => other,
-        };
+    async fn dispatch_key(&mut self, key: &str, modifiers: u8) -> Result<()> {
+        let key_actions = build_bidi_key_actions(key, modifiers);
         self.rpc
             .call(
                 "input.performActions",
@@ -674,10 +682,7 @@ impl BrowserBackend for BidiBackend {
                     "actions": [{
                         "type": "key",
                         "id": "kbd",
-                        "actions": [
-                            {"type": "keyDown", "value": mapped},
-                            {"type": "keyUp", "value": mapped}
-                        ]
+                        "actions": key_actions
                     }]
                 }),
                 8,
@@ -1193,4 +1198,73 @@ fn write_firefox_prefs(profile_dir: &PathBuf, mode: BrowserDisplayMode, mute_aud
         }
     }
     let _ = std::fs::write(profile_dir.join("user.js"), prefs);
+}
+
+const BIDI_MODIFIER_KEYS: &[(u8, &str)] = &[
+    (1, "\u{E00A}"), // Alt
+    (2, "\u{E009}"), // Control
+    (4, "\u{E03D}"), // Meta
+    (8, "\u{E008}"), // Shift
+];
+
+fn map_bidi_key_value(key: &str) -> &str {
+    match key {
+        "Enter" | "Return" => "\u{E007}",
+        "Tab" => "\u{E004}",
+        "Escape" | "Esc" => "\u{E00C}",
+        "Backspace" => "\u{E003}",
+        "Delete" => "\u{E017}",
+        "ArrowDown" | "Down" => "\u{E015}",
+        "ArrowUp" | "Up" => "\u{E013}",
+        "ArrowLeft" | "Left" => "\u{E012}",
+        "ArrowRight" | "Right" => "\u{E014}",
+        "PageUp" => "\u{E00E}",
+        "PageDown" => "\u{E00F}",
+        "Home" => "\u{E011}",
+        "End" => "\u{E010}",
+        " " | "Space" | "Spacebar" => " ",
+        other => other,
+    }
+}
+
+fn build_bidi_key_actions(key: &str, modifiers: u8) -> Vec<Value> {
+    let mapped = map_bidi_key_value(key);
+    let active_mods: Vec<&str> = BIDI_MODIFIER_KEYS
+        .iter()
+        .filter(|(bit, _)| (modifiers & bit) != 0)
+        .map(|(_, code)| *code)
+        .collect();
+    let mut actions = Vec::with_capacity(active_mods.len() * 2 + 2);
+    for code in &active_mods {
+        actions.push(json!({"type": "keyDown", "value": code}));
+    }
+    actions.push(json!({"type": "keyDown", "value": mapped}));
+    actions.push(json!({"type": "keyUp", "value": mapped}));
+    for code in active_mods.iter().rev() {
+        actions.push(json!({"type": "keyUp", "value": code}));
+    }
+    actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bidi_key_actions_nest_modifiers_and_map_special_keys() {
+        let plain = build_bidi_key_actions("Enter", 0);
+        assert_eq!(plain.len(), 2);
+        assert_eq!(plain[0], json!({"type": "keyDown", "value": "\u{E007}"}));
+        assert_eq!(plain[1], json!({"type": "keyUp", "value": "\u{E007}"}));
+
+        // Ctrl (2) + Shift (8) + "t" -> keyDown Ctrl, Shift, t; keyUp t, Shift, Ctrl
+        let chord = build_bidi_key_actions("t", 2 | 8);
+        assert_eq!(chord.len(), 6);
+        assert_eq!(chord[0], json!({"type": "keyDown", "value": "\u{E009}"}));
+        assert_eq!(chord[1], json!({"type": "keyDown", "value": "\u{E008}"}));
+        assert_eq!(chord[2], json!({"type": "keyDown", "value": "t"}));
+        assert_eq!(chord[3], json!({"type": "keyUp", "value": "t"}));
+        assert_eq!(chord[4], json!({"type": "keyUp", "value": "\u{E008}"}));
+        assert_eq!(chord[5], json!({"type": "keyUp", "value": "\u{E009}"}));
+    }
 }

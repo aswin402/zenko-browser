@@ -30,6 +30,11 @@ zenko-browser --private
 | `crates/zenko-browser` | Multi-engine `BrowserManager` (WebKit2GTK, Chromium/Helium/Brave/Edge CDP, Firefox BiDi, Obscura/Moli/Lightpanda), `bridge.js`, AXTree distillation, SSRF guard, HAR 1.2, PNG pixel diff, 0-token recipes, and Benchmark Arena |
 | `crates/zenko-webkit` | Native Linux `zenko-browser` standalone desktop binary + `zenko-webkit` sidecar RPC binary |
 
+## Documentation
+
+- [Product Requirements Document (PRD)](docs/PRD.md) — Vision, KPIs, user stories, 47-action AI tool surface, benchmark evaluation, and roadmap
+- [Architecture Guide](docs/ARCHITECTURE.md) — Crate topology, multi-engine adapters, `0600` UNIX IPC/RPC protocol, dynamic GTK3/WebKit2GTK FFI, `bridge.js`, and security/persistence layout
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

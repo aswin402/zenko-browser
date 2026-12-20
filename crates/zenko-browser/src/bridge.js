@@ -579,11 +579,109 @@
     const origOpen = XMLHttpRequest.prototype.open;
     const origSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.open = markNativeLike(function open(method, url, ...rest) {
-      this.__zbMeta = { method: String(method || 'GET').toUpperCase(), url: String(url || '') };
+      let resolvedUrl = String(url || '');
+      try {
+        if (resolvedUrl && typeof location === 'object' && location.href) {
+          resolvedUrl = new URL(resolvedUrl, location.href).href;
+        }
+      } catch (_) {}
+      this.__zbMeta = {
+        method: String(method || 'GET').toUpperCase(),
+        url: resolvedUrl,
+        async: rest.length > 0 ? rest[0] !== false : true,
+      };
       return origOpen.call(this, method, url, ...rest);
     }, origOpen);
     XMLHttpRequest.prototype.send = markNativeLike(function send(...args) {
-      const meta = this.__zbMeta || { method: 'GET', url: '' };
+      const meta = this.__zbMeta || { method: 'GET', url: '', async: true };
+      const matchedRoute = findMatchingRoute(meta.url);
+      if (matchedRoute && (matchedRoute.action === 'block' || matchedRoute.action === 'mock')) {
+        const dispatchSynthetic = (evName) => {
+          const ev = typeof ProgressEvent === 'function'
+            ? new ProgressEvent(evName)
+            : new Event(evName);
+          try {
+            this.dispatchEvent(ev);
+          } catch (_) {
+            const handler = this['on' + evName];
+            if (typeof handler === 'function') {
+              try { handler.call(this, ev); } catch (_) {}
+            }
+          }
+        };
+        if (matchedRoute.action === 'block') {
+          pushRing(netRing, {
+            kind: 'xhr',
+            method: meta.method,
+            url: cleanText(meta.url, 220),
+            status: 0,
+            ok: false,
+            ms: 0,
+            ts: Date.now(),
+            mime: '',
+            size: 0,
+            error: 'blocked by zbrowser route',
+          });
+          const fireBlock = () => {
+            try {
+              Object.defineProperty(this, 'readyState', { value: 4, configurable: true });
+              Object.defineProperty(this, 'status', { value: 0, configurable: true });
+            } catch (_) {}
+            dispatchSynthetic('readystatechange');
+            dispatchSynthetic('error');
+            dispatchSynthetic('loadend');
+          };
+          if (meta.async) queueMicrotask(fireBlock);
+          else fireBlock();
+          return;
+        }
+        if (matchedRoute.action === 'mock') {
+          const st = Number(matchedRoute.status) || 200;
+          const ct = matchedRoute.content_type || 'application/json';
+          const body = String(matchedRoute.body || '');
+          const mockResponse = (() => {
+            if (this.responseType === 'json') {
+              try { return JSON.parse(body); } catch (_) { return null; }
+            }
+            return body;
+          })();
+          pushRing(netRing, {
+            kind: 'xhr',
+            method: meta.method,
+            url: cleanText(meta.url, 220),
+            status: st,
+            ok: st >= 200 && st < 400,
+            ms: 0,
+            ts: Date.now(),
+            ct: cleanText(ct, 60),
+            mime: cleanText(ct.split(';')[0] || '', 60),
+            size: body.length,
+            preview: cleanText(body, 240),
+          });
+          const fireMock = () => {
+            try {
+              Object.defineProperty(this, 'readyState', { value: 4, configurable: true });
+              Object.defineProperty(this, 'status', { value: st, configurable: true });
+              Object.defineProperty(this, 'statusText', {
+                value: st >= 200 && st < 300 ? 'OK' : '',
+                configurable: true,
+              });
+              Object.defineProperty(this, 'responseText', { value: body, configurable: true });
+              Object.defineProperty(this, 'response', { value: mockResponse, configurable: true });
+              Object.defineProperty(this, 'responseURL', { value: meta.url, configurable: true });
+              this.getResponseHeader = (name) =>
+                String(name || '').toLowerCase() === 'content-type' ? ct : null;
+              this.getAllResponseHeaders = () => `content-type: ${ct}\r\n`;
+            } catch (_) {}
+            dispatchSynthetic('readystatechange');
+            dispatchSynthetic('load');
+            dispatchSynthetic('loadend');
+          };
+          if (meta.async) queueMicrotask(fireMock);
+          else fireMock();
+          return;
+        }
+      }
       const t0 = performance.now();
       inflight += 1;
       const finish = (errMsg) => {

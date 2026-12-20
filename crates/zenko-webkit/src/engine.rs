@@ -50,7 +50,7 @@ use libc::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::io::{self, BufRead};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
 use zenko_browser_core::{
@@ -68,7 +68,8 @@ use zenko_browser_core::{
     ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS, ZBROWSER_WEBKIT_RAM_LIMIT_MB,
     ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
     ZBROWSER_WEBKIT_RAM_STRICT_GUI, ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
-    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, parse_hex_rgb, write_owner_only_atomic,
+    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, current_utc_rfc3339, parse_hex_rgb,
+    record_history_visit_with_timestamp, write_owner_only_atomic,
 };
 
 const ZBROWSER_BRIDGE_JS: &str = include_str!("../../zenko-browser/src/bridge.js");
@@ -76,6 +77,7 @@ const ZBROWSER_BRIDGE_JS: &str = include_str!("../../zenko-browser/src/bridge.js
 pub struct SidecarLaunchConfig {
     pub gui: bool,
     pub standalone: bool,
+    pub private_mode: bool,
     pub profile_dir: PathBuf,
     pub data_dir: PathBuf,
     pub downloads_dir: PathBuf,
@@ -89,6 +91,7 @@ pub struct SidecarLaunchConfig {
     pub no_focus_steal: bool,
     pub search_engine: String,
     pub remember_sessions: bool,
+    pub save_history: bool,
     pub restore_session: bool,
     pub debug_logging: bool,
     pub theme: BrowserThemeColors,
@@ -133,6 +136,7 @@ struct EngineState {
     api: WebKitApi,
     gui: bool,
     standalone: bool,
+    private_mode: bool,
     full_render_override: bool,
     webgl: bool,
     disable_gpu: bool,
@@ -147,6 +151,7 @@ struct EngineState {
     downloads_dir: PathBuf,
     search_engine: String,
     remember_sessions: bool,
+    save_history: bool,
     restore_session: bool,
     debug_logging: bool,
     window: *mut c_void,
@@ -576,26 +581,7 @@ extern "C" fn on_window_key_press(
                 }
                 if state.tabs.len() > 1 {
                     let idx = state.active_idx.min(state.tabs.len().saturating_sub(1));
-                    let removed = state.tabs.remove(idx);
-                    unsafe {
-                        (state.api.gtk_notebook_remove_page)(state.notebook, idx as c_int);
-                        if !removed.ephemeral_context.is_null() {
-                            (state.api.g_object_unref)(removed.ephemeral_context);
-                        }
-                        if !removed.ephemeral_ucm.is_null() {
-                            (state.api.g_object_unref)(removed.ephemeral_ucm);
-                        }
-                        if !removed.ephemeral_cookie_manager.is_null() {
-                            (state.api.g_object_unref)(removed.ephemeral_cookie_manager);
-                        }
-                    }
-                    state.active_idx = idx.min(state.tabs.len().saturating_sub(1));
-                    unsafe {
-                        (state.api.gtk_notebook_set_current_page)(
-                            state.notebook,
-                            state.active_idx as c_int,
-                        );
-                    }
+                    state.close_tab_at_index(idx);
                     state.last_header_key.clear();
                     state.sync_tab_bar_visibility();
                     state.sync_active_header();
@@ -803,7 +789,7 @@ extern "C" fn on_web_process_terminated(
             }
         });
     }
-    send_json_line(&json!({
+    send_json_event(json!({
         "event": "web_process_terminated",
         "reason": reason_str,
         "code": reason,
@@ -841,6 +827,25 @@ extern "C" fn on_view_load_overlay_sync(
         }
         if !state.gui {
             return;
+        }
+        if state.standalone && state.save_history && !state.private_mode {
+            let isolated_tab = state
+                .tabs
+                .iter()
+                .find(|t| t.view == view)
+                .is_some_and(|t| t.isolated);
+            let (u, t) = state.tab_url_and_title(view);
+            if record_standalone_history_if_allowed(
+                &state.data_dir,
+                &u,
+                &t,
+                state.standalone,
+                state.save_history,
+                state.private_mode,
+                isolated_tab,
+            ) {
+                state.refresh_autocomplete();
+            }
         }
         if let Some(ref cfg_json) = state.overlay_config_json {
             let expr = format!(
@@ -1052,7 +1057,7 @@ extern "C" fn on_script_dialog(
                     url: url.clone(),
                 });
             }
-            send_json_line(&json!({
+            send_json_event(json!({
                 "event": "script_dialog",
                 "dialog_type": dtype,
                 "message": message,
@@ -1280,7 +1285,7 @@ extern "C" fn on_vault_script_message(
         let Some(state) = borrow.as_mut() else {
             return;
         };
-        if !state.gui {
+        if !state.gui || state.private_mode {
             return;
         }
         let Some(get_val) = state.api.webkit_javascript_result_get_js_value else {
@@ -1554,7 +1559,50 @@ impl EngineState {
         self.closed_tabs.push(u.to_string());
     }
 
+    fn close_tab_at_index(&mut self, idx: usize) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        let removed = self.tabs.remove(idx);
+        unsafe {
+            // Hold a strong ref across `gtk_notebook_remove_page` so `gtk_widget_destroy`
+            // never touches an already-freed widget (fixes double-destroy UAF).
+            if let Some(g_ref) = self.api.g_object_ref {
+                let _ = g_ref(removed.view);
+                (self.api.gtk_notebook_remove_page)(self.notebook, idx as c_int);
+                (self.api.gtk_widget_destroy)(removed.view);
+                (self.api.g_object_unref)(removed.view);
+            } else {
+                (self.api.gtk_notebook_remove_page)(self.notebook, idx as c_int);
+            }
+            if !removed.ephemeral_ucm.is_null() {
+                (self.api.g_object_unref)(removed.ephemeral_ucm);
+            }
+            if !removed.ephemeral_cookie_manager.is_null() {
+                (self.api.g_object_unref)(removed.ephemeral_cookie_manager);
+            }
+            if !removed.ephemeral_context.is_null() {
+                (self.api.g_object_unref)(removed.ephemeral_context);
+            }
+        }
+        self.clear_web_caches();
+        if self.active_idx >= self.tabs.len() {
+            self.active_idx = self.tabs.len().saturating_sub(1);
+        }
+        if !self.tabs.is_empty() {
+            unsafe {
+                (self.api.gtk_notebook_set_current_page)(
+                    self.notebook,
+                    self.active_idx as c_int,
+                );
+            }
+        }
+    }
+
     fn save_session_urls(&self) {
+        if self.private_mode {
+            return;
+        }
         let mut urls: Vec<String> = Vec::new();
         for tab in &self.tabs {
             let (u, _) = self.tab_url_and_title(tab.view);
@@ -1562,10 +1610,7 @@ impl EngineState {
                 urls.push(u);
             }
         }
-        let path = self.data_dir.join(ZBROWSER_LAST_SESSION_FILENAME);
-        if let Ok(bytes) = serde_json::to_vec_pretty(&urls) {
-            let _ = write_owner_only_atomic(&path, &bytes);
-        }
+        persist_session_urls_if_allowed(&self.data_dir, &urls, self.private_mode);
     }
 
     fn load_saved_session_urls(&self) -> Vec<String> {
@@ -1593,7 +1638,7 @@ impl EngineState {
     }
 
     fn offer_vault_login_prompt(&mut self, cand: PendingVaultLogin) {
-        if self.is_vault_never_domain(&cand.domain) {
+        if self.private_mode || self.is_vault_never_domain(&cand.domain) {
             return;
         }
         // Skip nagging if this exact (domain, username, password) is already encrypted in SecretVault.
@@ -3022,38 +3067,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 send_response(RpcResponse::ok(id, json!({ "tabs": state.list_tabs() })));
                 return;
             }
-            let removed = state.tabs.remove(idx);
-            unsafe {
-                // Hold a strong ref across `gtk_notebook_remove_page` so `gtk_widget_destroy`
-                // never touches an already-freed widget (fixes double-destroy UAF).
-                if let Some(g_ref) = state.api.g_object_ref {
-                    let _ = g_ref(removed.view);
-                    (state.api.gtk_notebook_remove_page)(state.notebook, idx as c_int);
-                    (state.api.gtk_widget_destroy)(removed.view);
-                    (state.api.g_object_unref)(removed.view);
-                } else {
-                    (state.api.gtk_notebook_remove_page)(state.notebook, idx as c_int);
-                }
-                if !removed.ephemeral_ucm.is_null() {
-                    (state.api.g_object_unref)(removed.ephemeral_ucm);
-                }
-                if !removed.ephemeral_cookie_manager.is_null() {
-                    (state.api.g_object_unref)(removed.ephemeral_cookie_manager);
-                }
-                if !removed.ephemeral_context.is_null() {
-                    (state.api.g_object_unref)(removed.ephemeral_context);
-                }
-            }
-            state.clear_web_caches();
-            if state.active_idx >= state.tabs.len() {
-                state.active_idx = state.tabs.len().saturating_sub(1);
-            }
-            unsafe {
-                (state.api.gtk_notebook_set_current_page)(
-                    state.notebook,
-                    state.active_idx as c_int,
-                );
-            }
+            state.close_tab_at_index(idx);
             state.sync_tab_bar_visibility();
             state.sync_active_header();
             send_response(RpcResponse::ok(id, json!({ "tabs": state.list_tabs() })));
@@ -4073,6 +4087,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         api,
         gui: cfg.gui,
         standalone: cfg.standalone,
+        private_mode: cfg.private_mode,
         full_render_override: false,
         webgl,
         disable_gpu,
@@ -4087,6 +4102,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         downloads_dir: cfg.downloads_dir,
         search_engine: cfg.search_engine,
         remember_sessions: cfg.remember_sessions,
+        save_history: cfg.save_history,
         restore_session: cfg.restore_session,
         debug_logging: cfg.debug_logging,
         window,
@@ -4242,7 +4258,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
     ENGINE.with(|cell| {
         if let Some(mut st) = cell.borrow_mut().take() {
             st.pending_vault_login = None;
-            if st.gui {
+            if st.gui && !st.private_mode {
                 st.save_session_urls();
             }
             unsafe {
@@ -4299,4 +4315,127 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// Persists open HTTP(S) tab URLs to `browser_last_session.json` unless running in `--private` mode.
+fn persist_session_urls_if_allowed(data_dir: &Path, urls: &[String], private_mode: bool) -> bool {
+    if private_mode {
+        return false;
+    }
+    let path = data_dir.join(ZBROWSER_LAST_SESSION_FILENAME);
+    if let Ok(bytes) = serde_json::to_vec_pretty(urls) {
+        write_owner_only_atomic(&path, &bytes).is_ok()
+    } else {
+        false
+    }
+}
+
+/// Records standalone desktop visits into `browser_history.json` unless disabled, private,
+/// or originating from an isolated ephemeral tab.
+fn record_standalone_history_if_allowed(
+    data_dir: &Path,
+    url: &str,
+    title: &str,
+    standalone: bool,
+    save_history: bool,
+    private_mode: bool,
+    isolated_tab: bool,
+) -> bool {
+    if !standalone || !save_history || private_mode || isolated_tab {
+        return false;
+    }
+    let now = current_utc_rfc3339();
+    record_history_visit_with_timestamp(data_dir, url, title, &now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_mode_never_persists_or_overwrites_last_session_urls() {
+        let dir = std::env::temp_dir().join(format!(
+            "zenko_webkit_priv_session_{}",
+            zenko_browser_core::new_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let session_file = dir.join(ZBROWSER_LAST_SESSION_FILENAME);
+
+        let normal_urls = vec!["https://example.com/normal".to_string()];
+        assert!(persist_session_urls_if_allowed(&dir, &normal_urls, false));
+        let before = std::fs::read_to_string(&session_file).expect("read normal session");
+        assert!(before.contains("https://example.com/normal"));
+
+        let private_urls = vec!["https://secret.example.com/private".to_string()];
+        assert!(!persist_session_urls_if_allowed(&dir, &private_urls, true));
+        let after = std::fs::read_to_string(&session_file).expect("read after private close");
+        assert_eq!(before, after);
+        assert!(!after.contains("secret.example.com"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn standalone_history_respects_private_isolated_and_save_flags() {
+        let dir = std::env::temp_dir().join(format!(
+            "zenko_webkit_hist_guard_{}",
+            zenko_browser_core::new_id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let hist_file = dir.join(zenko_browser_core::ZBROWSER_HISTORY_FILENAME);
+
+        // Private, isolated, non-standalone, and disabled modes must NOT write history.
+        assert!(!record_standalone_history_if_allowed(
+            &dir,
+            "https://private.example.com",
+            "Private",
+            true,
+            true,
+            true,
+            false
+        ));
+        assert!(!record_standalone_history_if_allowed(
+            &dir,
+            "https://isolated.example.com",
+            "Isolated",
+            true,
+            true,
+            false,
+            true
+        ));
+        assert!(!record_standalone_history_if_allowed(
+            &dir,
+            "https://sidecar.example.com",
+            "Sidecar",
+            false,
+            true,
+            false,
+            false
+        ));
+        assert!(!record_standalone_history_if_allowed(
+            &dir,
+            "https://disabled.example.com",
+            "Disabled",
+            true,
+            false,
+            false,
+            false
+        ));
+        assert!(!hist_file.exists());
+
+        // Standalone non-private normal tab records sanitized URL.
+        assert!(record_standalone_history_if_allowed(
+            &dir,
+            "https://docs.rs/zenko?token=secret999&q=browser",
+            "Zenko Docs",
+            true,
+            true,
+            false,
+            false
+        ));
+        let raw = std::fs::read_to_string(&hist_file).expect("read history");
+        assert!(raw.contains("https://docs.rs/zenko?q=browser"));
+        assert!(!raw.contains("secret999"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

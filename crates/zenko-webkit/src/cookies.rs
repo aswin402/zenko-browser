@@ -13,6 +13,58 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SOUP_COOKIE_MAX_AGE_SESSION: c_int = -1;
 
+struct RetainedCookieManager {
+    ptr: *mut c_void,
+    retained: bool,
+    unref: unsafe extern "C" fn(*mut c_void),
+}
+
+impl RetainedCookieManager {
+    /// Retains a strong GObject reference to `cm` when `g_object_ref` is available so
+    /// ephemeral per-tab cookie managers remain alive across sequential async callbacks.
+    unsafe fn retain(api: &WebKitApi, cm: *mut c_void) -> Self {
+        Self::retain_with(cm, api.g_object_ref, api.g_object_unref)
+    }
+
+    fn retain_with(
+        cm: *mut c_void,
+        ref_fn: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+        unref: unsafe extern "C" fn(*mut c_void),
+    ) -> Self {
+        let retained = if !cm.is_null()
+            && let Some(g_ref) = ref_fn
+        {
+            // SAFETY: caller guarantees `cm` is a valid GObject pointer for `g_object_ref`.
+            unsafe {
+                let _ = g_ref(cm);
+            }
+            true
+        } else {
+            false
+        };
+        Self {
+            ptr: cm,
+            retained,
+            unref,
+        }
+    }
+
+    fn as_ptr(&self) -> *mut c_void {
+        self.ptr
+    }
+}
+
+impl Drop for RetainedCookieManager {
+    fn drop(&mut self) {
+        if self.retained && !self.ptr.is_null() {
+            // SAFETY: paired 1:1 with `g_object_ref` performed in `Self::retain_with`.
+            unsafe { (self.unref)(self.ptr) };
+            self.ptr = ptr::null_mut();
+            self.retained = false;
+        }
+    }
+}
+
 struct ListCookiesCtx {
     api: WebKitApi,
     req_id: u64,
@@ -22,7 +74,7 @@ struct ListCookiesCtx {
 
 struct AddCookiesChain {
     api: WebKitApi,
-    cm: *mut c_void,
+    cm: RetainedCookieManager,
     req_id: u64,
     cookies: Vec<*mut c_void>,
     cursor: usize,
@@ -30,9 +82,22 @@ struct AddCookiesChain {
     send_resp: fn(RpcResponse),
 }
 
+impl Drop for AddCookiesChain {
+    fn drop(&mut self) {
+        if let Some(soup_free) = self.api.soup_cookie_free {
+            for ptr in self.cookies.drain(..) {
+                if !ptr.is_null() {
+                    // SAFETY: each non-null pointer was created via `soup_cookie_new` and not yet freed.
+                    unsafe { soup_free(ptr) };
+                }
+            }
+        }
+    }
+}
+
 struct ClearCookiesFetchCtx {
     api: WebKitApi,
-    cm: *mut c_void,
+    cm: RetainedCookieManager,
     req_id: u64,
     used_all: bool,
     send_resp: fn(RpcResponse),
@@ -40,12 +105,25 @@ struct ClearCookiesFetchCtx {
 
 struct DeleteCookiesChain {
     api: WebKitApi,
-    cm: *mut c_void,
+    cm: RetainedCookieManager,
     req_id: u64,
     cookies: Vec<*mut c_void>,
     cursor: usize,
     deleted: usize,
     send_resp: fn(RpcResponse),
+}
+
+impl Drop for DeleteCookiesChain {
+    fn drop(&mut self) {
+        if let Some(soup_free) = self.api.soup_cookie_free {
+            for ptr in self.cookies.drain(..) {
+                if !ptr.is_null() {
+                    // SAFETY: each non-null pointer was owned from the cookie list and not yet freed.
+                    unsafe { soup_free(ptr) };
+                }
+            }
+        }
+    }
 }
 
 fn is_http_url(u: &str) -> bool {
@@ -360,9 +438,10 @@ pub fn set_cookies_async(
         return;
     }
 
+    let retained_cm = unsafe { RetainedCookieManager::retain(&api, cm) };
     let chain = Box::new(AddCookiesChain {
         api,
-        cm,
+        cm: retained_cm,
         req_id,
         cookies: built,
         cursor: 0,
@@ -373,7 +452,7 @@ pub fn set_cookies_async(
     step_add_cookie(chain);
 }
 
-fn step_add_cookie(mut chain: Box<AddCookiesChain>) {
+fn step_add_cookie(chain: Box<AddCookiesChain>) {
     if chain.cursor >= chain.cookies.len() {
         (chain.send_resp)(RpcResponse::ok(
             chain.req_id,
@@ -382,20 +461,13 @@ fn step_add_cookie(mut chain: Box<AddCookiesChain>) {
         return;
     }
     let Some(add_fn) = chain.api.webkit_cookie_manager_add_cookie else {
-        if let Some(soup_free) = chain.api.soup_cookie_free {
-            for ptr in chain.cookies.drain(chain.cursor..) {
-                if !ptr.is_null() {
-                    unsafe { soup_free(ptr) };
-                }
-            }
-        }
         (chain.send_resp)(RpcResponse::ok(
             chain.req_id,
             json!({ "supported": false, "applied": chain.applied }),
         ));
         return;
     };
-    let cm = chain.cm;
+    let cm = chain.cm.as_ptr();
     let cookie_ptr = chain.cookies[chain.cursor];
     unsafe {
         add_fn(
@@ -463,9 +535,10 @@ pub fn clear_cookies_async(
         )
     {
         let c_uri = WebKitApi::cstring(target_url);
+        let retained_cm = unsafe { RetainedCookieManager::retain(&api, cm) };
         let ctx = Box::new(ClearCookiesFetchCtx {
             api,
-            cm,
+            cm: retained_cm,
             req_id,
             used_all: false,
             send_resp,
@@ -486,9 +559,10 @@ pub fn clear_cookies_async(
         api.webkit_cookie_manager_get_all_cookies,
         api.webkit_cookie_manager_get_all_cookies_finish,
     ) {
+        let retained_cm = unsafe { RetainedCookieManager::retain(&api, cm) };
         let ctx = Box::new(ClearCookiesFetchCtx {
             api,
-            cm,
+            cm: retained_cm,
             req_id,
             used_all: true,
             send_resp,
@@ -560,7 +634,7 @@ extern "C" fn on_clear_fetch_done(
     step_delete_cookie(chain);
 }
 
-fn step_delete_cookie(mut chain: Box<DeleteCookiesChain>) {
+fn step_delete_cookie(chain: Box<DeleteCookiesChain>) {
     if chain.cursor >= chain.cookies.len() {
         (chain.send_resp)(RpcResponse::ok(
             chain.req_id,
@@ -569,20 +643,13 @@ fn step_delete_cookie(mut chain: Box<DeleteCookiesChain>) {
         return;
     }
     let Some(del_fn) = chain.api.webkit_cookie_manager_delete_cookie else {
-        if let Some(soup_free) = chain.api.soup_cookie_free {
-            for ptr in chain.cookies.drain(chain.cursor..) {
-                if !ptr.is_null() {
-                    unsafe { soup_free(ptr) };
-                }
-            }
-        }
         (chain.send_resp)(RpcResponse::ok(
             chain.req_id,
             json!({ "supported": false, "deleted": chain.deleted }),
         ));
         return;
     };
-    let cm = chain.cm;
+    let cm = chain.cm.as_ptr();
     let cookie_ptr = chain.cookies[chain.cursor];
     unsafe {
         del_fn(
@@ -622,4 +689,88 @@ extern "C" fn on_delete_cookie_step_done(
     }
     chain.cursor += 1;
     step_delete_cookie(chain);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static REF_COUNT: AtomicUsize = AtomicUsize::new(0);
+    static UNREF_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn mock_g_object_ref(ptr: *mut c_void) -> *mut c_void {
+        REF_COUNT.fetch_add(1, Ordering::SeqCst);
+        ptr
+    }
+
+    unsafe extern "C" fn mock_g_object_unref(_ptr: *mut c_void) {
+        UNREF_COUNT.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn retained_cookie_manager_balances_ref_and_unref_across_moves() {
+        REF_COUNT.store(0, Ordering::SeqCst);
+        UNREF_COUNT.store(0, Ordering::SeqCst);
+
+        let mut dummy: u8 = 42;
+        let raw = (&mut dummy as *mut u8).cast::<c_void>();
+        {
+            let first = RetainedCookieManager::retain_with(
+                raw,
+                Some(mock_g_object_ref),
+                mock_g_object_unref,
+            );
+            assert_eq!(first.as_ptr(), raw);
+            assert_eq!(REF_COUNT.load(Ordering::SeqCst), 1);
+            assert_eq!(UNREF_COUNT.load(Ordering::SeqCst), 0);
+
+            // Moving ownership (as ClearCookiesFetchCtx -> DeleteCookiesChain does)
+            // must neither double-ref nor double-unref.
+            let moved = first;
+            assert_eq!(moved.as_ptr(), raw);
+            assert_eq!(REF_COUNT.load(Ordering::SeqCst), 1);
+            assert_eq!(UNREF_COUNT.load(Ordering::SeqCst), 0);
+        }
+        assert_eq!(REF_COUNT.load(Ordering::SeqCst), 1);
+        assert_eq!(UNREF_COUNT.load(Ordering::SeqCst), 1);
+
+        // Null pointer or missing g_object_ref must not call g_object_unref.
+        {
+            let null_cm = RetainedCookieManager::retain_with(
+                ptr::null_mut(),
+                Some(mock_g_object_ref),
+                mock_g_object_unref,
+            );
+            let unretained = RetainedCookieManager::retain_with(raw, None, mock_g_object_unref);
+            assert!(null_cm.as_ptr().is_null());
+            assert_eq!(unretained.as_ptr(), raw);
+        }
+        assert_eq!(REF_COUNT.load(Ordering::SeqCst), 1);
+        assert_eq!(UNREF_COUNT.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn cookie_host_and_domain_helpers_parse_ipv4_ipv6_and_ports() {
+        assert_eq!(
+            extract_http_host("https://Example.COM:8443/path?a=1").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            extract_http_host("http://[::1]:3000/app").as_deref(),
+            Some("::1")
+        );
+        assert!(extract_http_host("file:///etc/passwd").is_none());
+
+        let c = json!({"name": "sid", "url": "https://app.example.com/login"});
+        assert_eq!(
+            resolve_cookie_domain(&c, Some("fallback.test")).as_deref(),
+            Some("app.example.com")
+        );
+        assert_eq!(
+            resolve_cookie_domain(&json!({"name": "sid"}), Some("fallback.test")).as_deref(),
+            Some("fallback.test")
+        );
+        assert_eq!(compute_max_age(&json!({})), SOUP_COOKIE_MAX_AGE_SESSION);
+    }
 }

@@ -117,45 +117,153 @@ pub fn install_standalone_desktop_app(
     source_bin: &Path,
     set_default: bool,
 ) -> Result<Value, String> {
-    let xdg_data = xdg_data_home()
-        .ok_or_else(|| "cannot resolve XDG_DATA_HOME / HOME for desktop install".to_string())?;
-    let bin_dir = user_local_bin_dir()
-        .ok_or_else(|| "cannot resolve ~/.local/bin for binary install".to_string())?;
-    std::fs::create_dir_all(&bin_dir)
-        .map_err(|e| format!("failed to create {}: {e}", bin_dir.display()))?;
+    install_standalone_desktop_app_with_progress(source_bin, set_default, |_| {})
+}
+
+/// Same as [`install_standalone_desktop_app`], emitting live `TuiStepEvent` progress updates
+/// for interactive `cargo-pretty`-style TUI rendering.
+pub fn install_standalone_desktop_app_with_progress<F>(
+    source_bin: &Path,
+    set_default: bool,
+    on_step: F,
+) -> Result<Value, String>
+where
+    F: Fn(crate::tui::TuiStepEvent),
+{
+    use crate::tui::TuiStepEvent;
+
+    on_step(TuiStepEvent::Start {
+        index: 0,
+        detail: "XDG_DATA_HOME + ~/.local/bin".into(),
+    });
+    let xdg_data = xdg_data_home().ok_or_else(|| {
+        let msg = "cannot resolve XDG_DATA_HOME / HOME for desktop install".to_string();
+        on_step(TuiStepEvent::Fail {
+            index: 0,
+            detail: msg.clone(),
+        });
+        msg
+    })?;
+    let bin_dir = user_local_bin_dir().ok_or_else(|| {
+        let msg = "cannot resolve ~/.local/bin for binary install".to_string();
+        on_step(TuiStepEvent::Fail {
+            index: 0,
+            detail: msg.clone(),
+        });
+        msg
+    })?;
+    std::fs::create_dir_all(&bin_dir).map_err(|e| {
+        let msg = format!("failed to create {}: {e}", bin_dir.display());
+        on_step(TuiStepEvent::Fail {
+            index: 0,
+            detail: msg.clone(),
+        });
+        msg
+    })?;
+    on_step(TuiStepEvent::Done {
+        index: 0,
+        detail: bin_dir.display().to_string(),
+    });
 
     let installed_bin = bin_dir.join(ZBROWSER_DESKTOP_BINARY);
+    on_step(TuiStepEvent::Start {
+        index: 1,
+        detail: installed_bin.display().to_string(),
+    });
     let src_canon = std::fs::canonicalize(source_bin).unwrap_or_else(|_| source_bin.to_path_buf());
     let dst_canon = std::fs::canonicalize(&installed_bin).ok();
     if dst_canon.as_ref() != Some(&src_canon) {
         let tmp_bin = bin_dir.join(format!(".{ZBROWSER_DESKTOP_BINARY}.tmp.{}", std::process::id()));
-        std::fs::copy(&src_canon, &tmp_bin)
-            .map_err(|e| format!("failed to copy {}: {e}", src_canon.display()))?;
+        std::fs::copy(&src_canon, &tmp_bin).map_err(|e| {
+            let msg = format!("failed to copy {}: {e}", src_canon.display());
+            on_step(TuiStepEvent::Fail {
+                index: 1,
+                detail: msg.clone(),
+            });
+            msg
+        })?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&tmp_bin, std::fs::Permissions::from_mode(0o755));
         }
-        std::fs::rename(&tmp_bin, &installed_bin)
-            .map_err(|e| format!("failed to install {}: {e}", installed_bin.display()))?;
+        std::fs::rename(&tmp_bin, &installed_bin).map_err(|e| {
+            let msg = format!("failed to install {}: {e}", installed_bin.display());
+            on_step(TuiStepEvent::Fail {
+                index: 1,
+                detail: msg.clone(),
+            });
+            msg
+        })?;
     }
+    let bin_size_kb = std::fs::metadata(&installed_bin)
+        .map(|m| m.len() / 1024)
+        .unwrap_or(0);
+    on_step(TuiStepEvent::Done {
+        index: 1,
+        detail: format!("{} ({:.1} MB)", installed_bin.display(), (bin_size_kb as f64) / 1024.0),
+    });
 
     let icon_dir = xdg_data.join("icons").join("hicolor").join("256x256").join("apps");
-    std::fs::create_dir_all(&icon_dir)
-        .map_err(|e| format!("failed to create {}: {e}", icon_dir.display()))?;
     let icon_path = icon_dir.join(format!("{ZBROWSER_APP_ID}.png"));
-    std::fs::write(&icon_path, ZENKO_BROWSER_ICON_PNG)
-        .map_err(|e| format!("failed to write {}: {e}", icon_path.display()))?;
+    on_step(TuiStepEvent::Start {
+        index: 2,
+        detail: icon_path.display().to_string(),
+    });
+    std::fs::create_dir_all(&icon_dir).map_err(|e| {
+        let msg = format!("failed to create {}: {e}", icon_dir.display());
+        on_step(TuiStepEvent::Fail {
+            index: 2,
+            detail: msg.clone(),
+        });
+        msg
+    })?;
+    std::fs::write(&icon_path, ZENKO_BROWSER_ICON_PNG).map_err(|e| {
+        let msg = format!("failed to write {}: {e}", icon_path.display());
+        on_step(TuiStepEvent::Fail {
+            index: 2,
+            detail: msg.clone(),
+        });
+        msg
+    })?;
+    on_step(TuiStepEvent::Done {
+        index: 2,
+        detail: icon_path.display().to_string(),
+    });
 
     let apps_dir = xdg_data.join("applications");
-    std::fs::create_dir_all(&apps_dir)
-        .map_err(|e| format!("failed to create {}: {e}", apps_dir.display()))?;
     let desktop_path = apps_dir.join(format!("{ZBROWSER_APP_ID}.desktop"));
+    on_step(TuiStepEvent::Start {
+        index: 3,
+        detail: desktop_path.display().to_string(),
+    });
+    std::fs::create_dir_all(&apps_dir).map_err(|e| {
+        let msg = format!("failed to create {}: {e}", apps_dir.display());
+        on_step(TuiStepEvent::Fail {
+            index: 3,
+            detail: msg.clone(),
+        });
+        msg
+    })?;
     let desktop_body = build_standalone_desktop_entry(&installed_bin, &icon_path);
-    std::fs::write(&desktop_path, desktop_body)
-        .map_err(|e| format!("failed to write {}: {e}", desktop_path.display()))?;
+    std::fs::write(&desktop_path, desktop_body).map_err(|e| {
+        let msg = format!("failed to write {}: {e}", desktop_path.display());
+        on_step(TuiStepEvent::Fail {
+            index: 3,
+            detail: msg.clone(),
+        });
+        msg
+    })?;
+    on_step(TuiStepEvent::Done {
+        index: 3,
+        detail: desktop_path.display().to_string(),
+    });
 
     // Best-effort refresh of XDG desktop & icon caches (ignore if tools absent).
+    on_step(TuiStepEvent::Start {
+        index: 4,
+        detail: "update-desktop-database + gtk-update-icon-cache".into(),
+    });
     let _ = std::process::Command::new("update-desktop-database")
         .arg(&apps_dir)
         .output();
@@ -163,15 +271,35 @@ pub fn install_standalone_desktop_app(
         .args(["-f", "-t"])
         .arg(xdg_data.join("icons").join("hicolor"))
         .output();
+    on_step(TuiStepEvent::Done {
+        index: 4,
+        detail: "XDG caches synced".into(),
+    });
 
     let default_set = if set_default {
+        on_step(TuiStepEvent::Start {
+            index: 5,
+            detail: "xdg-settings default-web-browser".into(),
+        });
         let desktop_id = format!("{ZBROWSER_APP_ID}.desktop");
-        std::process::Command::new("xdg-settings")
+        let applied = std::process::Command::new("xdg-settings")
             .args(["set", "default-web-browser", &desktop_id])
             .status()
             .map(|s| s.success())
-            .unwrap_or(false)
+            .unwrap_or(false);
+        on_step(TuiStepEvent::Done {
+            index: 5,
+            detail: match applied {
+                true => desktop_id,
+                false => "xdg-settings unavailable".into(),
+            },
+        });
+        applied
     } else {
+        on_step(TuiStepEvent::Skip {
+            index: 5,
+            detail: "pass --set-default to enable".into(),
+        });
         false
     };
 
@@ -188,31 +316,97 @@ pub fn install_standalone_desktop_app(
 /// Removes the user's standalone desktop installation (`zenko-browser` binary, icon, `.desktop`)
 /// without deleting any bookmarks, history, cookies, or SecretVault credentials.
 pub fn uninstall_standalone_desktop_app() -> Result<Value, String> {
+    uninstall_standalone_desktop_app_with_progress(|_| {})
+}
+
+/// Same as [`uninstall_standalone_desktop_app`], emitting live `TuiStepEvent` progress updates.
+pub fn uninstall_standalone_desktop_app_with_progress<F>(on_step: F) -> Result<Value, String>
+where
+    F: Fn(crate::tui::TuiStepEvent),
+{
+    use crate::tui::TuiStepEvent;
+
     let mut removed = Vec::new();
+    on_step(TuiStepEvent::Start {
+        index: 0,
+        detail: "~/.local/bin/zenko-browser".into(),
+    });
     if let Some(bin_dir) = user_local_bin_dir() {
         let bin_path = bin_dir.join(ZBROWSER_DESKTOP_BINARY);
         if bin_path.exists() && std::fs::remove_file(&bin_path).is_ok() {
-            removed.push(bin_path.display().to_string());
+            let p = bin_path.display().to_string();
+            removed.push(p.clone());
+            on_step(TuiStepEvent::Done { index: 0, detail: p });
+        } else {
+            on_step(TuiStepEvent::Skip {
+                index: 0,
+                detail: "not installed".into(),
+            });
         }
+    } else {
+        on_step(TuiStepEvent::Skip {
+            index: 0,
+            detail: "HOME unresolved".into(),
+        });
     }
+
     if let Some(xdg_data) = xdg_data_home() {
         let apps_dir = xdg_data.join("applications");
         let desktop_path = apps_dir.join(format!("{ZBROWSER_APP_ID}.desktop"));
+        on_step(TuiStepEvent::Start {
+            index: 1,
+            detail: desktop_path.display().to_string(),
+        });
         if desktop_path.exists() && std::fs::remove_file(&desktop_path).is_ok() {
-            removed.push(desktop_path.display().to_string());
+            let p = desktop_path.display().to_string();
+            removed.push(p.clone());
+            on_step(TuiStepEvent::Done { index: 1, detail: p });
+        } else {
+            on_step(TuiStepEvent::Skip {
+                index: 1,
+                detail: "not installed".into(),
+            });
         }
+
         let icon_path = xdg_data
             .join("icons")
             .join("hicolor")
             .join("256x256")
             .join("apps")
             .join(format!("{ZBROWSER_APP_ID}.png"));
+        on_step(TuiStepEvent::Start {
+            index: 2,
+            detail: icon_path.display().to_string(),
+        });
         if icon_path.exists() && std::fs::remove_file(&icon_path).is_ok() {
-            removed.push(icon_path.display().to_string());
+            let p = icon_path.display().to_string();
+            removed.push(p.clone());
+            on_step(TuiStepEvent::Done { index: 2, detail: p });
+        } else {
+            on_step(TuiStepEvent::Skip {
+                index: 2,
+                detail: "not installed".into(),
+            });
         }
+
+        on_step(TuiStepEvent::Start {
+            index: 3,
+            detail: "update-desktop-database".into(),
+        });
         let _ = std::process::Command::new("update-desktop-database")
             .arg(&apps_dir)
             .output();
+        on_step(TuiStepEvent::Done {
+            index: 3,
+            detail: "XDG cache synced".into(),
+        });
+    } else {
+        for idx in 1..=3 {
+            on_step(TuiStepEvent::Skip {
+                index: idx,
+                detail: "XDG_DATA_HOME unresolved".into(),
+            });
+        }
     }
     Ok(json!({
         "ok": true,
@@ -991,6 +1185,10 @@ pub fn is_vault_bar_visible(api: &WebKitApi, handles: &ChromeHandles) -> bool {
         .unwrap_or(false)
 }
 
+pub fn format_vault_prompt_message(domain: &str, username: &str) -> String {
+    format!("Save login for {domain} ({username}) in Zenko ChaCha20-Poly1305 Vault?")
+}
+
 pub fn show_vault_prompt(api: &WebKitApi, handles: &ChromeHandles, domain: &str, username: &str) {
     if handles.vault_bar.is_null() {
         return;
@@ -998,7 +1196,7 @@ pub fn show_vault_prompt(api: &WebKitApi, handles: &ChromeHandles, domain: &str,
     if !handles.vault_label.is_null()
         && let Some(set_txt) = api.gtk_label_set_text
     {
-        let msg = format!("Save login for {domain} ({username}) in Zenko AES-256 Vault?");
+        let msg = format_vault_prompt_message(domain, username);
         let c = WebKitApi::cstring(&msg);
         unsafe { set_txt(handles.vault_label, c.as_ptr()) };
     }
@@ -1636,5 +1834,9 @@ mod tests {
         assert!(desktop.contains("x-scheme-handler/https;"));
         assert!(desktop.contains("[Desktop Action private-window]"));
         assert!(!desktop.contains("NoDisplay=true"));
+
+        let vault_msg = format_vault_prompt_message("github.com", "alice");
+        assert!(vault_msg.contains("ChaCha20-Poly1305"));
+        assert!(!vault_msg.contains("AES-256"));
     }
 }

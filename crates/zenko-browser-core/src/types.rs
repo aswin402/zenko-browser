@@ -314,7 +314,7 @@ fn default_one_u32() -> u32 {
 
 /// Non-secret credential metadata stored in `browser_logins.json`.
 /// The actual password is NEVER stored in this struct or file — it lives exclusively in Zenko's
-/// AES-256-GCM `SecretVault` under `zbrowser_login:<id>`.
+/// ChaCha20-Poly1305 `BrowserVault` / `SecretVault` under `zbrowser_login:<id>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedLoginMeta {
     pub id: String,

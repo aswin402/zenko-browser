@@ -115,9 +115,47 @@ struct SharedXvfb {
     display: String,
     width: u32,
     height: u32,
+    active_users: usize,
 }
 
 static SHARED_XVFB: OnceLock<Mutex<Option<SharedXvfb>>> = OnceLock::new();
+
+/// Refcounted lease on the process-wide headless `Xvfb` instance.
+/// Releasing the last active lease cleanly terminates `Xvfb` so idle hibernation returns to `0 MB`.
+struct XvfbLease {
+    active: bool,
+}
+
+impl XvfbLease {
+    async fn release_async(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        release_shared_xvfb_async().await;
+    }
+}
+
+impl Drop for XvfbLease {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        if let Some(slot) = SHARED_XVFB.get()
+            && let Ok(mut guard) = slot.try_lock()
+            && let Some(existing) = guard.as_mut()
+        {
+            existing.active_users = existing.active_users.saturating_sub(1);
+            if existing.active_users == 0
+                && let Some(mut dead) = guard.take()
+            {
+                let _ = dead.child.start_kill();
+                let _ = dead.child.try_wait();
+            }
+        }
+    }
+}
 
 pub struct WebKitBackend {
     mode: BrowserDisplayMode,
@@ -127,7 +165,7 @@ pub struct WebKitBackend {
     attached_external: bool,
     remote_pid: Option<u32>,
     connected: Arc<AtomicBool>,
-    using_xvfb: bool,
+    xvfb_lease: Option<XvfbLease>,
     routes: Vec<BrowserRouteRule>,
     human_takeover: Arc<AtomicBool>,
     human_takeover_dirty: Arc<AtomicBool>,
@@ -243,6 +281,8 @@ impl Drop for WebKitBackend {
             let _ = c.start_kill();
             let _ = c.try_wait();
         }
+        // Release any held Xvfb lease after `zenko-webkit` exits so Xvfb isn't orphaned.
+        let _ = self.xvfb_lease.take();
     }
 }
 
@@ -307,7 +347,7 @@ impl WebKitBackend {
             attached_external: true,
             remote_pid,
             connected,
-            using_xvfb: false,
+            xvfb_lease: None,
             routes: Vec::new(),
             human_takeover,
             human_takeover_dirty,
@@ -343,19 +383,23 @@ impl WebKitBackend {
         // - On pure-Wayland (no XWayland) or displayless servers/CI, Headless falls back cleanly
         //   to private `Xvfb` (`LIBGL_ALWAYS_SOFTWARE=1`), while GUI uses native Wayland.
         let x11_display = detect_x11_display();
-        let (using_xvfb, x11_target, wayland_fallback) = match (spec.mode, x11_display) {
-            (BrowserDisplayMode::Headless, Some(disp)) => (false, Some(disp), None),
+        let (xvfb_lease, x11_target, wayland_fallback) = match (spec.mode, x11_display) {
+            (BrowserDisplayMode::Headless, Some(disp)) => (None, Some(disp), None),
             (BrowserDisplayMode::Headless, None) => {
-                let disp = acquire_shared_xvfb(
+                let (disp, lease) = acquire_shared_xvfb(
                     spec.viewport_width.max(zenko_browser_core::ZBROWSER_XVFB_MIN_WIDTH),
                     spec.viewport_height.max(zenko_browser_core::ZBROWSER_XVFB_MIN_HEIGHT),
                 )
                 .await?;
-                (true, Some(disp), None)
+                (Some(lease), Some(disp), None)
             }
-            (BrowserDisplayMode::Gui, Some(disp)) => (false, Some(disp), None),
-            (BrowserDisplayMode::Gui, None) => (false, None, detect_desktop_display()),
-            (BrowserDisplayMode::Attach, _) => unreachable!(),
+            (BrowserDisplayMode::Gui, Some(disp)) => (None, Some(disp), None),
+            (BrowserDisplayMode::Gui, None) => (None, None, detect_desktop_display()),
+            (BrowserDisplayMode::Attach, _) => {
+                return Err(BrowserError::Tool(
+                    "no running standalone Zenko Browser socket available to attach".into(),
+                ));
+            }
         };
 
         let mut cmd = Command::new(&sidecar_path);
@@ -445,7 +489,7 @@ impl WebKitBackend {
                 cmd.env("DISPLAY", disp);
                 cmd.env_remove("WAYLAND_DISPLAY");
                 cmd.env("GDK_BACKEND", "x11");
-                if using_xvfb {
+                if xvfb_lease.is_some() {
                     cmd.env("LIBGL_ALWAYS_SOFTWARE", "1");
                 }
             }
@@ -563,7 +607,7 @@ impl WebKitBackend {
             attached_external: false,
             remote_pid: None,
             connected,
-            using_xvfb,
+            xvfb_lease,
             routes: Vec::new(),
             human_takeover,
             human_takeover_dirty,
@@ -730,19 +774,25 @@ async fn read_stderr_brief(stderr: Option<tokio::process::ChildStderr>) -> Strin
     buf.trim().to_string()
 }
 
-/// Acquires or reuses a process-wide warm `Xvfb` display in 0ms on launches #2+, avoiding
-/// repeated Xvfb startup/teardown overhead while keeping `kill_on_drop(true)` process hygiene.
-async fn acquire_shared_xvfb(width: u32, height: u32) -> Result<String> {
+/// Acquires or reuses a refcounted process-wide `Xvfb` display; returns a lease whose
+/// release stops `Xvfb` cleanly when no headless WebKit sessions remain active (`0 MB` idle).
+async fn acquire_shared_xvfb(width: u32, height: u32) -> Result<(String, XvfbLease)> {
     let slot = SHARED_XVFB.get_or_init(|| Mutex::new(None));
     let mut guard = slot.lock().await;
     if let Some(existing) = guard.as_mut() {
         let alive = matches!(existing.child.try_wait(), Ok(None));
         if alive && existing.width >= width && existing.height >= height {
-            return Ok(existing.display.clone());
+            existing.active_users = existing.active_users.saturating_add(1);
+            return Ok((existing.display.clone(), XvfbLease { active: true }));
         }
-        let _ = existing.child.start_kill();
-        let _ = existing.child.try_wait();
-        *guard = None;
+        if !alive || existing.active_users == 0 {
+            let _ = existing.child.start_kill();
+            let _ = existing.child.try_wait();
+            *guard = None;
+        } else {
+            existing.active_users = existing.active_users.saturating_add(1);
+            return Ok((existing.display.clone(), XvfbLease { active: true }));
+        }
     }
     let (child, display) = spawn_xvfb(width, height).await?;
     *guard = Some(SharedXvfb {
@@ -750,8 +800,29 @@ async fn acquire_shared_xvfb(width: u32, height: u32) -> Result<String> {
         display: display.clone(),
         width,
         height,
+        active_users: 1,
     });
-    Ok(display)
+    Ok((display, XvfbLease { active: true }))
+}
+
+async fn release_shared_xvfb_async() {
+    let Some(slot) = SHARED_XVFB.get() else {
+        return;
+    };
+    let mut guard = slot.lock().await;
+    let should_stop = match guard.as_mut() {
+        Some(existing) => {
+            existing.active_users = existing.active_users.saturating_sub(1);
+            existing.active_users == 0
+        }
+        None => false,
+    };
+    if should_stop
+        && let Some(mut dead) = guard.take()
+    {
+        let _ = dead.child.kill().await;
+        let _ = dead.child.wait().await;
+    }
 }
 
 async fn spawn_xvfb(width: u32, height: u32) -> Result<(Child, String)> {
@@ -1232,7 +1303,7 @@ impl BrowserBackend for WebKitBackend {
         if self.attached_external {
             return Ok(mode == BrowserDisplayMode::Gui);
         }
-        if mode == BrowserDisplayMode::Attach || self.using_xvfb {
+        if mode == BrowserDisplayMode::Attach || self.xvfb_lease.is_some() {
             return Ok(false);
         }
         if self.mode == mode {
@@ -1617,6 +1688,32 @@ impl BrowserBackend for WebKitBackend {
             let _ = child.kill().await;
             let _ = child.wait().await;
         }
+        if let Some(mut lease) = self.xvfb_lease.take() {
+            lease.release_async().await;
+        }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn xvfb_lease_release_is_idempotent_without_active_server() {
+        let mut lease = XvfbLease { active: true };
+        lease.release_async().await;
+        assert!(!lease.active);
+        // Second release and Drop must both be no-ops.
+        lease.release_async().await;
+        drop(lease);
+    }
+
+    #[test]
+    fn bridge_js_routes_intercept_both_fetch_and_xhr() {
+        let src = crate::cdp::ZBROWSER_BRIDGE_JS;
+        assert!(src.contains("XMLHttpRequest.prototype.send = markNativeLike"));
+        assert!(src.contains("const matchedRoute = findMatchingRoute(meta.url);"));
+        assert!(src.contains("dispatchSynthetic('readystatechange')"));
     }
 }

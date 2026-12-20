@@ -18,7 +18,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, ChildStderr, Command};
@@ -126,6 +126,7 @@ struct CdpRpc {
     tx: mpsc::UnboundedSender<String>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
     events: Arc<Mutex<CdpEventState>>,
+    connected: Arc<AtomicBool>,
     _reader_handle: tokio::task::JoinHandle<()>,
 }
 
@@ -149,6 +150,8 @@ impl CdpRpc {
         let events_reader = events.clone();
         let tx_reader = tx.clone();
         let id_reader = next_id.clone();
+        let connected = Arc::new(AtomicBool::new(true));
+        let connected_reader = connected.clone();
 
         let writer_handle = tokio::spawn(async move {
             while let Some(msg) = rx.recv().await {
@@ -194,6 +197,7 @@ impl CdpRpc {
                     }
                 }
             }
+            connected_reader.store(false, Ordering::Relaxed);
             writer_handle.abort();
             let mut map = pending_reader.lock().await;
             for (_, waiter) in map.drain() {
@@ -206,8 +210,13 @@ impl CdpRpc {
             tx,
             pending,
             events,
+            connected,
             _reader_handle: reader_handle,
         })
+    }
+
+    fn is_connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
     }
 
     async fn call(
@@ -252,6 +261,7 @@ impl CdpRpc {
 
 impl Drop for CdpRpc {
     fn drop(&mut self) {
+        self.connected.store(false, Ordering::Relaxed);
         self._reader_handle.abort();
     }
 }
@@ -980,6 +990,9 @@ impl BrowserBackend for CdpBackend {
     }
 
     fn is_alive(&mut self) -> bool {
+        if !self.rpc.is_connected() {
+            return false;
+        }
         match self.child.as_mut() {
             Some(child) => matches!(child.try_wait(), Ok(None)),
             None => true,
@@ -1918,7 +1931,7 @@ impl BrowserBackend for CdpBackend {
                 json!({
                     "frameId": matched.frame_id,
                     "worldName": "zenko_frame",
-                    "grantUniveralAccess": false
+                    "grantUniversalAccess": false
                 }),
                 8,
             )

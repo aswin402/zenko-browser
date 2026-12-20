@@ -1,7 +1,7 @@
 //! Shared human + AI persistence for Zenko Browser:
 //! - Persistent Bookmarks (`browser_bookmarks.json`)
 //! - Sanitized Browsing History (`browser_history.json`, sensitive query tokens stripped)
-//! - Encrypted Login Vault (`browser_logins.json` metadata + AES-256-GCM `SecretVault` passwords;
+//! - Encrypted Login Vault (`browser_logins.json` metadata + ChaCha20-Poly1305 `BrowserVault` passwords;
 //!   raw passwords NEVER written to JSON, NEVER logged, and NEVER returned to LLM tool outputs)
 //! - Browser Media / Codec / Profile Health Diagnostics (`browser_doctor_report`)
 
@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 use zenko_browser_core::{
     BrowserBookmark, BrowserConfig, BrowserDisplayMode, BrowserHistoryEntry, BrowserRecipe, Result,
     SavedLoginMeta, BrowserSecretStore, ZBROWSER_BATCH_MAX_STEPS, ZBROWSER_BOOKMARKS_FILENAME,
-    ZBROWSER_BRIDGE_VERSION, ZBROWSER_HISTORY_FILENAME, ZBROWSER_HISTORY_MAX_ENTRIES,
-    ZBROWSER_HISTORY_SENSITIVE_QUERY_KEYS, ZBROWSER_RECIPES_FILENAME,
+    ZBROWSER_BRIDGE_VERSION, ZBROWSER_HISTORY_FILENAME, ZBROWSER_RECIPES_FILENAME,
     ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES,
     ZBROWSER_VAULT_LOGIN_KEY_PREFIX, BrowserError, find_browser_search_engine,
     write_owner_only_atomic,
@@ -67,34 +66,7 @@ pub fn extract_domain(raw: &str) -> String {
 
 /// Strips sensitive OAuth/API/session query parameters before persisting URLs to browsing history.
 pub fn sanitize_history_url(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
-        return None;
-    }
-    let (base, rest) = match trimmed.split_once('?') {
-        Some((b, r)) => (b, r),
-        None => return Some(trimmed.split('#').next().unwrap_or(trimmed).to_string()),
-    };
-    let query_part = rest.split('#').next().unwrap_or(rest);
-    let kept: Vec<&str> = query_part
-        .split('&')
-        .filter(|pair| {
-            let key = pair
-                .split_once('=')
-                .map(|(k, _)| k)
-                .unwrap_or(pair)
-                .trim()
-                .to_ascii_lowercase();
-            !key.is_empty()
-                && !ZBROWSER_HISTORY_SENSITIVE_QUERY_KEYS
-                    .iter()
-                    .any(|s| key == *s || key.ends_with(&format!("_{s}")))
-        })
-        .collect();
-    match kept.is_empty() {
-        true => Some(base.to_string()),
-        false => Some(format!("{base}?{}", kept.join("&"))),
-    }
+    zenko_browser_core::sanitize_history_url(raw)
 }
 
 // ─── Bookmarks ───────────────────────────────────────────────────────────────
@@ -214,39 +186,8 @@ pub fn load_history(data_dir: &Path) -> Vec<BrowserHistoryEntry> {
 }
 
 pub fn record_history_visit(data_dir: &Path, url: &str, title: &str) {
-    let Some(clean_url) = sanitize_history_url(url) else {
-        return;
-    };
-    let clean_title = title.trim();
     let now = Utc::now().to_rfc3339();
-    let mut list = load_history(data_dir);
-    if let Some(pos) = list.iter().position(|e| e.url == clean_url) {
-        let mut entry = list.remove(pos);
-        if !clean_title.is_empty() {
-            entry.title = clean_title.to_string();
-        }
-        entry.visited_at = now;
-        entry.visit_count = entry.visit_count.saturating_add(1);
-        list.insert(0, entry);
-    } else {
-        list.insert(
-            0,
-            BrowserHistoryEntry {
-                url: clean_url,
-                title: clean_title.to_string(),
-                visited_at: now,
-                visit_count: 1,
-            },
-        );
-    }
-    if list.len() > ZBROWSER_HISTORY_MAX_ENTRIES {
-        list.truncate(ZBROWSER_HISTORY_MAX_ENTRIES);
-    }
-    if let Ok(()) = std::fs::create_dir_all(data_dir)
-        && let Ok(bytes) = serde_json::to_vec_pretty(&list)
-    {
-        let _ = write_owner_only_atomic(&history_path(data_dir), &bytes);
-    }
+    let _ = zenko_browser_core::record_history_visit_with_timestamp(data_dir, url, title, &now);
 }
 
 pub fn search_history(data_dir: &Path, query: &str, limit: usize) -> Vec<BrowserHistoryEntry> {
@@ -272,7 +213,7 @@ pub fn clear_history(data_dir: &Path) -> Result<usize> {
     Ok(count)
 }
 
-// ─── Encrypted Saved Logins (AES-256-GCM SecretVault) ────────────────────────
+// ─── Encrypted Saved Logins (ChaCha20-Poly1305 Vault) ────────────────────────
 
 pub fn load_login_metas(data_dir: &Path) -> Vec<SavedLoginMeta> {
     let Ok(raw) = std::fs::read_to_string(logins_meta_path(data_dir)) else {
@@ -308,7 +249,7 @@ pub fn list_saved_logins(data_dir: &Path, domain_or_query: &str) -> Vec<SavedLog
         .collect()
 }
 
-/// Encrypts `password` in Zenko's AES-256-GCM `SecretVault` and stores only non-secret metadata
+/// Encrypts `password` in Zenko's ChaCha20-Poly1305 `BrowserVault` and stores only non-secret metadata
 /// in `browser_logins.json`. Deduplicates by `(domain, username)`.
 pub fn save_encrypted_login(
     data_dir: &Path,
@@ -458,6 +399,7 @@ pub fn load_recipes(data_dir: &Path) -> Vec<BrowserRecipe> {
 }
 
 fn save_recipes(data_dir: &Path, list: &[BrowserRecipe]) -> Result<()> {
+    std::fs::create_dir_all(data_dir)?;
     let bytes = serde_json::to_vec_pretty(list)?;
     write_owner_only_atomic(&recipes_path(data_dir), &bytes)
 }
@@ -756,5 +698,23 @@ mod tests {
         assert!(list_recipes(&tmp, "").is_empty());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn save_recipe_creates_missing_data_dir_automatically() {
+        let missing_dir = std::env::temp_dir()
+            .join(format!("zenko_recipe_newdir_{}", zenko_browser_core::new_id()))
+            .join("nested");
+        assert!(!missing_dir.exists());
+        let rec = save_recipe(
+            &missing_dir,
+            "cold-start",
+            None,
+            vec![json!({"action": "tree"})],
+        )
+        .expect("save recipe into fresh nested dir");
+        assert_eq!(rec.name, "cold-start");
+        assert_eq!(list_recipes(&missing_dir, "cold").len(), 1);
+        let _ = std::fs::remove_dir_all(missing_dir.parent().expect("parent"));
     }
 }
