@@ -1,12 +1,124 @@
 //! Shared persistent Bookmarks & Playlist-style Categories CRUD store (`0o600` atomic JSON)
 //! used by standalone `zenko://bookmarks`, GTK left sidebar, and `BrowserManager`.
 
-use crate::constants::{ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BOOKMARK_CATEGORIES_FILENAME};
+use crate::constants::{
+    ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BOOKMARK_CATEGORIES_FILENAME,
+    ZBROWSER_DEFAULT_PINNED_SHORTCUTS, ZBROWSER_SHORTCUTS_FILENAME,
+};
 use crate::error::{BrowserError, Result};
 use crate::history::current_utc_rfc3339;
 use crate::types::BrowserBookmark;
 use crate::vault::write_owner_only_atomic;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// A Firefox-style pinned shortcut tile displayed on `zenko://home`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BrowserShortcut {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+}
+
+fn shortcuts_file(data_dir: &Path) -> PathBuf {
+    data_dir.join(ZBROWSER_SHORTCUTS_FILENAME)
+}
+
+fn default_pinned_shortcuts() -> Vec<BrowserShortcut> {
+    ZBROWSER_DEFAULT_PINNED_SHORTCUTS
+        .iter()
+        .enumerate()
+        .map(|(i, &(title, url))| BrowserShortcut {
+            id: format!("sc_default_{i}"),
+            title: title.to_string(),
+            url: url.to_string(),
+        })
+        .collect()
+}
+
+fn save_shortcuts_list(data_dir: &Path, list: &[BrowserShortcut]) -> Result<()> {
+    std::fs::create_dir_all(data_dir)?;
+    let bytes = serde_json::to_vec_pretty(list)?;
+    write_owner_only_atomic(&shortcuts_file(data_dir), &bytes)
+}
+
+/// Loads Firefox-style pinned shortcuts for `zenko://home`.
+/// Returns curated starter shortcuts only when `browser_shortcuts.json` does not yet exist;
+/// once saved (including when emptied by the user), the persisted list is authoritative.
+pub fn load_pinned_shortcuts(data_dir: &Path) -> Vec<BrowserShortcut> {
+    let path = shortcuts_file(data_dir);
+    if !path.exists() {
+        return default_pinned_shortcuts();
+    }
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<BrowserShortcut>>(&raw).unwrap_or_default()
+}
+
+/// Creates or updates a pinned shortcut on `zenko://home` (0o600 atomic JSON).
+pub fn upsert_pinned_shortcut(
+    data_dir: &Path,
+    id: Option<&str>,
+    title: &str,
+    url: &str,
+) -> Result<BrowserShortcut> {
+    let clean_url = normalize_bookmark_url(url)?;
+    let clean_title = match title.trim() {
+        "" => clean_url
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_start_matches("www.")
+            .split('/')
+            .next()
+            .unwrap_or(&clean_url)
+            .to_string(),
+        t => t.to_string(),
+    };
+
+    let mut list = load_pinned_shortcuts(data_dir);
+    let clean_id = id.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(target_id) = clean_id
+        && let Some(existing) = list.iter_mut().find(|s| s.id == target_id)
+    {
+        existing.title = clean_title;
+        existing.url = clean_url;
+        let out = existing.clone();
+        save_shortcuts_list(data_dir, &list)?;
+        return Ok(out);
+    }
+    if let Some(existing) = list.iter_mut().find(|s| s.url.eq_ignore_ascii_case(&clean_url)) {
+        existing.title = clean_title;
+        let out = existing.clone();
+        save_shortcuts_list(data_dir, &list)?;
+        return Ok(out);
+    }
+
+    let item = BrowserShortcut {
+        id: format!("sc_{}", crate::new_id()),
+        title: clean_title,
+        url: clean_url,
+    };
+    list.push(item.clone());
+    save_shortcuts_list(data_dir, &list)?;
+    Ok(item)
+}
+
+/// Removes a pinned shortcut by `id` or exact URL.
+pub fn delete_pinned_shortcut(data_dir: &Path, id_or_url: &str) -> Result<bool> {
+    let needle = id_or_url.trim();
+    if needle.is_empty() {
+        return Ok(false);
+    }
+    let mut list = load_pinned_shortcuts(data_dir);
+    let before = list.len();
+    list.retain(|s| s.id != needle && !s.url.eq_ignore_ascii_case(needle));
+    let removed = list.len() != before;
+    if removed {
+        save_shortcuts_list(data_dir, &list)?;
+    }
+    Ok(removed)
+}
 
 fn bookmarks_file(data_dir: &Path) -> PathBuf {
     data_dir.join(ZBROWSER_BOOKMARKS_FILENAME)
@@ -332,6 +444,17 @@ mod tests {
 
         assert!(delete_bookmark_item(&dir, &bm.id).expect("del bm"));
         assert!(load_bookmarks_store(&dir).is_empty());
+
+        // Pinned shortcuts CRUD (seeds defaults when absent, persists edits/deletes cleanly)
+        let defaults = load_pinned_shortcuts(&dir);
+        assert!(!defaults.is_empty());
+        let added = upsert_pinned_shortcut(&dir, None, "Linear", "linear.app").expect("add sc");
+        assert_eq!(added.url, "https://linear.app");
+        let edited = upsert_pinned_shortcut(&dir, Some(&added.id), "Linear App", "https://linear.app/inbox")
+            .expect("edit sc");
+        assert_eq!(edited.title, "Linear App");
+        assert!(delete_pinned_shortcut(&dir, &added.id).expect("del sc"));
+        assert!(!load_pinned_shortcuts(&dir).iter().any(|s| s.id == added.id));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

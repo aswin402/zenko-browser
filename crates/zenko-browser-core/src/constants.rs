@@ -712,6 +712,15 @@ pub const ZBROWSER_UNINSTALL_STEPS: &[&str] = &[
 pub const ZBROWSER_IPC_CONNECT_TIMEOUT_MS: u64 = 1_500;
 pub const ZBROWSER_IPC_DISPATCH_ID_BASE: u64 = 1u64 << 40;
 pub const ZBROWSER_LAST_SESSION_FILENAME: &str = "browser_last_session.json";
+pub const ZBROWSER_SHORTCUTS_FILENAME: &str = "browser_shortcuts.json";
+/// Default Firefox-style pinned shortcuts shown on `zenko://home` before the user customizes them.
+pub const ZBROWSER_DEFAULT_PINNED_SHORTCUTS: &[(&str, &str)] = &[
+    ("GitHub", "https://github.com"),
+    ("YouTube", "https://www.youtube.com"),
+    ("Wikipedia", "https://en.wikipedia.org"),
+    ("Claude", "https://claude.ai"),
+    ("MDN", "https://developer.mozilla.org"),
+];
 pub const ZBROWSER_START_PAGE_URI: &str = "zenko://home";
 pub const ZBROWSER_BOOKMARKS_PAGE_URI: &str = "zenko://bookmarks";
 pub const ZBROWSER_SETTINGS_PAGE_URI: &str = "zenko://settings";

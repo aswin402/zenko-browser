@@ -137,8 +137,12 @@ fn shared_theme_css(theme: &BrowserThemeColors) -> String {
     let text = sanitize_css_token(&theme.text, "#f5f5f6");
     let muted = sanitize_css_token(&theme.muted, "#a1a1aa");
     let accent = sanitize_css_token(&theme.accent, "#ea5829");
+    let scheme = match theme.mode.trim().eq_ignore_ascii_case("light") {
+        true => "light",
+        false => "dark",
+    };
     format!(
-        ":root {{ --bg:{bg}; --surface:{surface}; --border:{border}; --text:{text}; --muted:{muted}; --accent:{accent}; }}"
+        ":root {{ color-scheme:{scheme}; --bg:{bg}; --surface:{surface}; --border:{border}; --text:{text}; --muted:{muted}; --accent:{accent}; }}"
     )
 }
 
@@ -624,6 +628,9 @@ renderAll();
 }
 
 /// Renders the zero-network extensible `zenko://settings` workbench HTML.
+/// Built on the `true-black-flat` app-screen architecture (elevation by lightness step, zero
+/// gradients/glows/shadows/boxed-row-icons/emojis, monochrome outline SVG icons, two-column
+/// minimal settings sections, and strict Zenko 60/30/10 theme inheritance).
 pub fn render_settings_page_html(
     data_dir: &Path,
     profile_dir: &Path,
@@ -647,254 +654,1171 @@ pub fn render_settings_page_html(
 <title>Settings — {app_name}</title>
 <style>
 {vars}
-* {{ box-sizing:border-box; margin:0; padding:0; }}
-html, body {{ height:100%; background:var(--bg); color:var(--text); font:13.5px/1.5 -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif; -webkit-font-smoothing:antialiased; }}
-.layout {{ display:grid; grid-template-columns:236px 1fr; min-height:100vh; }}
-.rail {{ background:var(--bg); border-right:1px solid var(--border); padding:20px 12px; display:flex; flex-direction:column; gap:12px; }}
-.rail-head {{ padding:0 8px; display:flex; align-items:center; justify-content:space-between; }}
-.rail-title {{ font-size:15px; font-weight:600; }}
-.ver {{ font-size:10.5px; color:var(--muted); background:var(--surface); border:1px solid var(--border); border-radius:999px; padding:1px 7px; }}
-.rail-nav {{ display:flex; flex-direction:column; gap:2px; }}
-.tab-btn {{ width:100%; background:transparent; border:0; border-left:2px solid transparent; color:var(--muted); padding:8px 10px; border-radius:8px; text-align:left; font-size:13px; cursor:pointer; display:flex; align-items:center; gap:9px; transition:background 120ms ease, color 120ms ease; }}
-.tab-btn:hover {{ background:var(--surface); color:var(--text); }}
-.tab-btn.active {{ background:var(--surface); color:var(--text); border-left-color:var(--accent); font-weight:600; }}
-.rail-foot {{ margin-top:auto; padding-top:12px; border-top:1px solid var(--border); display:flex; gap:6px; }}
+:root {{
+  --raised: color-mix(in srgb, var(--text) 6%, var(--surface));
+  --rule: color-mix(in srgb, var(--border) 78%, transparent);
+  --ctrl-border: color-mix(in srgb, var(--text) 16%, var(--surface));
+  --r-panel: 16px;
+  --r-ctrl: 8px;
+}}
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+html, body {{
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}}
+button, input, select {{
+  font-family: inherit;
+}}
 
-.main {{ padding:26px 34px 52px; max-width:840px; width:100%; }}
-.sec {{ display:none; }}
-.sec.active {{ display:block; }}
-.sec-title {{ font-size:20px; font-weight:600; letter-spacing:-0.02em; margin-bottom:4px; }}
-.sec-desc {{ font-size:12.5px; color:var(--muted); margin-bottom:20px; }}
-.card {{ background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:4px 16px; margin-bottom:16px; }}
-.setting-row {{ display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 0; border-bottom:1px solid var(--border); }}
-.setting-row:last-child {{ border-bottom:0; }}
-.s-meta {{ min-width:0; }}
-.s-title {{ font-size:13px; font-weight:500; color:var(--text); }}
-.s-hint {{ font-size:11.5px; color:var(--muted); margin-top:2px; }}
-.select, .num-in, .hex-in {{ background:var(--bg); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:6px 10px; font-size:12.5px; outline:none; }}
-.select:focus, .num-in:focus, .hex-in:focus {{ border-color:var(--accent); }}
-.num-in {{ width:88px; text-align:right; font-variant-numeric:tabular-nums; }}
-.hex-in {{ width:96px; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }}
-.switch {{ position:relative; width:38px; height:22px; flex-shrink:0; }}
-.switch input {{ opacity:0; width:0; height:0; }}
-.slider {{ position:absolute; inset:0; background:var(--bg); border:1px solid var(--border); border-radius:999px; cursor:pointer; transition:background 140ms ease, border-color 140ms ease; }}
-.slider:before {{ content:""; position:absolute; width:14px; height:14px; left:3px; top:3px; border-radius:999px; background:var(--muted); transition:transform 140ms ease, background 140ms ease; }}
-.switch input:checked + .slider {{ background:var(--accent); border-color:var(--accent); }}
-.switch input:checked + .slider:before {{ transform:translateX(16px); background:var(--bg); }}
+/* Open-plane two-column app shell: 236px left sidebar on page ground + fluid main settings canvas */
+.shell {{
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  min-height: 100vh;
+  width: 100%;
+}}
 
-.preset-grid {{ display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; padding:12px 0; }}
-.preset {{ background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:10px 11px; cursor:pointer; text-align:left; color:var(--text); transition:border-color 120ms ease; }}
-.preset:hover, .preset.active {{ border-color:var(--accent); }}
-.swatches {{ display:flex; gap:5px; margin-bottom:8px; }}
-.sw {{ width:16px; height:16px; border-radius:999px; border:1px solid rgba(128,128,128,0.35); }}
-.preset-name {{ font-size:12px; font-weight:600; }}
-.preset-mode {{ font-size:10.5px; color:var(--muted); }}
+/* Minimal left sidebar on identical --bg ground, separated by one 1px hairline */
+.sidebar {{
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 14px 18px;
+  background: var(--bg);
+  border-right: 1px solid var(--rule);
+}}
+.brand {{
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 2px 8px;
+  flex-shrink: 0;
+}}
+.brand svg {{ width: 16px; height: 16px; display: block; flex-shrink: 0; }}
+.brand-name {{
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}}
+.brand-ver {{
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}}
 
-.btn {{ background:var(--bg); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:6px 12px; font-size:12px; font-weight:500; cursor:pointer; white-space:nowrap; }}
-.btn:hover {{ border-color:var(--accent); color:var(--accent); }}
-.btn.primary {{ background:var(--accent); border-color:var(--accent); color:var(--bg); font-weight:600; }}
-.btn.primary:hover {{ opacity:0.9; color:var(--bg); }}
-.login-row {{ display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 0; border-bottom:1px solid var(--border); font-size:12.5px; }}
-.login-row:last-child {{ border-bottom:0; }}
-.mono {{ font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11.5px; color:var(--muted); word-break:break-all; }}
-.grid-kv {{ display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:10px 0; }}
-.kv {{ background:var(--bg); border:1px solid var(--border); border-radius:8px; padding:8px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:12px; }}
-kbd {{ font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:11px; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:5px; padding:1px 6px; }}
-.toast {{ position:fixed; right:20px; bottom:20px; background:var(--surface); border:1px solid var(--accent); color:var(--text); border-radius:9px; padding:8px 14px; font-size:12px; opacity:0; pointer-events:none; transform:translateY(6px); transition:opacity 160ms ease, transform 160ms ease; }}
-.toast.show {{ opacity:1; transform:translateY(0); }}
-@media (max-width: 720px) {{
-  .layout {{ grid-template-columns:1fr; }}
-  .rail {{ border-right:0; border-bottom:1px solid var(--border); }}
-  .grid-kv {{ grid-template-columns:1fr; }}
+.search-wrap {{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  width: 100%;
+  padding: 0 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctrl);
+  transition: border-color 120ms ease;
+}}
+.search-wrap:focus-within {{ border-color: var(--ctrl-border); }}
+.search-wrap svg {{ width: 14px; height: 14px; color: var(--muted); flex-shrink: 0; }}
+.search-wrap input {{
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  caret-color: var(--accent);
+}}
+.search-wrap input::placeholder {{ color: var(--muted); }}
+.search-clear {{
+  display: none;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px;
+  line-height: 0;
+}}
+.search-clear.show {{ display: inline-flex; }}
+.search-clear:hover {{ color: var(--text); }}
+
+.nav {{
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}}
+.nav-btn {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-ctrl);
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms ease, background 120ms ease;
+}}
+.nav-btn svg {{
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: currentColor;
+}}
+.nav-btn:hover {{
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 65%, transparent);
+}}
+.nav-btn.active {{
+  color: var(--text);
+  background: var(--surface);
+  font-weight: 600;
+}}
+
+.side-foot {{
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}}
+.save-stamp {{
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}}
+.side-links {{
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}}
+
+.main-col {{
+  min-width: 0;
+  padding: 36px 48px 72px;
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+}}
+
+/* Page title row */
+.page-head {{
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 24px;
+  margin-bottom: 28px;
+  border-bottom: 1px solid var(--rule);
+}}
+.page-head h1 {{
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--text);
+}}
+.page-sub {{
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--muted);
+}}
+
+/* Section views */
+.sec {{ display: none; }}
+.sec.active,
+body.searching .sec.has-matches {{ display: block; }}
+
+/* Two-column settings band (§8.2): label column + flat lightness-step panel */
+.band {{
+  display: grid;
+  grid-template-columns: minmax(190px, 250px) 1fr;
+  column-gap: 36px;
+  row-gap: 16px;
+  align-items: start;
+  padding: 28px 0;
+  border-top: 1px solid var(--rule);
+}}
+.band:first-child {{
+  padding-top: 0;
+  border-top: 0;
+}}
+.band.hidden-search {{ display: none; }}
+.band-meta {{
+  padding-top: 8px;
+}}
+.band-title {{
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text);
+}}
+.band-desc {{
+  margin-top: 5px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}}
+.band-summary {{
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}}
+
+/* Flat elevated surface panel — elevation by lightness alone (true-black-flat) */
+.panel {{
+  background: var(--surface);
+  border-radius: var(--r-panel);
+  padding: 4px 20px;
+}}
+.row {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--rule);
+}}
+.row:last-child {{ border-bottom: 0; }}
+.row.stack {{ display: block; }}
+.row.hidden-search {{ display: none !important; }}
+.row-copy {{ min-width: 0; flex: 1; }}
+.row-label {{
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text);
+}}
+.row-hint {{
+  margin-top: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}}
+
+/* Unified 34px control height & 8px radius across selects, inputs, and buttons */
+.select-wrap {{
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}}
+.select {{
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  min-width: 184px;
+  padding: 0 32px 0 12px;
+  background: var(--raised);
+  border: 1px solid var(--ctrl-border);
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  outline: none;
+  transition: border-color 120ms ease;
+}}
+.select option {{
+  background: var(--surface);
+  color: var(--text);
+}}
+.select:hover, .select:focus {{ border-color: var(--text); }}
+.select-chev {{
+  position: absolute;
+  right: 10px;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  pointer-events: none;
+}}
+
+.num-in, .hex-in {{
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  padding: 0 10px;
+  background: var(--raised);
+  border: 1px solid var(--ctrl-border);
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  outline: none;
+  caret-color: var(--accent);
+  transition: border-color 120ms ease;
+}}
+.num-in::-webkit-inner-spin-button,
+.num-in::-webkit-outer-spin-button {{ -webkit-appearance: none; margin: 0; }}
+.num-in:hover, .num-in:focus,
+.hex-in:hover, .hex-in:focus {{ border-color: var(--text); }}
+.num-in {{
+  width: 84px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}}
+.hex-in {{
+  width: 92px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; /* taste-skill-ignore: hex color literal */
+  text-transform: lowercase;
+}}
+.dim-pair {{
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}}
+.dim-sep {{ font-size: 13px; color: var(--muted); }}
+
+.color-ctrl {{
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}}
+.swatch-btn {{
+  position: relative;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid var(--ctrl-border);
+  overflow: hidden;
+  flex-shrink: 0;
+}}
+.swatch-btn input[type=color] {{
+  position: absolute;
+  inset: -6px;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}}
+
+/* Quiet tactile switch (38x22) */
+.switch {{
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex-shrink: 0;
+}}
+.switch input {{ opacity: 0; width: 0; height: 0; }}
+.slider {{
+  position: absolute;
+  inset: 0;
+  background: var(--raised);
+  border: 1px solid var(--ctrl-border);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}}
+.slider::before {{
+  content: "";
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  left: 3px;
+  top: 3px;
+  border-radius: 999px;
+  background: var(--muted);
+  transition: transform 150ms ease, background 140ms ease;
+}}
+.switch input:checked + .slider {{
+  background: var(--accent);
+  border-color: var(--accent);
+}}
+.switch input:checked + .slider::before {{
+  transform: translateX(16px);
+  background: var(--bg);
+}}
+.switch input:focus-visible + .slider {{
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}}
+
+/* Buttons: monochrome neutral secondary + inverted primary (zero accent chrome) */
+.btn {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px;
+  background: var(--raised);
+  border: 1px solid var(--ctrl-border);
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background 120ms ease;
+}}
+.btn svg {{ width: 14px; height: 14px; color: var(--muted); flex-shrink: 0; }}
+.btn:hover {{ border-color: var(--text); }}
+.btn:hover svg {{ color: var(--text); }}
+.btn.primary {{
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}}
+.btn.primary svg {{ color: var(--bg); }}
+.btn.primary:hover {{ opacity: 0.9; }}
+.btn.ghost {{
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  padding: 0 9px;
+}}
+.btn.ghost:hover {{
+  background: var(--surface);
+  border-color: transparent;
+  color: var(--text);
+}}
+.btn-row {{ display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }}
+
+/* Product signature element: live Zenko Browser chrome preview */
+.preview-frame {{
+  border-radius: 12px;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  margin-top: 12px;
+}}
+.pv-bar {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}}
+.pv-nav {{ display: inline-flex; gap: 6px; align-items: center; }}
+.pv-glyph {{ font-size: 11px; opacity: 0.72; }}
+.pv-url {{
+  flex: 1;
+  max-width: 240px;
+  height: 22px;
+  border-radius: 999px;
+  padding: 0 10px;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}}
+.pv-ctrls {{ display: inline-flex; align-items: center; gap: 5px; }}
+.pv-ctrl-dot {{ width: 8px; height: 8px; border-radius: 999px; display: inline-block; }}
+.pv-ctrl-pill {{ padding: 1px 6px; border-radius: 999px; font-size: 11px; line-height: 15px; }}
+.pv-ctrl-min {{ font-size: 11px; padding: 0 3px; }}
+.pv-body {{
+  display: grid;
+  grid-template-columns: 108px 1fr;
+  gap: 8px;
+  height: 82px;
+}}
+.pv-side {{
+  border-radius: 8px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}}
+.pv-tab {{
+  height: 20px;
+  border-radius: 6px;
+  padding: 0 6px;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+}}
+.pv-page {{
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}}
+.pv-page-top {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 500;
+}}
+.pv-page-meta {{
+  font-size: 11px;
+}}
+.pv-accent-bar {{
+  width: 32px;
+  height: 4px;
+  border-radius: 999px;
+}}
+
+.bang-inline {{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}}
+.status-inline {{
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+}}
+.status-dot {{
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  flex-shrink: 0;
+}}
+
+/* Clean 5-preset palette grid: 2x2 dark themes + full-width light theme (zero orphan cell, zero truncation) */
+.preset-grid {{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 14px;
+}}
+.preset.preset-span {{
+  grid-column: 1 / -1;
+}}
+.preset {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}}
+.preset:hover {{ border-color: var(--ctrl-border); }}
+.preset.active {{ border-color: var(--text); }}
+.preset-left {{ display: flex; align-items: center; gap: 10px; min-width: 0; }}
+.sw-stack {{
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}}
+.sw-dot {{
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  margin-left: -4px;
+}}
+.sw-dot:first-child {{ margin-left: 0; }}
+.preset-name {{ font-size: 13px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.preset-mode {{ font-size: 12px; color: var(--muted); text-transform: capitalize; }}
+.preset-mark {{
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+  opacity: 0;
+  flex-shrink: 0;
+}}
+.preset.active .preset-mark {{ opacity: 1; }}
+
+/* Vault logins list */
+.login-list {{ margin-top: 12px; }}
+.login-item {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 13.5px;
+}}
+.login-item:first-child {{ border-top: 0; padding-top: 4px; }}
+.login-meta {{ display: flex; align-items: center; gap: 8px; min-width: 0; }}
+.login-meta svg {{ width: 14px; height: 14px; color: var(--muted); flex-shrink: 0; }}
+.login-user {{ color: var(--muted); }}
+.empty-slot {{
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px dashed var(--ctrl-border);
+  border-radius: var(--r-ctrl);
+  font-size: 13px;
+  color: var(--muted);
+}}
+
+/* Shortcuts, bangs & runtime paths */
+.kv-grid {{
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 24px;
+}}
+.kv-row {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+}}
+.kv-row:nth-last-child(-n+2) {{ border-bottom: 0; }}
+.kv-name {{ color: var(--text); }}
+kbd {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}}
+.path-row {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--rule);
+}}
+.path-row:last-child {{ border-bottom: 0; }}
+.path-val {{
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 68%;
+}}
+.mono {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; /* taste-skill-ignore: filesystem path literal */
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.copy-btn {{
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 6px;
+  line-height: 0;
+  flex-shrink: 0;
+}}
+.copy-btn svg {{ width: 14px; height: 14px; }}
+.copy-btn:hover {{ color: var(--text); background: var(--raised); }}
+
+.search-empty {{
+  display: none;
+  padding: 36px 20px;
+  border: 1px dashed var(--ctrl-border);
+  border-radius: var(--r-panel);
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}}
+.search-empty.show {{ display: block; }}
+
+@media (max-width: 920px) {{
+  .shell {{ grid-template-columns: 1fr; }}
+  .sidebar {{
+    position: static;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+    padding: 14px 20px;
+    gap: 12px;
+  }}
+  .nav {{ flex-direction: row; flex-wrap: wrap; gap: 4px; }}
+  .nav-btn {{ width: auto; height: 34px; padding: 0 10px; }}
+  .side-foot {{
+    margin-top: 0;
+    padding-top: 10px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }}
+  .side-links {{ display: inline-flex; gap: 6px; }}
+  .main-col {{ padding: 24px 20px 56px; }}
+  .band {{ grid-template-columns: 1fr; row-gap: 12px; padding: 22px 0; }}
+  .band-meta {{ padding-top: 0; }}
+  .kv-grid {{ grid-template-columns: 1fr; }}
+  .kv-row:nth-last-child(2) {{ border-bottom: 1px solid var(--rule); }}
+}}
+@media (max-width: 520px) {{
+  .sidebar {{ padding: 14px 16px; }}
+  .main-col {{ padding: 22px 16px 48px; }}
+  .nav-btn {{ height: 34px; padding: 0 9px; font-size: 13px; }}
+  .page-head {{ flex-direction: column; align-items: flex-start; padding-bottom: 18px; margin-bottom: 20px; }}
+  .row:not(.row-toggle) {{ flex-direction: column; align-items: flex-start; gap: 10px; }}
+  .path-row {{ flex-direction: column; align-items: flex-start; gap: 6px; }}
+  .path-val {{ max-width: 100%; }}
+  .preset-grid {{ grid-template-columns: 1fr; }}
+  .pv-body {{ grid-template-columns: 1fr; height: auto; }}
+  .pv-side {{ display: none; }}
+}}
+@media (prefers-reduced-motion: reduce) {{
+  * {{ transition: none !important; }}
 }}
 </style>
 </head>
 <body>
-<div class="layout">
-  <aside class="rail">
-    <div class="rail-head">
-      <span class="rail-title">Settings</span>
-      <span class="ver" id="verPill"></span>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M3 3.5H13L5.2 12.5H13" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="brand-name">{app_name}</span>
+      <span class="brand-ver" id="verPill"></span>
     </div>
-    <nav class="rail-nav" id="secNav"></nav>
-    <div class="rail-foot">
-      <button class="btn" id="btnHome" type="button" style="flex:1">Home</button>
-      <button class="btn" id="btnBookmarks" type="button" style="flex:1">Bookmarks</button>
+
+    <label class="search-wrap">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="searchSettings" type="text" autocomplete="off" placeholder="Search settings" aria-label="Search settings" />
+      <button class="search-clear" id="searchClear" type="button" aria-label="Clear search">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+    </label>
+
+    <nav class="nav" id="secNav" aria-label="Settings areas"></nav>
+
+    <div class="side-foot">
+      <span class="save-stamp" id="saveStamp" role="status" aria-live="polite">Saved</span>
+      <div class="side-links">
+        <button class="btn ghost" id="btnHome" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+          <span>Home</span>
+        </button>
+        <button class="btn ghost" id="btnBookmarks" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"/></svg>
+          <span>Bookmarks</span>
+        </button>
+      </div>
     </div>
   </aside>
 
-  <main class="main">
+  <div class="main-col">
+    <div class="page-head">
+      <div>
+        <h1 id="pageTitle">General</h1>
+        <p class="page-sub" id="pageSub">Search provider, session restore, viewport dimensions, and desktop registration.</p>
+      </div>
+    </div>
+
+    <main>
+    <div class="search-empty" id="searchEmpty">No settings match that filter.</div>
+
     <section class="sec active" id="sec-general">
-      <h1 class="sec-title">General &amp; Search</h1>
-      <p class="sec-desc">Configure search, startup tabs, viewport dimensions, and desktop integration.</p>
-      <div class="card">
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Default search engine</div><div class="s-hint" id="engNote">Used by the address bar and zenko://home</div></div>
-          <select class="select" id="cfgSearch"></select>
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Search and startup</h2>
+          <p class="band-desc">Choose where address bar queries go and how new desktop windows open.</p>
+          <p class="band-summary" id="sumGeneral"></p>
         </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Restore previous session on startup</div><div class="s-hint">Reopen your last HTTP(S) tabs automatically (skipped in --private mode)</div></div>
-          <label class="switch"><input type="checkbox" id="cfgRestore" /><span class="slider"></span></label>
-        </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Default window viewport</div><div class="s-hint">Initial width × height in CSS pixels (320–3840)</div></div>
-          <div style="display:flex;align-items:center;gap:6px">
-            <input class="num-in" id="cfgWidth" type="number" min="320" max="3840" />
-            <span style="color:var(--muted)">×</span>
-            <input class="num-in" id="cfgHeight" type="number" min="320" max="3840" />
+        <div class="panel">
+          <div class="row" data-search="default search engine duckduckgo brave startpage query">
+            <div class="row-copy">
+              <div class="row-label">Default search engine</div>
+              <div class="row-hint" id="engNote">Used by the address bar and zenko://home</div>
+            </div>
+            <div class="select-wrap">
+              <select class="select" id="cfgSearch" aria-label="Default search engine"></select>
+              <svg class="select-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="row row-toggle" data-search="restore previous session startup tabs reopen">
+            <div class="row-copy">
+              <div class="row-label">Restore previous session</div>
+              <div class="row-hint">Reopen your last HTTP(S) tabs on launch; skipped in --private windows.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgRestore" aria-label="Restore previous session" /><span class="slider"></span></label>
+          </div>
+          <div class="row" data-search="default window viewport width height size pixels">
+            <div class="row-copy">
+              <div class="row-label">Default window viewport</div>
+              <div class="row-hint">Initial window width and height in CSS pixels (320 to 3840).</div>
+            </div>
+            <div class="dim-pair">
+              <input class="num-in" id="cfgWidth" type="number" min="320" max="3840" aria-label="Viewport width" />
+              <span class="dim-sep">×</span>
+              <input class="num-in" id="cfgHeight" type="number" min="320" max="3840" aria-label="Viewport height" />
+            </div>
           </div>
         </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">System default browser</div><div class="s-hint">Register Zenko Browser for http:// and https:// links via xdg-settings</div></div>
-          <button class="btn" id="btnSetDefault" type="button">Set as default</button>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Desktop integration</h2>
+          <p class="band-desc">Hand off external links from your desktop environment directly to Zenko Browser.</p>
+        </div>
+        <div class="panel">
+          <div class="row" data-search="system default browser xdg http https desktop">
+            <div class="row-copy">
+              <div class="row-label">System default browser</div>
+              <div class="row-hint">Register Zenko Browser for http:// and https:// links via xdg-settings.</div>
+            </div>
+            <button class="btn primary" id="btnSetDefault" type="button">Set as default</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Workspace and commands</h2>
+          <p class="band-desc">Shared local profile, owner-only agent socket, and fast !bang jumps from the address bar.</p>
+        </div>
+        <div class="panel">
+          <div class="row" data-search="active profile config zenko toml path">
+            <div class="row-copy">
+              <div class="row-label">Configuration file</div>
+              <div class="row-hint">Shared with Zenko Agent; browser settings save here automatically.</div>
+            </div>
+            <span class="path-val">
+              <span class="mono" id="genConfigPath"></span>
+              <button class="copy-btn" id="btnCopyConfig" type="button" aria-label="Copy config path">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </span>
+          </div>
+          <div class="row" data-search="address bar bangs quick search yt gh rs mdn">
+            <div class="row-copy">
+              <div class="row-label">Quick !bang shortcuts</div>
+              <div class="row-hint">Type a !bang in the URL bar or zenko://home to search a site directly.</div>
+            </div>
+            <div class="bang-inline" id="genBangs"></div>
+          </div>
+          <div class="row" data-search="unix ipc socket zenko agent attach 0600">
+            <div class="row-copy">
+              <div class="row-label">Local IPC socket</div>
+              <div class="row-hint">Owner-only 0600 UNIX socket for single-instance tabs and live Zenko Agent attach.</div>
+            </div>
+            <span class="status-inline"><span class="status-dot" aria-hidden="true"></span><span>0600 Ready</span></span>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="sec" id="sec-appearance">
-      <h1 class="sec-title">Appearance</h1>
-      <p class="sec-desc">Strict 60/30/10 theme palettes applied live to GTK chrome, tooltips, scrollbars, and start pages.</p>
-      <div class="card">
-        <div class="setting-row" style="display:block">
-          <div class="s-title">Theme presets</div>
-          <div class="s-hint">Choose a 60/30/10 palette — saved to zenko.toml and applied instantly</div>
-          <div class="preset-grid" id="presetGrid"></div>
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Theme palette</h2>
+          <p class="band-desc">Every palette follows a 60/30/10 split and updates GTK chrome, scrollbars, and viewport corners immediately.</p>
+          <p class="band-summary" id="sumAppearance"></p>
         </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Custom accent color</div><div class="s-hint">The 10% accent color used across focus rings, active tabs, and scrollbars</div></div>
-          <div style="display:flex;align-items:center;gap:8px">
-            <input type="color" id="cfgAccentColor" style="width:32px;height:28px;border:1px solid var(--border);border-radius:6px;background:var(--bg);cursor:pointer" />
-            <input class="hex-in" id="cfgAccentHex" type="text" maxlength="7" />
+        <div class="panel">
+          <div class="row stack" data-search="theme presets obsidian vermilion cobalt forest graphite paper dark light palette">
+            <div class="row-copy">
+              <div class="row-label">Live window preview</div>
+              <div class="row-hint">Reflects your active palette, top bar density, and window controls.</div>
+            </div>
+            <div id="livePreview"></div>
+            <div class="preset-grid" id="presetGrid"></div>
+          </div>
+          <div class="row" data-search="custom accent color hex focus active scrollbar">
+            <div class="row-copy">
+              <div class="row-label">Accent color</div>
+              <div class="row-hint">Single 10% accent token for active indicators, switches, and focus marks.</div>
+            </div>
+            <div class="color-ctrl">
+              <span class="swatch-btn"><input type="color" id="cfgAccentColor" aria-label="Pick accent color" /></span>
+              <input class="hex-in" id="cfgAccentHex" type="text" maxlength="7" aria-label="Accent hex color" />
+            </div>
           </div>
         </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Top bar chrome density</div><div class="s-hint">Minimal, compact slim, or stealth borderless header height</div></div>
-          <select class="select" id="cfgChrome"></select>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Window chrome</h2>
+          <p class="band-desc">Tune the GTK header height and minimize, maximize, and close button style.</p>
         </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Window control buttons</div><div class="s-hint">Minimal glyphs, monochrome dots, or surface pills</div></div>
-          <select class="select" id="cfgControls"></select>
+        <div class="panel">
+          <div class="row" data-search="top bar chrome density minimal compact stealth header">
+            <div class="row-copy">
+              <div class="row-label">Top bar density</div>
+              <div class="row-hint">Minimal, compact slim, or stealth header height.</div>
+            </div>
+            <div class="select-wrap">
+              <select class="select" id="cfgChrome" aria-label="Top bar density"></select>
+              <svg class="select-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="row" data-search="window control buttons dots pills minimal close maximize">
+            <div class="row-copy">
+              <div class="row-label">Window controls</div>
+              <div class="row-hint">Minimal glyphs, monochrome dots, or surface pills.</div>
+            </div>
+            <div class="select-wrap">
+              <select class="select" id="cfgControls" aria-label="Window controls"></select>
+              <svg class="select-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="sec" id="sec-privacy">
-      <h1 class="sec-title">Privacy &amp; Vault</h1>
-      <p class="sec-desc">Native C++ ad/tracker filtering, browsing history controls, and ChaCha20-Poly1305 Vault logins.</p>
-      <div class="card">
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Block ads &amp; trackers</div><div class="s-hint">Native C++ WebKitUserContentFilterStore (80+ tracker domains + cosmetic rules)</div></div>
-          <label class="switch"><input type="checkbox" id="cfgTrackers" /><span class="slider"></span></label>
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Tracking and storage</h2>
+          <p class="band-desc">Native C++ WebKit content blocking and local session persistence.</p>
+          <p class="band-summary" id="sumPrivacy"></p>
         </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Remember sessions &amp; cookies</div><div class="s-hint">Persist cookies and localStorage across restarts</div></div>
-          <label class="switch"><input type="checkbox" id="cfgRemember" /><span class="slider"></span></label>
-        </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Record browsing history</div><div class="s-hint">Sanitized URLs (sensitive tokens stripped) for frecency autocomplete</div></div>
-          <label class="switch"><input type="checkbox" id="cfgHistory" /><span class="slider"></span></label>
-        </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Clear browsing data</div><div class="s-hint">Remove local history or flush cached web data &amp; cookies</div></div>
-          <div style="display:flex;gap:8px">
-            <button class="btn" id="btnClearHistory" type="button">Clear history</button>
-            <button class="btn" id="btnClearCookies" type="button">Clear cache &amp; cookies</button>
+        <div class="panel">
+          <div class="row row-toggle" data-search="block ads trackers content filter privacy shield">
+            <div class="row-copy">
+              <div class="row-label">Block ads and trackers</div>
+              <div class="row-hint">Native C++ WebKitUserContentFilterStore covering 80+ tracker domains and ad slots.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgTrackers" aria-label="Block ads and trackers" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="remember sessions cookies localstorage persist">
+            <div class="row-copy">
+              <div class="row-label">Remember sessions and cookies</div>
+              <div class="row-hint">Keep cookies and site storage across browser restarts.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgRemember" aria-label="Remember sessions and cookies" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="record browsing history autocomplete frecency">
+            <div class="row-copy">
+              <div class="row-label">Record browsing history</div>
+              <div class="row-hint">Store sanitized URLs (sensitive query tokens stripped) for address bar autocomplete.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHistory" aria-label="Record browsing history" /><span class="slider"></span></label>
           </div>
         </div>
       </div>
-      <div class="card">
-        <div class="setting-row" style="display:block">
-          <div class="s-title">Saved logins (ChaCha20-Poly1305 Vault)</div>
-          <div class="s-hint" style="margin-bottom:8px">Only domain and username metadata are listed here — passwords stay encrypted in vault.enc</div>
-          <div id="loginsList"></div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Encrypted Vault logins</h2>
+          <p class="band-desc">Only domain and username metadata are shown here. Passwords stay encrypted with ChaCha20-Poly1305 in vault.enc.</p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="saved logins passwords vault chacha20 credentials">
+            <div class="row-copy">
+              <div class="row-label">Saved accounts</div>
+              <div class="row-hint">Shared automatically with Zenko's encrypted local vault.</div>
+            </div>
+            <div id="loginsList"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Clear browsing data</h2>
+          <p class="band-desc">Remove stored history or flush cached site data and cookies immediately.</p>
+        </div>
+        <div class="panel">
+          <div class="row" data-search="clear browsing data history cache cookies delete">
+            <div class="row-copy">
+              <div class="row-label">Local profile data</div>
+              <div class="row-hint">Cleared immediately; saved bookmarks and Vault credentials stay untouched.</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn" id="btnClearHistory" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+                <span>Clear history</span>
+              </button>
+              <button class="btn" id="btnClearCookies" type="button">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+                <span>Clear cache and cookies</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="sec" id="sec-ai">
-      <h1 class="sec-title">AI &amp; Performance</h1>
-      <p class="sec-desc">Multi-engine routing, RAM governance, and Zenko Agent integration behavior.</p>
-      <div class="card">
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Preferred automation engine</div><div class="s-hint">Keep "auto" for native Zenko WebKit2GTK with automatic fallbacks</div></div>
-          <select class="select" id="cfgBackend"></select>
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Engine routing</h2>
+          <p class="band-desc">Select the primary engine and how Zenko routes DRM sites or headless automation tasks.</p>
+          <p class="band-summary" id="sumEngine"></p>
         </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Auto domain routing (DRM &amp; studios)</div><div class="s-hint">Automatically route Figma, Google Docs/Flow, Netflix, and Spotify to Chromium CDP</div></div>
-          <label class="switch"><input type="checkbox" id="cfgDomainRouting" /><span class="slider"></span></label>
+        <div class="panel">
+          <div class="row" data-search="preferred automation engine webkit firefox cdp helium auto">
+            <div class="row-copy">
+              <div class="row-label">Preferred engine</div>
+              <div class="row-hint">Auto uses native Zenko WebKit2GTK with automatic fallbacks.</div>
+            </div>
+            <div class="select-wrap">
+              <select class="select" id="cfgBackend" aria-label="Preferred engine"></select>
+              <svg class="select-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </div>
+          </div>
+          <div class="row row-toggle" data-search="auto domain routing drm figma spotify netflix chromium">
+            <div class="row-copy">
+              <div class="row-label">Auto domain routing</div>
+              <div class="row-hint">Route DRM streaming and Chrome-first studio apps to Chromium CDP when installed.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgDomainRouting" aria-label="Auto domain routing" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="tier 1 fast headless engine lightpanda moli obscura">
+            <div class="row-copy">
+              <div class="row-label">Fast zero-paint headless engine</div>
+              <div class="row-hint">Prefer Lightpanda, Moli, or Obscura for low-RAM headless reads when installed.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgFastHeadless" aria-label="Fast zero-paint headless engine" /><span class="slider"></span></label>
+          </div>
         </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Tier-1 fast headless engine</div><div class="s-hint">Prefer zero-paint headless engines (Lightpanda/Moli/Obscura) when installed</div></div>
-          <label class="switch"><input type="checkbox" id="cfgFastHeadless" /><span class="slider"></span></label>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Memory and agent windows</h2>
+          <p class="band-desc">Keep idle memory near zero and control focus, audio, and diagnostics for agent-driven tabs.</p>
         </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Auto-suspend idle tabs (seconds)</div><div class="s-hint">Unload inactive background tabs to free RAM (0 disables)</div></div>
-          <input class="num-in" id="cfgTabSuspend" type="number" min="0" max="3600" />
-        </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Idle hibernation timeout (seconds)</div><div class="s-hint">Hibernate agent browser sessions back to 0 MB when idle</div></div>
-          <input class="num-in" id="cfgIdleTimeout" type="number" min="15" max="7200" />
-        </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Prevent focus stealing</div><div class="s-hint">Open background agent GUI windows without stealing keyboard focus</div></div>
-          <label class="switch"><input type="checkbox" id="cfgNoFocus" /><span class="slider"></span></label>
-        </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Mute audio in GUI windows</div><div class="s-hint">Keep agent-opened GUI windows muted by default</div></div>
-          <label class="switch"><input type="checkbox" id="cfgMuteGui" /><span class="slider"></span></label>
-        </div>
-        <div class="setting-row">
-          <div class="s-meta"><div class="s-title">Debug diagnostics logging</div><div class="s-hint">Emit load &amp; media diagnostic events for troubleshooting</div></div>
-          <label class="switch"><input type="checkbox" id="cfgDebug" /><span class="slider"></span></label>
+        <div class="panel">
+          <div class="row" data-search="auto suspend idle tabs memory ram seconds">
+            <div class="row-copy">
+              <div class="row-label">Auto-suspend idle tabs</div>
+              <div class="row-hint">Seconds before unloading inactive background tabs (0 disables).</div>
+            </div>
+            <input class="num-in" id="cfgTabSuspend" type="number" min="0" max="3600" aria-label="Auto-suspend seconds" />
+          </div>
+          <div class="row" data-search="idle hibernation timeout zero mb agent">
+            <div class="row-copy">
+              <div class="row-label">Idle hibernation timeout</div>
+              <div class="row-hint">Seconds before hibernating agent sidecar sessions back to 0 MB.</div>
+            </div>
+            <input class="num-in" id="cfgIdleTimeout" type="number" min="15" max="7200" aria-label="Idle hibernation seconds" />
+          </div>
+          <div class="row row-toggle" data-search="prevent focus stealing background window">
+            <div class="row-copy">
+              <div class="row-label">Prevent focus stealing</div>
+              <div class="row-hint">Open background agent windows without pulling keyboard focus.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgNoFocus" aria-label="Prevent focus stealing" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="mute audio gui windows sound">
+            <div class="row-copy">
+              <div class="row-label">Mute audio in GUI windows</div>
+              <div class="row-hint">Keep agent-opened visible windows muted by default.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgMuteGui" aria-label="Mute audio in GUI windows" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="debug diagnostics logging events console">
+            <div class="row-copy">
+              <div class="row-label">Diagnostics logging</div>
+              <div class="row-hint">Emit load and media diagnostics for troubleshooting.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgDebug" aria-label="Diagnostics logging" /><span class="slider"></span></label>
+          </div>
         </div>
       </div>
     </section>
 
     <section class="sec" id="sec-about">
-      <h1 class="sec-title">Shortcuts &amp; About</h1>
-      <p class="sec-desc">Keyboard shortcuts, !bang search jumps, and local Zenko Browser runtime paths.</p>
-      <div class="card">
-        <div class="setting-row" style="display:block">
-          <div class="s-title">Keyboard shortcuts</div>
-          <div class="grid-kv">
-            <div class="kv"><span>Toggle left sidebar</span><kbd>Ctrl+B</kbd></div>
-            <div class="kv"><span>Open Settings</span><kbd>Ctrl+,</kbd></div>
-            <div class="kv"><span>Focus address bar</span><kbd>Ctrl+L</kbd></div>
-            <div class="kv"><span>New tab</span><kbd>Ctrl+T</kbd></div>
-            <div class="kv"><span>Close tab</span><kbd>Ctrl+W</kbd></div>
-            <div class="kv"><span>Reopen closed tab</span><kbd>Ctrl+Shift+T</kbd></div>
-            <div class="kv"><span>Bookmark page</span><kbd>Ctrl+D</kbd></div>
-            <div class="kv"><span>Find in page</span><kbd>Ctrl+F</kbd></div>
-            <div class="kv"><span>Back / Forward</span><kbd>Alt+← / →</kbd></div>
-            <div class="kv"><span>Zoom in / out / reset</span><kbd>Ctrl++ / - / 0</kbd></div>
-            <div class="kv"><span>Toggle WebKit DevTools</span><kbd>F12</kbd></div>
-            <div class="kv"><span>Reload page</span><kbd>Ctrl+R</kbd></div>
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Keyboard shortcuts</h2>
+          <p class="band-desc">Native GTK3 shortcuts active in every Zenko Browser window.</p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="keyboard shortcuts hotkeys ctrl sidebar bookmarks settings devtools">
+            <div class="kv-grid">
+              <div class="kv-row"><span class="kv-name">Toggle left sidebar</span><kbd>Ctrl+B</kbd></div>
+              <div class="kv-row"><span class="kv-name">Bookmarks sidebar</span><kbd>Ctrl+Shift+O</kbd></div>
+              <div class="kv-row"><span class="kv-name">Open Settings</span><kbd>Ctrl+,</kbd></div>
+              <div class="kv-row"><span class="kv-name">Focus address bar</span><kbd>Ctrl+L</kbd></div>
+              <div class="kv-row"><span class="kv-name">New tab</span><kbd>Ctrl+T</kbd></div>
+              <div class="kv-row"><span class="kv-name">Close tab</span><kbd>Ctrl+W</kbd></div>
+              <div class="kv-row"><span class="kv-name">Reopen closed tab</span><kbd>Ctrl+Shift+T</kbd></div>
+              <div class="kv-row"><span class="kv-name">Bookmark page</span><kbd>Ctrl+D</kbd></div>
+              <div class="kv-row"><span class="kv-name">Find in page</span><kbd>Ctrl+F</kbd></div>
+              <div class="kv-row"><span class="kv-name">Back / Forward</span><kbd>Alt+← / →</kbd></div>
+              <div class="kv-row"><span class="kv-name">Zoom in / out / reset</span><kbd>Ctrl++ / - / 0</kbd></div>
+              <div class="kv-row"><span class="kv-name">Toggle DevTools</span><kbd>F12</kbd></div>
+            </div>
           </div>
         </div>
       </div>
-      <div class="card">
-        <div class="setting-row" style="display:block">
-          <div class="s-title">Quick !bang shortcuts</div>
-          <div class="grid-kv" id="bangGrid"></div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Quick !bang jumps</h2>
+          <p class="band-desc">Prefix or suffix any search query in the address bar or zenko://home.</p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="bang shortcuts search yt gh rs mdn wiki">
+            <div class="kv-grid" id="bangGrid"></div>
+          </div>
         </div>
       </div>
-      <div class="card" id="pathsCard"></div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Local runtime paths</h2>
+          <p class="band-desc">Owner-only files shared between standalone Zenko Browser and Zenko Agent.</p>
+        </div>
+        <div class="panel" id="pathsCard"></div>
+      </div>
     </section>
-  </main>
+    </main>
+  </div>
 </div>
-<div class="toast" id="toast"></div>
 
 <script>
+const NAV_ICONS = {{
+  general: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2" fill="var(--bg)"/><circle cx="15" cy="12" r="2" fill="var(--bg)"/><circle cx="11" cy="17" r="2" fill="var(--bg)"/></svg>',
+  appearance: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".75" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".75" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".75" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".75" fill="currentColor"/><path d="M12 2a10 10 0 0 0 0 20c1.4 0 2-.8 2-1.8 0-.5-.2-.9-.5-1.3-.3-.3-.5-.8-.5-1.3 0-1 .8-1.6 1.8-1.6H17a5 5 0 0 0 5-5c0-5-4.5-9-10-9z"/></svg>',
+  privacy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3.5 8-7 9-3.5-1-7-4-7-9V6l7-3z"/></svg>',
+  ai: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
+  about: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M9 13h6"/></svg>',
+}};
+
 const SECTIONS = [
-  {{ id: 'general', label: 'General & Search', icon: '⌕' }},
-  {{ id: 'appearance', label: 'Appearance', icon: '◐' }},
-  {{ id: 'privacy', label: 'Privacy & Vault', icon: '◈' }},
-  {{ id: 'ai', label: 'AI & Performance', icon: '⚡' }},
-  {{ id: 'about', label: 'Shortcuts & About', icon: '⌘' }},
+  {{ id: 'general', label: 'General', title: 'General', sub: 'Search provider, session restore, viewport dimensions, and desktop registration.' }},
+  {{ id: 'appearance', label: 'Appearance', title: 'Appearance', sub: '60/30/10 theme palette, accent token, top bar density, and window controls.' }},
+  {{ id: 'privacy', label: 'Privacy', title: 'Privacy & Vault', sub: 'Native tracker filtering, local storage, and ChaCha20-Poly1305 Vault logins.' }},
+  {{ id: 'ai', label: 'Engine', title: 'AI & Engine', sub: 'Multi-engine routing, RAM governance, hibernation timers, and agent behavior.' }},
+  {{ id: 'about', label: 'Shortcuts', title: 'Shortcuts & About', sub: 'Keyboard shortcuts, !bang search commands, and local runtime files.' }},
 ];
+
 let STATE = {init_json};
 let activeSec = 'general';
-let toastTimer = null;
+let stampTimer = null;
 
 function postInternal(payload) {{
   try {{
@@ -904,13 +1828,12 @@ function postInternal(payload) {{
   }} catch (_) {{}}
 }}
 
-function showToast(msg) {{
-  if (!msg) return;
-  const el = document.getElementById('toast');
+function setStamp(msg) {{
+  const el = document.getElementById('saveStamp');
+  if (!el || !msg) return;
   el.textContent = msg;
-  el.classList.add('show');
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  if (stampTimer) clearTimeout(stampTimer);
+  stampTimer = setTimeout(() => {{ el.textContent = 'Saved'; }}, 2600);
 }}
 
 function esc(s) {{
@@ -920,6 +1843,7 @@ function esc(s) {{
 function applyLiveCssVars(t) {{
   if (!t) return;
   const r = document.documentElement.style;
+  r.colorScheme = (String(t.mode || '').toLowerCase() === 'light') ? 'light' : 'dark';
   if (t.bg) r.setProperty('--bg', t.bg);
   if (t.surface) r.setProperty('--surface', t.surface);
   if (t.border) r.setProperty('--border', t.border);
@@ -928,16 +1852,116 @@ function applyLiveCssVars(t) {{
   if (t.accent) r.setProperty('--accent', t.accent);
 }}
 
+function renderHeaderForSection(searching, matchCount, query) {{
+  const h1 = document.getElementById('pageTitle');
+  const sub = document.getElementById('pageSub');
+  if (searching) {{
+    h1.textContent = 'Search results';
+    sub.textContent = matchCount
+      ? `${{matchCount}} matching setting${{matchCount === 1 ? '' : 's'}} for "${{query}}".`
+      : `No settings matched "${{query}}".`;
+    return;
+  }}
+  const cur = SECTIONS.find((s) => s.id === activeSec) || SECTIONS[0];
+  h1.textContent = cur.title;
+  sub.textContent = cur.sub;
+}}
+
 function renderNav() {{
   document.getElementById('secNav').innerHTML = SECTIONS.map((s) => `
-    <button class="tab-btn ${{activeSec === s.id ? 'active' : ''}}" data-sec="${{s.id}}" type="button">
-      <span>${{s.icon}}</span><span>${{s.label}}</span>
+    <button class="nav-btn ${{activeSec === s.id ? 'active' : ''}}" data-sec="${{s.id}}" type="button">
+      ${{NAV_ICONS[s.id] || ''}}<span>${{s.label}}</span>
     </button>
   `).join('');
   for (const s of SECTIONS) {{
     const el = document.getElementById('sec-' + s.id);
     if (el) el.classList.toggle('active', s.id === activeSec);
   }}
+  renderHeaderForSection(false, 0, '');
+}}
+
+function renderLivePreview(th) {{
+  const host = document.getElementById('livePreview');
+  if (!host) return;
+  const bg = esc(th.bg || '#0a0a0b');
+  const surf = esc(th.surface || '#141417');
+  const bdr = esc(th.border || '#26262b');
+  const txt = esc(th.text || '#f5f5f6');
+  const mut = esc(th.muted || '#a1a1aa');
+  const acc = esc(th.accent || '#ea5829');
+  const padY = th.chrome_style === 'compact' ? '4px' : th.chrome_style === 'stealth' ? '2px' : '6px';
+  const starSvg = `<svg width="10" height="10" viewBox="0 0 24 24" fill="${{acc}}" stroke="${{acc}}" stroke-width="1.8" aria-hidden="true"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>`;
+  const sideSvg = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>`;
+  const chevL = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>`;
+  const chevR = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>`;
+  const minSvg = `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
+  const maxSvg = `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>`;
+  const clsSvg = `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
+  let ctrls = `<span class="pv-ctrl-min" style="color:${{mut}};display:inline-flex;gap:6px;align-items:center">${{minSvg}}${{maxSvg}}${{clsSvg}}</span>`;
+  if (th.window_controls === 'macos_dots') {{
+    ctrls = `<span class="pv-ctrl-dot" style="background:${{mut}}"></span><span class="pv-ctrl-dot" style="background:${{mut}}"></span><span class="pv-ctrl-dot" style="background:${{acc}}"></span>`;
+  }} else if (th.window_controls === 'pill_icons') {{
+    ctrls = `<span class="pv-ctrl-pill" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};display:inline-flex;align-items:center">${{minSvg}}</span><span class="pv-ctrl-pill" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};display:inline-flex;align-items:center">${{clsSvg}}</span>`;
+  }}
+  host.innerHTML = `
+    <div class="preview-frame" style="background:${{bg}};border-color:${{bdr}}">
+      <div class="pv-bar" style="padding:${{padY}} 2px">
+        <span class="pv-nav" style="color:${{mut}}">
+          ${{sideSvg}}${{chevL}}${{chevR}}
+        </span>
+        <span class="pv-url" style="background:${{surf}};border:1px solid ${{bdr}};color:${{mut}}">
+          <span>zenko://home</span>${{starSvg}}
+        </span>
+        <span class="pv-ctrls">${{ctrls}}</span>
+      </div>
+      <div class="pv-body">
+        <div class="pv-side" style="background:${{bg}}">
+          <div class="pv-tab" style="background:${{surf}};border:1px solid ${{acc}};color:${{txt}}">Settings</div>
+          <div class="pv-tab" style="color:${{mut}}">Start page</div>
+        </div>
+        <div class="pv-page" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}}">
+          <div class="pv-page-top">
+            <span>Zenko Browser</span>
+            <span class="pv-page-meta" style="color:${{mut}}">12px radius</span>
+          </div>
+          <div class="pv-accent-bar" style="background:${{acc}}"></div>
+        </div>
+      </div>
+    </div>
+  `;
+}}
+
+function applySearchFilter() {{
+  const input = document.getElementById('searchSettings');
+  const clearBtn = document.getElementById('searchClear');
+  const emptyEl = document.getElementById('searchEmpty');
+  const q = (input.value || '').trim().toLowerCase();
+  clearBtn.classList.toggle('show', q.length > 0);
+  document.body.classList.toggle('searching', q.length > 0);
+
+  let totalMatches = 0;
+  for (const s of SECTIONS) {{
+    const secEl = document.getElementById('sec-' + s.id);
+    if (!secEl) continue;
+    let secMatches = 0;
+    secEl.querySelectorAll('.band').forEach((band) => {{
+      let bandMatches = 0;
+      const rows = band.querySelectorAll('.row, .path-row');
+      rows.forEach((row) => {{
+        const hay = (row.dataset.search || '') + ' ' + (row.textContent || '');
+        const hit = !q || hay.toLowerCase().includes(q);
+        row.classList.toggle('hidden-search', Boolean(q) && !hit);
+        if (hit) bandMatches++;
+      }});
+      band.classList.toggle('hidden-search', Boolean(q) && bandMatches === 0);
+      secMatches += bandMatches;
+    }});
+    secEl.classList.toggle('has-matches', Boolean(q) && secMatches > 0);
+    totalMatches += secMatches;
+  }}
+
+  emptyEl.classList.toggle('show', Boolean(q) && totalMatches === 0);
+  renderHeaderForSection(Boolean(q), totalMatches, q);
 }}
 
 function hydrateControls() {{
@@ -945,7 +1969,7 @@ function hydrateControls() {{
   const th = STATE.theme || {{}};
   applyLiveCssVars(th);
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.1');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.3');
 
   const engSel = document.getElementById('cfgSearch');
   engSel.innerHTML = (STATE.search_engines || []).map((e) =>
@@ -957,21 +1981,37 @@ function hydrateControls() {{
   document.getElementById('cfgRestore').checked = Boolean(cfg.restore_last_session);
   document.getElementById('cfgWidth').value = cfg.viewport_width || 1280;
   document.getElementById('cfgHeight').value = cfg.viewport_height || 840;
+  document.getElementById('sumGeneral').textContent =
+    `${{curEng ? curEng.label : 'DuckDuckGo'}} · ${{cfg.viewport_width || 1280}} × ${{cfg.viewport_height || 840}} px · Session restore ${{cfg.restore_last_session ? 'on' : 'off'}}`;
 
-  document.getElementById('presetGrid').innerHTML = (STATE.theme_presets || []).map((p) => {{
+  renderLivePreview(th);
+
+  const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+  let activePresetLabel = 'Custom';
+  const presets = STATE.theme_presets || [];
+  document.getElementById('presetGrid').innerHTML = presets.map((p, idx) => {{
     const active = (th.bg || '').toLowerCase() === p.bg.toLowerCase() && (th.accent || '').toLowerCase() === p.accent.toLowerCase();
+    if (active) activePresetLabel = p.label;
+    const spanCls = (presets.length % 2 === 1 && idx === presets.length - 1) ? ' preset-span' : '';
     return `
-      <button class="preset ${{active ? 'active' : ''}}" data-preset="${{esc(p.id)}}" type="button">
-        <div class="swatches">
-          <span class="sw" style="background:${{esc(p.bg)}}"></span>
-          <span class="sw" style="background:${{esc(p.surface)}}"></span>
-          <span class="sw" style="background:${{esc(p.accent)}}"></span>
+      <button class="preset${{active ? ' active' : ''}}${{spanCls}}" data-preset="${{esc(p.id)}}" type="button">
+        <div class="preset-left">
+          <span class="sw-stack" aria-hidden="true">
+            <span class="sw-dot" style="background:${{esc(p.bg)}}"></span>
+            <span class="sw-dot" style="background:${{esc(p.surface)}}"></span>
+            <span class="sw-dot" style="background:${{esc(p.accent)}}"></span>
+          </span>
+          <div style="min-width:0">
+            <div class="preset-name">${{esc(p.label)}}</div>
+            <div class="preset-mode">${{esc(p.mode)}}</div>
+          </div>
         </div>
-        <div class="preset-name">${{esc(p.label)}}</div>
-        <div class="preset-mode">${{esc(p.mode)}}</div>
+        ${{checkSvg}}
       </button>
     `;
   }}).join('');
+  document.getElementById('sumAppearance').textContent =
+    `${{activePresetLabel}} · ${{th.chrome_style || 'minimal'}} bar · ${{th.accent || '#ea5829'}}`;
 
   const accentVal = /^#[0-9a-fA-F]{{6}}$/.test(th.accent || '') ? th.accent : '#ea5829';
   document.getElementById('cfgAccentColor').value = accentVal;
@@ -989,12 +2029,18 @@ function hydrateControls() {{
   document.getElementById('cfgHistory').checked = Boolean(cfg.save_history);
 
   const logins = STATE.saved_logins || [];
-  document.getElementById('loginsList').innerHTML = logins.length ? logins.map((l) => `
-    <div class="login-row">
-      <div><strong>${{esc(l.domain)}}</strong> <span style="color:var(--muted)">· ${{esc(l.username)}}</span></div>
+  document.getElementById('sumPrivacy').textContent =
+    `Trackers ${{cfg.block_trackers ? 'blocked' : 'allowed'}} · ${{logins.length}} saved login${{logins.length === 1 ? '' : 's'}}`;
+
+  document.getElementById('loginsList').innerHTML = logins.length ? `<div class="login-list">` + logins.map((l) => `
+    <div class="login-item">
+      <div class="login-meta">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <span><strong>${{esc(l.domain)}}</strong> <span class="login-user">· ${{esc(l.username)}}</span></span>
+      </div>
       <button class="btn" data-del-login="${{esc(l.id)}}" type="button">Remove</button>
     </div>
-  `).join('') : '<div style="font-size:12px;color:var(--muted);padding:4px 0">No saved logins yet. Sign in on any website to save encrypted credentials in Zenko Vault.</div>';
+  `).join('') + `</div>` : '<div class="empty-slot">No saved logins yet. Sign in on any site to save encrypted credentials in Zenko Vault.</div>';
 
   const backendSel = document.getElementById('cfgBackend');
   const engines = [{{ id: 'auto', label: 'Auto (Recommended)' }}, ...(STATE.engines || [])];
@@ -1008,23 +2054,44 @@ function hydrateControls() {{
   document.getElementById('cfgNoFocus').checked = Boolean(cfg.no_focus_steal);
   document.getElementById('cfgMuteGui').checked = Boolean(cfg.mute_audio_in_gui);
   document.getElementById('cfgDebug').checked = Boolean(cfg.debug_logging);
+  document.getElementById('sumEngine').textContent =
+    `Backend: ${{cfg.backend || 'auto'}} · Suspend ${{cfg.tab_suspend_secs ?? 60}}s · Hibernate ${{cfg.idle_timeout_secs ?? 180}}s`;
 
   document.getElementById('bangGrid').innerHTML = (STATE.bangs || []).map((b) =>
-    `<div class="kv"><span>${{esc(b.label)}}</span><kbd>!${{esc(b.tag)}}</kbd></div>`
+    `<div class="kv-row"><span class="kv-name">${{esc(b.label)}}</span><kbd>!${{esc(b.tag)}}</kbd></div>`
   ).join('');
 
   const p = STATE.paths || {{}};
+  const genCfgEl = document.getElementById('genConfigPath');
+  const genCopyBtn = document.getElementById('btnCopyConfig');
+  if (genCfgEl) {{
+    genCfgEl.textContent = p.config_file || '~/.zenko/zenko.toml';
+    genCfgEl.title = p.config_file || '';
+  }}
+  if (genCopyBtn) genCopyBtn.dataset.copyPath = p.config_file || '';
+  const genBangsEl = document.getElementById('genBangs');
+  if (genBangsEl) {{
+    genBangsEl.innerHTML = (STATE.bangs || []).slice(0, 5).map((b) =>
+      `<kbd title="${{esc(b.label)}}">!${{esc(b.tag)}}</kbd>`
+    ).join('') + '<button class="btn ghost" data-sec="about" type="button" style="height:26px;padding:0 6px;font-size:12px">All</button>';
+  }}
+  const copySvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
   document.getElementById('pathsCard').innerHTML = [
     ['Config file', p.config_file],
     ['Data directory', p.data_dir],
     ['Active profile', p.profile_dir],
     ['UNIX IPC socket (0600)', p.ipc_socket],
   ].map(([k, v]) => `
-    <div class="setting-row">
-      <div class="s-title">${{esc(k)}}</div>
-      <div class="mono">${{esc(v)}}</div>
+    <div class="path-row" data-search="runtime path ${{esc(k)}} ${{esc(v)}}">
+      <span class="row-label">${{esc(k)}}</span>
+      <span class="path-val">
+        <span class="mono" title="${{esc(v)}}">${{esc(v)}}</span>
+        <button class="copy-btn" data-copy-path="${{esc(v)}}" type="button" aria-label="Copy ${{esc(k)}}">${{copySvg}}</button>
+      </span>
     </div>
   `).join('');
+
+  applySearchFilter();
 }}
 
 function saveCurrentSettings(themePatch) {{
@@ -1054,7 +2121,10 @@ function saveCurrentSettings(themePatch) {{
     debug_logging: document.getElementById('cfgDebug').checked,
     theme: nextTheme,
   }};
+  STATE.theme = nextTheme;
   applyLiveCssVars(nextTheme);
+  renderLivePreview(nextTheme);
+  setStamp('Saving...');
   postInternal({{ op: 'settings_save', patch }});
 }}
 
@@ -1062,7 +2132,7 @@ window.__zenkoSyncState = (next) => {{
   if (!next) return;
   STATE = next;
   hydrateControls();
-  if (next.toast) showToast(next.toast);
+  if (next.toast) setStamp(next.toast);
 }};
 
 document.getElementById('btnHome').addEventListener('click', () => postInternal({{ op: 'open_internal', uri: 'zenko://home' }}));
@@ -1070,6 +2140,14 @@ document.getElementById('btnBookmarks').addEventListener('click', () => postInte
 document.getElementById('btnSetDefault').addEventListener('click', () => postInternal({{ op: 'set_default_browser' }}));
 document.getElementById('btnClearHistory').addEventListener('click', () => postInternal({{ op: 'clear_history' }}));
 document.getElementById('btnClearCookies').addEventListener('click', () => postInternal({{ op: 'clear_cookies' }}));
+
+const searchEl = document.getElementById('searchSettings');
+searchEl.addEventListener('input', applySearchFilter);
+document.getElementById('searchClear').addEventListener('click', () => {{
+  searchEl.value = '';
+  applySearchFilter();
+  searchEl.focus();
+}});
 
 [
   'cfgSearch', 'cfgRestore', 'cfgWidth', 'cfgHeight', 'cfgChrome', 'cfgControls',
@@ -1094,7 +2172,15 @@ document.getElementById('cfgAccentHex').addEventListener('change', (e) => {{
 
 document.addEventListener('click', (e) => {{
   const navBtn = e.target.closest('[data-sec]');
-  if (navBtn) {{ activeSec = navBtn.dataset.sec; renderNav(); return; }}
+  if (navBtn) {{
+    activeSec = navBtn.dataset.sec;
+    if (searchEl.value) {{
+      searchEl.value = '';
+      applySearchFilter();
+    }}
+    renderNav();
+    return;
+  }}
 
   const presetBtn = e.target.closest('[data-preset]');
   if (presetBtn) {{
@@ -1116,6 +2202,24 @@ document.addEventListener('click', (e) => {{
   const delLogin = e.target.closest('[data-del-login]');
   if (delLogin) {{
     postInternal({{ op: 'vault_delete_login', id: delLogin.dataset.delLogin }});
+    return;
+  }}
+
+  const copyBtn = e.target.closest('[data-copy-path]');
+  if (copyBtn) {{
+    const val = copyBtn.dataset.copyPath || '';
+    if (navigator.clipboard && navigator.clipboard.writeText) {{
+      navigator.clipboard.writeText(val).then(() => setStamp('Copied')).catch(() => setStamp('Copied'));
+    }} else {{
+      setStamp('Copied');
+    }}
+  }}
+}});
+
+document.addEventListener('keydown', (e) => {{
+  if (e.key === '/' && document.activeElement !== searchEl && !['INPUT','SELECT','TEXTAREA'].includes((document.activeElement || {{}}).tagName)) {{
+    e.preventDefault();
+    searchEl.focus();
   }}
 }});
 
@@ -1153,6 +2257,7 @@ mod tests {
         theme.accent = "#3b82f6".into();
 
         let bm_html = render_bookmarks_page_html(&dir, &theme);
+        assert!(bm_html.contains("color-scheme:dark;"));
         assert!(bm_html.contains("--accent:#3b82f6"));
         assert!(bm_html.contains("Playlists &amp; Categories"));
         assert!(!bm_html.contains("</script><script>alert(1)"));
@@ -1160,10 +2265,16 @@ mod tests {
 
         let cfg = BrowserConfig::default();
         let set_html = render_settings_page_html(&dir, &dir.join("profile"), &cfg, &theme);
+        assert!(set_html.contains("color-scheme:dark;"));
         assert!(set_html.contains("--accent:#3b82f6"));
-        assert!(set_html.contains("General &amp; Search"));
-        assert!(set_html.contains("Privacy &amp; Vault"));
+        assert!(set_html.contains("Search and startup"));
+        assert!(set_html.contains("Privacy & Vault"));
         assert!(set_html.contains("Obsidian Vermilion"));
+        assert!(set_html.contains("searchSettings"));
+        assert!(set_html.contains("<svg"));
+        assert!(!set_html.contains("radial-gradient"));
+        assert!(!set_html.contains("backdrop-filter"));
+        assert!(!set_html.contains('⚡'));
         assert!(set_html.contains("zenkoInternal"));
 
         let _ = std::fs::remove_dir_all(&dir);

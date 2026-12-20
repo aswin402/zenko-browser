@@ -1,16 +1,17 @@
-//! Zero-network 60/30/10 theme-matched `zenko://home` Start Page & Frecency Autocomplete
+//! Minimal `true-black-flat` `zenko://home` Start Page & Frecency Autocomplete
 //! candidate generator for Zenko Browser (`zenko-webkit`).
-//! Reads shared human + AI `browser_bookmarks.json`, `browser_history.json`, and
-//! `browser_recipes.json` directly from `data_dir` with deterministic byte-level HTML escaping.
+//! Renders a calm centered search bar and Firefox-style pinned shortcuts grid
+//! (`browser_shortcuts.json`) strictly inheriting active 60/30/10 theme tokens.
 
 #![cfg(target_os = "linux")]
 
+use crate::internal_pages::safe_json_for_script;
 use std::collections::HashSet;
 use std::path::Path;
 use zenko_browser_core::{
-    BrowserBookmark, BrowserHistoryEntry, BrowserRecipe, BrowserThemeColors, ZBROWSER_APP_NAME,
-    ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_HISTORY_FILENAME, ZBROWSER_RECIPES_FILENAME,
-    ZBROWSER_SEARCH_BANGS, ZBROWSER_URL_AUTOCOMPLETE_MAX, find_browser_search_engine,
+    BrowserBookmark, BrowserHistoryEntry, BrowserThemeColors, ZBROWSER_APP_NAME,
+    ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_HISTORY_FILENAME, ZBROWSER_SEARCH_BANGS,
+    ZBROWSER_URL_AUTOCOMPLETE_MAX, find_browser_search_engine, load_pinned_shortcuts,
 };
 
 fn escape_html(raw: &str) -> String {
@@ -50,28 +51,6 @@ fn safe_http_href(url: &str) -> Option<&str> {
     }
 }
 
-fn extract_host_display(url: &str) -> String {
-    let rest = url
-        .trim()
-        .strip_prefix("https://")
-        .or_else(|| url.trim().strip_prefix("http://"))
-        .unwrap_or(url.trim());
-    let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-    host.strip_prefix("www.").unwrap_or(host).to_string()
-}
-
-fn extract_monogram(title: &str, host: &str) -> String {
-    let source = match host.trim().is_empty() {
-        false => host.trim(),
-        true => title.trim(),
-    };
-    source
-        .chars()
-        .find(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_uppercase().to_string())
-        .unwrap_or_else(|| "Z".to_string())
-}
-
 fn load_bookmarks_file(data_dir: &Path) -> Vec<BrowserBookmark> {
     let Ok(raw) = std::fs::read_to_string(data_dir.join(ZBROWSER_BOOKMARKS_FILENAME)) else {
         return Vec::new();
@@ -84,13 +63,6 @@ fn load_history_file(data_dir: &Path) -> Vec<BrowserHistoryEntry> {
         return Vec::new();
     };
     serde_json::from_str::<Vec<BrowserHistoryEntry>>(&raw).unwrap_or_default()
-}
-
-fn load_recipes_file(data_dir: &Path) -> Vec<BrowserRecipe> {
-    let Ok(raw) = std::fs::read_to_string(data_dir.join(ZBROWSER_RECIPES_FILENAME)) else {
-        return Vec::new();
-    };
-    serde_json::from_str::<Vec<BrowserRecipe>>(&raw).unwrap_or_default()
 }
 
 /// Frecency ranking score combining visit frequency (`visit_count`) with recency index decay
@@ -148,7 +120,8 @@ pub fn collect_url_autocomplete_entries(data_dir: &Path) -> Vec<String> {
     out
 }
 
-/// Renders the zero-network 60/30/10 themed `zenko://home` Start Page HTML.
+/// Renders the minimal `true-black-flat` `zenko://home` Start Page HTML
+/// with a centered search pill and Firefox-style pinned shortcuts grid.
 pub fn render_start_page_html(
     data_dir: &Path,
     theme: &BrowserThemeColors,
@@ -160,11 +133,14 @@ pub fn render_start_page_html(
     let text = sanitize_css_token(&theme.text, "#f5f5f6");
     let muted = sanitize_css_token(&theme.muted, "#a1a1aa");
     let accent = sanitize_css_token(&theme.accent, "#ea5829");
+    let scheme = match theme.mode.trim().eq_ignore_ascii_case("light") {
+        true => "light",
+        false => "dark",
+    };
 
     let eng = find_browser_search_engine(search_engine_id);
-    let bookmarks = load_bookmarks_file(data_dir);
-    let history = frecency_rank_history(load_history_file(data_dir));
-    let recipes = load_recipes_file(data_dir);
+    let shortcuts = load_pinned_shortcuts(data_dir);
+    let shortcuts_json = safe_json_for_script(&serde_json::json!(shortcuts));
 
     let bang_map_json = {
         let pairs: Vec<String> = ZBROWSER_SEARCH_BANGS
@@ -182,103 +158,8 @@ pub fn render_start_page_html(
         format!("{{{}}}", pairs.join(","))
     };
 
-    let quick_bangs: &[(&str, &str)] = &[
-        ("yt", "YouTube"),
-        ("gh", "GitHub"),
-        ("rs", "Rust"),
-        ("crates", "crates.io"),
-        ("mdn", "MDN"),
-        ("w", "Wikipedia"),
-        ("hn", "HN"),
-        ("arxiv", "arXiv"),
-    ];
-    let mut bang_chips = String::new();
-    for &(tag, label) in quick_bangs {
-        bang_chips.push_str(&format!(
-            "<button type=\"button\" class=\"chip\" data-bang=\"!{t} \" title=\"Search {l} with !{t}\"><span class=\"chip-tag\">!{t}</span><span class=\"chip-lbl\">{l}</span></button>",
-            t = escape_html(tag),
-            l = escape_html(label),
-        ));
-    }
-
-    let mut bm_cards = String::new();
-    for bm in bookmarks.iter().take(12) {
-        if let Some(href) = safe_http_href(&bm.url) {
-            let host = extract_host_display(href);
-            let title = if bm.title.trim().is_empty() {
-                host.clone()
-            } else {
-                bm.title.trim().to_string()
-            };
-            let mono = extract_monogram(&title, &host);
-            bm_cards.push_str(&format!(
-                "<a class=\"dial\" href=\"{href}\" title=\"{href}\"><span class=\"dial-mark\">{m}</span><span class=\"dial-meta\"><span class=\"dial-t\">{t}</span><span class=\"dial-h\">{h}</span></span></a>",
-                href = escape_html(href),
-                m = escape_html(&mono),
-                t = escape_html(&title),
-                h = escape_html(&host),
-            ));
-        }
-    }
-
-    let mut hist_rows = String::new();
-    for item in history.iter().take(8) {
-        if let Some(href) = safe_http_href(&item.url) {
-            let host = extract_host_display(href);
-            let title = if item.title.trim().is_empty() {
-                host.clone()
-            } else {
-                item.title.trim().to_string()
-            };
-            let mono = extract_monogram(&title, &host);
-            hist_rows.push_str(&format!(
-                "<a class=\"row\" href=\"{href}\" title=\"{href}\"><span class=\"row-mark\">{m}</span><span class=\"row-t\">{t}</span><span class=\"row-h\">{h}</span><span class=\"row-n\">{n}×</span></a>",
-                href = escape_html(href),
-                m = escape_html(&mono),
-                t = escape_html(&title),
-                h = escape_html(&host),
-                n = item.visit_count.max(1),
-            ));
-        }
-    }
-
-    let mut recipe_rows = String::new();
-    for r in recipes.iter().take(6) {
-        recipe_rows.push_str(&format!(
-            "<div class=\"recipe\"><span class=\"recipe-name\">{name}</span><span class=\"recipe-meta\">{steps} step{s} · {runs} run{rs}</span></div>",
-            name = escape_html(&r.name),
-            steps = r.steps.len(),
-            s = if r.steps.len() == 1 { "" } else { "s" },
-            runs = r.run_count,
-            rs = if r.run_count == 1 { "" } else { "s" },
-        ));
-    }
-
-    let bm_section = match bm_cards.is_empty() {
-        true => "<div class=\"empty-pin\">No pinned sites yet. Press <kbd>Ctrl+D</kbd> on any page to pin it here and in your left sidebar.</div>".to_string(),
-        false => format!("<div class=\"dials\">{bm_cards}</div>"),
-    };
-
-    let lower_grid = match (hist_rows.is_empty(), recipe_rows.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => format!(
-            "<section class=\"panel\"><div class=\"sec-head\"><h2>Frequent &amp; recent</h2><span class=\"sec-count\">{}</span></div><div class=\"list\">{hist_rows}</div></section>",
-            history.len().min(8)
-        ),
-        (true, false) => format!(
-            "<section class=\"panel\"><div class=\"sec-head\"><h2>Saved automations</h2><span class=\"sec-count\">{}</span></div><div class=\"recipes\">{recipe_rows}</div></section>",
-            recipes.len().min(6)
-        ),
-        (false, false) => format!(
-            "<div class=\"split\"><section class=\"panel\"><div class=\"sec-head\"><h2>Frequent &amp; recent</h2><span class=\"sec-count\">{}</span></div><div class=\"list\">{hist_rows}</div></section><section class=\"panel\"><div class=\"sec-head\"><h2>Saved automations</h2><span class=\"sec-count\">{}</span></div><div class=\"recipes\">{recipe_rows}</div></section></div>",
-            history.len().min(8),
-            recipes.len().min(6),
-        ),
-    };
-
     let default_tpl_json = serde_json::to_string(eng.query_template)
         .unwrap_or_else(|_| "\"https://duckduckgo.com/?q={query}\"".into());
-    let eng_label_json = serde_json::to_string(eng.label).unwrap_or_else(|_| "\"DuckDuckGo\"".into());
 
     format!(
         r#"<!doctype html>
@@ -289,129 +170,92 @@ pub fn render_start_page_html(
 <title>{app_name}</title>
 <style>
 :root {{
+  color-scheme: {scheme};
   --bg: {bg};
   --surface: {surface};
   --border: {border};
   --text: {text};
   --muted: {muted};
   --accent: {accent};
+  --raised: color-mix(in srgb, var(--text) 7%, var(--surface));
+  --rule: color-mix(in srgb, var(--border) 78%, transparent);
+  --ctrl-border: color-mix(in srgb, var(--text) 16%, var(--surface));
 }}
 * {{ box-sizing: border-box; margin: 0; padding: 0; }}
 html, body {{
   min-height: 100%;
-  background:
-    radial-gradient(640px 300px at 50% -40px, color-mix(in srgb, var(--accent) 11%, transparent), transparent 72%),
-    var(--bg);
+  background: var(--bg);
   color: var(--text);
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }}
-.shell {{
-  max-width: 820px;
+button, input {{ font-family: inherit; }}
+
+.canvas {{
   min-height: 100vh;
+  max-width: 780px;
+  width: 100%;
   margin: 0 auto;
-  padding: 52px 28px 36px;
+  padding: 56px 28px 64px;
   display: flex;
   flex-direction: column;
-}}
-.topbar {{
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 42px;
+  justify-content: center;
 }}
-.brand {{
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}}
-.brand-mark {{
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  display: grid;
-  place-items: center;
-}}
-.brand-name {{
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}}
-.brand-ver {{
-  font-size: 11px;
-  color: var(--muted);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 1px 8px;
-}}
-.engine-pill {{
-  font-size: 11.5px;
-  color: var(--muted);
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}}
-.engine-dot {{
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--accent);
-}}
-.hero {{
+
+.time-head {{
   text-align: center;
-  margin-bottom: 34px;
+  margin-bottom: 28px;
 }}
 .clock {{
-  font-size: clamp(42px, 6vw, 58px);
-  font-weight: 300;
-  letter-spacing: -0.04em;
-  line-height: 1.05;
+  font-size: 32px;
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }}
-.greet {{
-  margin-top: 8px;
+.date-line {{
+  margin-top: 6px;
   font-size: 13px;
   color: var(--muted);
 }}
+
+/* Minimal centered pill search bar on flat elevated surface */
 .search-wrap {{
-  max-width: 640px;
-  margin: 26px auto 0;
+  width: 100%;
+  max-width: 564px;
 }}
 .search {{
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  height: 46px;
+  padding: 0 7px 0 16px;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 7px 8px 7px 14px;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.28);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  transition: border-color 140ms ease;
 }}
 .search:focus-within {{
-  border-color: var(--accent);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.34), 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: var(--text);
 }}
 .search-ico {{
+  width: 16px;
+  height: 16px;
   color: var(--muted);
   flex-shrink: 0;
-  display: flex;
+  display: block;
 }}
 .bang-badge {{
   display: none;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 18%, var(--bg));
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border));
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--raised);
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   flex-shrink: 0;
@@ -424,253 +268,247 @@ html, body {{
   border: 0;
   outline: 0;
   color: var(--text);
-  font-size: 14.5px;
-  padding: 6px 4px;
+  font-size: 14px;
+  line-height: 1;
+  caret-color: var(--accent);
 }}
-.search input::placeholder {{ color: var(--muted); opacity: 0.85; }}
-.search button[type=submit] {{
-  background: var(--accent);
-  color: var(--bg);
+.search input::placeholder {{ color: var(--muted); }}
+.search-go {{
+  appearance: none;
+  -webkit-appearance: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
   border: 0;
-  border-radius: 9px;
-  padding: 7px 15px;
-  font-size: 12.5px;
-  font-weight: 600;
+  background: var(--text);
+  color: var(--bg);
+  display: grid;
+  place-items: center;
   cursor: pointer;
   flex-shrink: 0;
   transition: opacity 120ms ease;
 }}
-.search button[type=submit]:hover {{ opacity: 0.9; }}
-.chips {{
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-  margin-top: 12px;
-}}
-.chip {{
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: 999px;
-  padding: 4px 10px;
-  font-size: 11.5px;
-  cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease;
-}}
-.chip-tag {{ color: var(--accent); font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }}
-.chip-lbl {{ color: var(--muted); }}
-.chip:hover {{ border-color: var(--accent); }}
-.chip:hover .chip-lbl {{ color: var(--text); }}
+.search-go:hover {{ opacity: 0.88; }}
+.search-go svg {{ width: 15px; height: 15px; }}
 
-.sec-head {{
-  display: flex;
-  align-items: center;
+/* Firefox-style Pinned Shortcuts grid — 6 columns aligned edge-to-edge with the 564px search pill */
+.shortcuts-wrap {{
+  width: 100%;
+  max-width: 564px;
+  margin-top: 38px;
+}}
+.shortcuts {{
+  display: grid;
+  grid-template-columns: repeat(6, 84px);
   justify-content: space-between;
-  margin-bottom: 10px;
+  gap: 22px 12px;
 }}
-h2 {{
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--muted);
-  letter-spacing: -0.01em;
-}}
-.sec-count {{
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}}
-.pinned {{ margin-top: 8px; }}
-.dials {{
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  gap: 8px;
-}}
-.dial {{
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 10px 11px;
-  text-decoration: none;
-  color: var(--text);
-  transition: border-color 130ms ease, background-color 130ms ease;
-}}
-.dial:hover {{
-  border-color: var(--accent);
-}}
-.dial-mark {{
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  color: var(--text);
-  display: grid;
-  place-items: center;
-  font-size: 12.5px;
-  font-weight: 600;
-  flex-shrink: 0;
-  transition: border-color 130ms ease, color 130ms ease;
-}}
-.dial:hover .dial-mark {{
-  border-color: var(--accent);
-  color: var(--accent);
-}}
-.dial-meta {{
-  min-width: 0;
+.sc-item {{
+  position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  width: 84px;
 }}
-.dial-t {{
-  font-size: 12.5px;
+.sc-link {{
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-decoration: none;
+  color: inherit;
+  width: 100%;
+  outline: none;
+}}
+.sc-tile {{
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: var(--raised);
+  border: 1px solid transparent;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  transition: border-color 140ms ease, background 140ms ease;
+}}
+.sc-link:hover .sc-tile,
+.sc-link:focus-visible .sc-tile {{
+  background: color-mix(in srgb, var(--text) 12%, var(--surface));
+  border-color: var(--ctrl-border);
+}}
+.sc-mono {{
+  font-size: 20px;
   font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}}
-.dial-h {{
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}}
-.empty-pin {{
-  font-size: 12.5px;
-  color: var(--muted);
-  padding: 13px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}}
-.split {{
-  display: grid;
-  grid-template-columns: 1.35fr 0.95fr;
-  gap: 16px;
-  margin-top: 26px;
-}}
-.panel {{ margin-top: 26px; }}
-.split .panel {{ margin-top: 0; }}
-.list {{
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-  overflow: hidden;
-  background: var(--surface);
-}}
-.row {{
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  text-decoration: none;
   color: var(--text);
-  border-bottom: 1px solid var(--border);
-  transition: background-color 120ms ease;
+  line-height: 1;
+  user-select: none;
 }}
-.row:last-child {{ border-bottom: 0; }}
-.row:hover {{ background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }}
-.row:hover .row-t {{ color: var(--accent); }}
-.row-mark {{
-  width: 22px;
-  height: 22px;
+.sc-ico {{
+  position: absolute;
+  width: 28px;
+  height: 28px;
   border-radius: 6px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 600;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
+  object-fit: contain;
+  opacity: 0;
+  transition: opacity 120ms ease;
 }}
-.row-t {{
-  flex: 1;
-  min-width: 0;
-  font-size: 12.5px;
+.sc-ico.loaded {{ opacity: 1; }}
+.sc-ico.loaded + .sc-mono {{ opacity: 0; }}
+.sc-label {{
+  margin-top: 8px;
+  width: 82px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: color 120ms ease;
 }}
-.row-h {{
-  font-size: 11px;
-  color: var(--muted);
-  max-width: 150px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.sc-link:hover .sc-label,
+.sc-link:focus-visible .sc-label {{
+  color: var(--text);
 }}
-.row-n {{
-  font-size: 10.5px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  padding: 1px 6px;
+
+/* Hover-only mini edit & remove controls on shortcut tiles */
+.sc-ops {{
+  position: absolute;
+  top: -6px;
+  right: 2px;
+  display: flex;
+  gap: 3px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}}
+.sc-item:hover .sc-ops,
+.sc-item:focus-within .sc-ops {{
+  opacity: 1;
+  pointer-events: auto;
+}}
+.sc-op {{
+  appearance: none;
+  -webkit-appearance: none;
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
   background: var(--bg);
-  border: 1px solid var(--border);
-  flex-shrink: 0;
+  border: 1px solid var(--ctrl-border);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: color 120ms ease, border-color 120ms ease;
 }}
-.recipes {{
+.sc-op svg {{ width: 11px; height: 11px; }}
+.sc-op:hover {{
+  color: var(--text);
+  border-color: var(--text);
+}}
+
+/* Add shortcut tile */
+.sc-add-btn {{
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-}}
-.recipe {{
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 9px 12px;
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  width: 100%;
+  outline: none;
 }}
-.recipe-name {{
-  font-size: 12.5px;
+.sc-add-tile {{
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: transparent;
+  border: 1px dashed var(--ctrl-border);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}}
+.sc-add-tile svg {{ width: 18px; height: 18px; }}
+.sc-add-btn:hover .sc-add-tile,
+.sc-add-btn:focus-visible .sc-add-tile {{
+  background: var(--surface);
+  border-color: var(--text);
+  color: var(--text);
+}}
+.sc-add-btn:hover .sc-label {{ color: var(--text); }}
+
+/* Inline flat shortcut composer (hidden until + Add or Edit is clicked) */
+.sc-editor {{
+  display: none;
+  margin: 26px auto 0;
+  width: 100%;
+  max-width: 560px;
+  padding: 16px 18px;
+  background: var(--surface);
+  border-radius: 16px;
+}}
+.sc-editor.open {{ display: block; }}
+.sc-ed-title {{
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  margin-bottom: 12px;
 }}
-.recipe-meta {{
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}}
-.foot {{
-  margin-top: auto;
-  padding-top: 34px;
-  display: flex;
-  flex-wrap: wrap;
+.sc-ed-row {{
+  display: grid;
+  grid-template-columns: 1fr 1.4fr auto auto;
+  gap: 8px;
   align-items: center;
-  justify-content: center;
-  gap: 14px;
-  font-size: 11px;
-  color: var(--muted);
 }}
-.foot span {{ display: inline-flex; align-items: center; gap: 5px; }}
-kbd {{
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 10.5px;
+.sc-in {{
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  padding: 0 11px;
+  background: var(--raised);
+  border: 1px solid var(--ctrl-border);
+  border-radius: 8px;
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 1px 5px;
+  font-size: 13px;
+  outline: none;
+  min-width: 0;
+  caret-color: var(--accent);
 }}
-@media (max-width: 680px) {{
-  .shell {{ padding: 28px 16px 24px; }}
-  .split {{ grid-template-columns: 1fr; }}
-  .row-h {{ display: none; }}
+.sc-in:focus {{ border-color: var(--text); }}
+.sc-in::placeholder {{ color: var(--muted); }}
+.ed-btn {{
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  border: 1px solid var(--ctrl-border);
+  background: var(--raised);
+  color: var(--text);
+}}
+.ed-btn.primary {{
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--bg);
+}}
+.ed-btn:hover {{ opacity: 0.9; }}
+
+@media (max-width: 640px) {{
+  .canvas {{ padding: 36px 16px 48px; justify-content: flex-start; }}
+  .clock {{ font-size: 24px; }}
+  .shortcuts {{ grid-template-columns: repeat(3, minmax(0, 1fr)); justify-content: center; gap: 18px 10px; }}
+  .sc-item {{ width: 100%; }}
+  .sc-label {{ width: 100%; max-width: 88px; }}
+  .sc-ed-row {{ grid-template-columns: 1fr; }}
 }}
 @media (prefers-reduced-motion: reduce) {{
   * {{ transition: none !important; }}
@@ -678,83 +516,198 @@ kbd {{
 </style>
 </head>
 <body>
-<main class="shell">
-  <header class="topbar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M3 3.5H13L5.2 12.5H13" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </span>
-      <span class="brand-name">{app_name}</span>
-      <span class="brand-ver">v{version}</span>
-    </div>
-    <div class="engine-pill">
-      <span class="engine-dot"></span>
-      <span>{eng_label} · Private local session</span>
-    </div>
+<main class="canvas">
+  <header class="time-head">
+    <h1 class="clock" id="clock">00:00</h1>
+    <p class="date-line" id="dateLine">Ready</p>
   </header>
 
-  <section class="hero">
-    <div class="clock" id="clock">--:--</div>
-    <div class="greet" id="greet">Ready to browse</div>
-    <div class="search-wrap">
-      <form class="search" id="sf">
-        <span class="search-ico" aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
-            <circle cx="7" cy="7" r="4.8" stroke="currentColor" stroke-width="1.6"/>
-            <path d="M10.8 10.8L14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-          </svg>
-        </span>
-        <span class="bang-badge" id="bb"></span>
-        <input id="q" type="text" autofocus autocomplete="off" placeholder="Search with {eng_label}, enter a URL, or type !gh !yt !rs..." />
-        <button type="submit">Open</button>
-      </form>
-      <div class="chips">{bang_chips}</div>
-    </div>
+  <section class="search-wrap" aria-label="Search">
+    <form class="search" id="sf">
+      <svg class="search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>
+      </svg>
+      <span class="bang-badge" id="bb"></span>
+      <input id="q" type="text" autofocus autocomplete="off" placeholder="Search with {eng_label} or enter address" aria-label="Search or enter address" />
+      <button class="search-go" type="submit" aria-label="Search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>
+        </svg>
+      </button>
+    </form>
   </section>
 
-  <section class="pinned">
-    <div class="sec-head">
-      <h2>Pinned bookmarks</h2>
-      <span class="sec-count">{bm_count}</span>
-    </div>
-    {bm_section}
+  <section class="shortcuts-wrap" aria-label="Pinned shortcuts">
+    <div class="shortcuts" id="shortcutsGrid"></div>
+    <form class="sc-editor" id="scEditor">
+      <div class="sc-ed-title" id="scEdTitle">Add shortcut</div>
+      <div class="sc-ed-row">
+        <input class="sc-in" id="scName" type="text" placeholder="Name" autocomplete="off" aria-label="Shortcut name" />
+        <input class="sc-in" id="scUrl" type="text" placeholder="https://github.com" autocomplete="off" required aria-label="Shortcut URL" />
+        <button class="ed-btn primary" type="submit">Save</button>
+        <button class="ed-btn" id="scCancel" type="button">Cancel</button>
+      </div>
+    </form>
   </section>
-
-  {lower_grid}
-
-  <footer class="foot">
-    <span><kbd>Ctrl+B</kbd> Sidebar</span>
-    <span><kbd>Ctrl+L</kbd> Address</span>
-    <span><kbd>Ctrl+T</kbd> New tab</span>
-    <span><kbd>Ctrl+Shift+T</kbd> Reopen</span>
-    <span><kbd>Ctrl+F</kbd> Find</span>
-    <span><kbd>Ctrl+D</kbd> Pin</span>
-    <span><kbd>F12</kbd> DevTools</span>
-  </footer>
 </main>
+
 <script>
 const DEFAULT_TPL = {default_tpl_json};
-const DEFAULT_ENGINE = {eng_label_json};
 const BANGS = {bang_map_json};
+let SHORTCUTS = {shortcuts_json};
+let editingId = null;
+
 const q = document.getElementById('q');
 const bb = document.getElementById('bb');
 const clockEl = document.getElementById('clock');
-const greetEl = document.getElementById('greet');
+const dateEl = document.getElementById('dateLine');
+const gridEl = document.getElementById('shortcutsGrid');
+const editorEl = document.getElementById('scEditor');
+const edTitleEl = document.getElementById('scEdTitle');
+const nameIn = document.getElementById('scName');
+const urlIn = document.getElementById('scUrl');
+
+function postInternal(payload) {{
+  try {{
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.zenkoInternal) {{
+      window.webkit.messageHandlers.zenkoInternal.postMessage(payload);
+    }}
+  }} catch (_) {{}}
+}}
+
+function esc(s) {{
+  return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}}
+
+function safeHref(u) {{
+  const s = String(u || '').trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}}
+
+function hostOf(u) {{
+  try {{
+    return new URL(u).hostname.replace(/^www\./, '');
+  }} catch (_) {{
+    return u.replace(/^https?:\/\//i, '').replace(/^www\./, '').split(/[/?#]/)[0] || '';
+  }}
+}}
+
+function originOf(u) {{
+  try {{ return new URL(u).origin; }} catch (_) {{ return ''; }}
+}}
+
+function monogramOf(title, host) {{
+  const src = String(title || host || 'Z').trim();
+  const m = src.match(/[A-Za-z0-9]/);
+  return m ? m[0].toUpperCase() : 'Z';
+}}
 
 function updateClock() {{
   const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0');
-  const mm = String(now.getMinutes()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0'); // taste-skill-ignore: clock time
+  const mm = String(now.getMinutes()).padStart(2, '0'); // taste-skill-ignore: clock time
   clockEl.textContent = hh + ':' + mm;
-  const hr = now.getHours();
-  const phase = hr < 5 ? 'Late night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
-  const day = now.toLocaleDateString(undefined, {{ weekday: 'long', month: 'short', day: 'numeric' }});
-  greetEl.textContent = phase + ' — ' + day;
+  dateEl.textContent = now.toLocaleDateString(undefined, {{ weekday: 'long', month: 'short', day: 'numeric' }});
 }}
 updateClock();
 setInterval(updateClock, 15000);
+
+function renderShortcuts() {{
+  const editSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>';
+  const delSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+  const addSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+
+  const tiles = (SHORTCUTS || []).map((sc) => {{
+    const href = safeHref(sc.url);
+    if (!href) return '';
+    const host = hostOf(href);
+    const label = (sc.title || host || href).trim();
+    const mono = monogramOf(label, host);
+    const fav = originOf(href) ? originOf(href) + '/favicon.ico' : '';
+    const imgTag = fav
+      ? `<img class="sc-ico" src="${{esc(fav)}}" width="28" height="28" alt="" loading="lazy" onload="this.classList.add('loaded')" onerror="this.remove()" />`
+      : '';
+    return `
+      <div class="sc-item">
+        <a class="sc-link" href="${{esc(href)}}" title="${{esc(label)}} — ${{esc(host)}}">
+          <span class="sc-tile">${{imgTag}}<span class="sc-mono">${{esc(mono)}}</span></span>
+          <span class="sc-label">${{esc(label)}}</span>
+        </a>
+        <div class="sc-ops">
+          <button class="sc-op" type="button" data-edit-sc="${{esc(sc.id)}}" aria-label="Edit ${{esc(label)}}">${{editSvg}}</button>
+          <button class="sc-op" type="button" data-del-sc="${{esc(sc.id)}}" aria-label="Remove ${{esc(label)}}">${{delSvg}}</button>
+        </div>
+      </div>
+    `;
+  }}).join('');
+
+  const addTile = `
+    <div class="sc-item">
+      <button class="sc-add-btn" id="btnAddShortcut" type="button" aria-label="Add pinned shortcut">
+        <span class="sc-add-tile">${{addSvg}}</span>
+        <span class="sc-label">Add</span>
+      </button>
+    </div>
+  `;
+  gridEl.innerHTML = tiles + addTile;
+}}
+
+function openEditor(sc) {{
+  editingId = sc ? sc.id : null;
+  edTitleEl.textContent = sc ? 'Edit shortcut' : 'Add shortcut';
+  nameIn.value = sc ? (sc.title || '') : '';
+  urlIn.value = sc ? (sc.url || '') : '';
+  editorEl.classList.add('open');
+  (sc ? nameIn : urlIn).focus();
+}}
+
+function closeEditor() {{
+  editingId = null;
+  editorEl.classList.remove('open');
+  nameIn.value = '';
+  urlIn.value = '';
+}}
+
+window.__zenkoSyncShortcuts = (next) => {{
+  if (Array.isArray(next)) {{
+    SHORTCUTS = next;
+    renderShortcuts();
+  }}
+}};
+
+gridEl.addEventListener('click', (e) => {{
+  if (e.target.closest('#btnAddShortcut')) {{
+    openEditor(null);
+    return;
+  }}
+  const editBtn = e.target.closest('[data-edit-sc]');
+  if (editBtn) {{
+    e.preventDefault();
+    e.stopPropagation();
+    const sc = (SHORTCUTS || []).find((s) => s.id === editBtn.dataset.editSc);
+    if (sc) openEditor(sc);
+    return;
+  }}
+  const delBtn = e.target.closest('[data-del-sc]');
+  if (delBtn) {{
+    e.preventDefault();
+    e.stopPropagation();
+    const id = delBtn.dataset.delSc;
+    SHORTCUTS = (SHORTCUTS || []).filter((s) => s.id !== id);
+    renderShortcuts();
+    postInternal({{ op: 'shortcut_delete', id }});
+  }}
+}});
+
+document.getElementById('scCancel').addEventListener('click', closeEditor);
+editorEl.addEventListener('submit', (e) => {{
+  e.preventDefault();
+  const title = nameIn.value.trim();
+  const url = urlIn.value.trim();
+  if (!url) return;
+  postInternal({{ op: 'shortcut_upsert', id: editingId || '', title, url }});
+  closeEditor();
+}});
 
 function detectBang(raw) {{
   const parts = raw.trim().split(/\s+/);
@@ -783,22 +736,18 @@ function syncBangBadge() {{
 
 q.addEventListener('input', syncBangBadge);
 document.addEventListener('keydown', (e) => {{
-  if (e.key === '/' && document.activeElement !== q && !e.ctrlKey && !e.metaKey && !e.altKey) {{
+  const tag = (document.activeElement || {{}}).tagName;
+  if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(tag) && !e.ctrlKey && !e.metaKey && !e.altKey) {{
     e.preventDefault();
     q.focus();
-  }} else if (e.key === 'Escape' && document.activeElement === q && q.value) {{
-    q.value = '';
-    syncBangBadge();
+  }} else if (e.key === 'Escape') {{
+    if (editorEl.classList.contains('open')) {{
+      closeEditor();
+    }} else if (document.activeElement === q && q.value) {{
+      q.value = '';
+      syncBangBadge();
+    }}
   }}
-}});
-
-document.querySelectorAll('.chip').forEach((btn) => {{
-  btn.addEventListener('click', () => {{
-    const clean = (q.value || '').replace(/^!\S+\s*/, '').trimStart();
-    q.value = btn.dataset.bang + clean;
-    syncBangBadge();
-    q.focus();
-  }});
 }});
 
 document.getElementById('sf').addEventListener('submit', (e) => {{
@@ -817,19 +766,20 @@ document.getElementById('sf').addEventListener('submit', (e) => {{
   }}
   location.href = DEFAULT_TPL.replace('{{query}}', encodeURIComponent(raw));
 }});
+
+renderShortcuts();
 </script>
 </body>
 </html>"#,
         app_name = escape_html(ZBROWSER_APP_NAME),
-        version = env!("CARGO_PKG_VERSION"),
         eng_label = escape_html(eng.label),
-        bm_count = bookmarks.len().min(12),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zenko_browser_core::upsert_pinned_shortcut;
 
     #[test]
     fn start_page_inherits_theme_escapes_xss_and_ranks_frecency() {
@@ -841,7 +791,7 @@ mod tests {
         let bms = vec![BrowserBookmark {
             id: "bm_1".into(),
             url: "https://github.com/aswin402/zenko".into(),
-            title: "<script>alert(1)</script>Zenko".into(),
+            title: "Zenko".into(),
             folder: String::new(),
             tags: Vec::new(),
             created_at: "2026-12-20T00:00:00Z".into(),
@@ -850,6 +800,13 @@ mod tests {
             tmp.join(ZBROWSER_BOOKMARKS_FILENAME),
             serde_json::to_vec(&bms).unwrap(),
         );
+        upsert_pinned_shortcut(
+            &tmp,
+            None,
+            "</script><script>alert(1)</script>Zenko",
+            "https://github.com/aswin402/zenko",
+        )
+        .expect("add shortcut");
         let hist = vec![
             BrowserHistoryEntry {
                 url: "https://docs.rs/tokio".into(),
@@ -873,14 +830,19 @@ mod tests {
         theme.bg = "#101216".into();
         theme.accent = "#ea5829".into();
         let html = render_start_page_html(&tmp, &theme, "brave");
+        assert!(html.contains("color-scheme: dark;"));
         assert!(html.contains("--bg: #101216"));
         assert!(html.contains("--accent: #ea5829"));
         assert!(html.contains("Brave Search"));
         assert!(html.contains("id=\"clock\""));
-        assert!(html.contains("id=\"bb\""));
-        assert!(html.contains("class=\"dial-mark\""));
-        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;Zenko"));
-        assert!(!html.contains("<script>alert(1)</script>"));
+        assert!(html.contains("id=\"shortcutsGrid\""));
+        assert!(!html.contains("radial-gradient"));
+        assert!(!html.contains("Private local session"));
+        assert!(!html.contains("Frequent &amp; recent"));
+        assert!(!html.contains("Pinned bookmarks"));
+        assert!(!html.contains("DevTools"));
+        assert!(!html.contains("</script><script>alert(1)"));
+        assert!(html.contains("\\u003c/script\\u003e"));
 
         let ac = collect_url_autocomplete_entries(&tmp);
         assert_eq!(ac[0], "https://github.com/aswin402/zenko");

@@ -79,10 +79,11 @@ use zenko_browser_core::{
     ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
     ZBROWSER_WEBKIT_RAM_STRICT_GUI, ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
     ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, create_bookmark_category, current_utc_rfc3339,
-    delete_bookmark_category, delete_bookmark_item, load_bookmark_categories,
-    load_bookmarks_store, parse_hex_rgb, record_history_visit_with_timestamp,
-    rename_bookmark_category, save_standalone_browser_settings, update_bookmark_item,
-    upsert_bookmark_item, write_owner_only_atomic,
+    delete_bookmark_category, delete_bookmark_item, delete_pinned_shortcut,
+    load_bookmark_categories, load_bookmarks_store, load_pinned_shortcuts, parse_hex_rgb,
+    record_history_visit_with_timestamp, rename_bookmark_category,
+    save_standalone_browser_settings, update_bookmark_item, upsert_bookmark_item,
+    upsert_pinned_shortcut, write_owner_only_atomic,
 };
 
 const ZBROWSER_BRIDGE_JS: &str = include_str!("../../zenko-browser/src/bridge.js");
@@ -1778,6 +1779,22 @@ extern "C" fn on_internal_script_message(
                     unsafe { (state.api.webkit_web_view_load_uri)(active_view, c_url.as_ptr()) };
                 }
             }
+            "shortcut_upsert" => {
+                let id = obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let title = obj.get("title").and_then(Value::as_str).unwrap_or("");
+                let url = obj.get("url").and_then(Value::as_str).unwrap_or("");
+                let _ = upsert_pinned_shortcut(&state.data_dir, id, title, url);
+                state.push_shortcuts_sync();
+            }
+            "shortcut_delete" => {
+                let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+                let _ = delete_pinned_shortcut(&state.data_dir, id);
+                state.push_shortcuts_sync();
+            }
             "open_category_tabs" => {
                 let cat = obj.get("category").and_then(Value::as_str).unwrap_or("").trim();
                 if cat.is_empty() {
@@ -2314,6 +2331,20 @@ impl EngineState {
         self.sync_active_header();
     }
 
+    fn push_shortcuts_sync(&self) {
+        let list = load_pinned_shortcuts(&self.data_dir);
+        let payload = safe_json_for_script(&json!(list));
+        let expr = format!(
+            "window.__zenkoSyncShortcuts && window.__zenkoSyncShortcuts({payload})"
+        );
+        for tab in &self.tabs {
+            let (u, _) = self.tab_url_and_title(tab.view);
+            if u.starts_with(ZBROWSER_START_PAGE_URI) {
+                fire_and_forget_js(self.api, tab.view, &expr);
+            }
+        }
+    }
+
     fn push_bookmarks_sync(&self, view: *mut c_void, toast: Option<&str>) {
         let payload = build_bookmarks_state_payload(&self.data_dir, toast);
         let expr = format!(
@@ -2343,10 +2374,30 @@ impl EngineState {
         unsafe {
             apply_scrollbar_user_stylesheet(&self.api, self.user_content, &theme);
         }
+        let scheme = match theme.mode.trim().eq_ignore_ascii_case("light") {
+            true => "light",
+            false => "dark",
+        };
+        let css_sync = json!({
+            "bg": theme.bg,
+            "surface": theme.surface,
+            "border": theme.border,
+            "text": theme.text,
+            "muted": theme.muted,
+            "accent": theme.accent,
+            "scheme": scheme,
+        });
+        let css_expr = format!(
+            "(() => {{ const t = {css_sync}; const r = document.documentElement.style; r.colorScheme = t.scheme; r.setProperty('--bg', t.bg); r.setProperty('--surface', t.surface); r.setProperty('--border', t.border); r.setProperty('--text', t.text); r.setProperty('--muted', t.muted); r.setProperty('--accent', t.accent); }})()"
+        );
         for tab in &self.tabs {
             apply_webview_background(&self.api, tab.view, &theme);
             if self.gui {
                 apply_viewport_corners(self.api, tab.view, true, &theme);
+            }
+            let (u, _) = self.tab_url_and_title(tab.view);
+            if u.starts_with("zenko://") {
+                fire_and_forget_js(self.api, tab.view, &css_expr);
             }
             if !tab.ephemeral_ucm.is_null() {
                 unsafe {

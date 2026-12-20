@@ -2,6 +2,17 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.3] - 2026-12-21
+
+### Added
+- **Firefox-Style Pinned Shortcuts Store (`browser_shortcuts.json`):** Added `BrowserShortcut`, `load_pinned_shortcuts`, `upsert_pinned_shortcut`, and `delete_pinned_shortcut` (`0o600` atomic JSON) in [`crates/zenko-browser-core/src/bookmarks.rs`](crates/zenko-browser-core/src/bookmarks.rs) and declarative defaults in [`crates/zenko-browser-core/src/constants.rs`](crates/zenko-browser-core/src/constants.rs), wired over `zenkoInternal` (`shortcut_upsert` / `shortcut_delete`) with live tab sync in [`crates/zenko-webkit/src/engine.rs`](crates/zenko-webkit/src/engine.rs).
+- **Live Browser Chrome Preview & Settings Search (`zenko://settings`):** Added a real-time Zenko Browser chrome wireframe preview in Appearance (reflecting palette, accent, topbar density, and window controls) plus instant cross-section Settings search (`/` shortcut).
+
+### Changed
+- **Minimal `true-black-flat` Left-Sidebar Settings Page:** Rebuilt `zenko://settings` in [`crates/zenko-webkit/src/internal_pages.rs`](crates/zenko-webkit/src/internal_pages.rs) using pure monochrome inline SVG icons (zero emojis), dynamic `color-scheme` + custom-themed `<select>`/`<input>` controls, flat lightness-step panels (zero gradients, glows, shadows, or boxed row icons), a `236px` left navigation sidebar, two-column setting bands with live state summaries, and live CSS variable sync across open `zenko://` tabs.
+- **Minimal `zenko://home` Start Page:** Simplified [`crates/zenko-webkit/src/start_page.rs`](crates/zenko-webkit/src/start_page.rs) to a serene centered clock, minimal `564px` pill search bar with inline `!bang` detection, and an edge-aligned 6-column grid of `64×64` Firefox-style pinned shortcut tiles (favicons + monogram fallback, hover edit/remove, `+ Add` inline composer); removed the header status bar, pinned bookmarks block, frequent/recent panel, and bottom shortcuts footer.
+- **Taller GTK3 Top Navbar (`#zenko-topbar`):** Increased topbar minimum height (`34px` → `42px` default, `28px` → `34px` compact, `24px` → `28px` stealth), button height (`23px` → `28px`), URL bar padding/width, and topbar icon size (`18px` → `20px`) in [`crates/zenko-webkit/src/chrome.rs`](crates/zenko-webkit/src/chrome.rs).
+
 ## [0.1.2] - 2026-12-20
 
 ### Added

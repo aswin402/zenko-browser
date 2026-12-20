@@ -484,7 +484,7 @@ fn apply_window_app_icon(api: &WebKitApi, window: *mut c_void) -> *mut c_void {
         }
         let topbar_img = match (api.gdk_pixbuf_scale_simple, api.gtk_image_new_from_pixbuf) {
             (Some(scale_fn), Some(img_fn)) => {
-                let small = scale_fn(pixbuf, 18, 18, GDK_INTERP_BILINEAR);
+                let small = scale_fn(pixbuf, 20, 20, GDK_INTERP_BILINEAR);
                 if !small.is_null() {
                     let widget = img_fn(small);
                     (api.g_object_unref)(small);
@@ -683,9 +683,9 @@ pub fn build_zenko_gtk_css(theme: &BrowserThemeColors) -> String {
     let accent = sanitize_css_color(&theme.accent, "#ea5829");
 
     let (bar_min_h, bar_pad, bar_border, btn_min_h) = match theme.chrome_style.trim() {
-        "compact" => ("28px", "2px 6px 3px 6px", "none".to_string(), "20px"),
-        "stealth" => ("24px", "1px 6px 2px 6px", "none".to_string(), "18px"),
-        _ => ("34px", "3px 8px 4px 8px", "none".to_string(), "23px"),
+        "compact" => ("34px", "4px 8px 4px 8px", "none".to_string(), "24px"),
+        "stealth" => ("28px", "2px 6px 2px 6px", "none".to_string(), "21px"),
+        _ => ("42px", "6px 10px 6px 10px", "none".to_string(), "28px"),
     };
     let vp_r = ZBROWSER_VIEWPORT_CORNER_RADIUS_PX;
 
@@ -775,8 +775,8 @@ headerbar#zenko-topbar {{
 headerbar#zenko-topbar button,
 headerbar#zenko-topbar togglebutton {{
     min-height: {btn_min_h};
-    min-width: 26px;
-    padding: 0 7px;
+    min-width: 30px;
+    padding: 0 8px;
     margin: 0 1px;
     border-radius: 9px;
     background-color: transparent;
@@ -785,7 +785,7 @@ headerbar#zenko-topbar togglebutton {{
     border: 1px solid transparent;
     box-shadow: none;
     text-shadow: none;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
 }}
 headerbar#zenko-topbar button:hover,
@@ -796,15 +796,15 @@ headerbar#zenko-topbar togglebutton:hover {{
 }}
 {win_ctrl_css}
 headerbar#zenko-topbar togglebutton#zenko-takeover {{
-    min-width: 28px;
+    min-width: 32px;
     min-height: {btn_min_h};
-    padding: 0 7px;
+    padding: 0 8px;
     margin: 0 2px;
     border-radius: 9px;
     border: 1px solid {border};
     background-color: {surface};
     color: {text};
-    font-size: 11px;
+    font-size: 12px;
 }}
 headerbar#zenko-topbar togglebutton#zenko-takeover:hover {{
     border-color: {accent};
@@ -816,16 +816,16 @@ headerbar#zenko-topbar togglebutton#zenko-takeover:checked {{
     border-color: {accent};
 }}
 headerbar#zenko-topbar button#zenko-devtools {{
-    min-width: 28px;
-    padding: 0 7px;
+    min-width: 32px;
+    padding: 0 8px;
     margin: 0 1px;
     border-radius: 9px;
-    font-size: 11px;
+    font-size: 11.5px;
     font-weight: 600;
 }}
 headerbar#zenko-topbar button#zenko-sidebar-toggle {{
-    min-width: 26px;
-    padding: 0 6px;
+    min-width: 30px;
+    padding: 0 7px;
     border-radius: 9px;
     color: {muted};
 }}
@@ -839,7 +839,7 @@ label#zenko-accent-dot {{
 }}
 label#zenko-title {{
     color: {text};
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
 }}
 box#zenko-url-group {{
@@ -854,8 +854,8 @@ box#zenko-url-group:focus-within {{
 }}
 entry#zenko-url-bar {{
     min-height: {btn_min_h};
-    min-width: 340px;
-    padding: 0 12px;
+    min-width: 360px;
+    padding: 0 14px;
     margin: 0;
     border-radius: 999px 0 0 999px;
     background-color: transparent;
@@ -864,7 +864,7 @@ entry#zenko-url-bar {{
     border: none;
     box-shadow: none;
     caret-color: {accent};
-    font-size: 12px;
+    font-size: 12.5px;
 }}
 entry#zenko-url-bar:focus {{
     border: none;
