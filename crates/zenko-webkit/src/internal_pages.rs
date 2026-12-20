@@ -921,19 +921,26 @@ body.searching .sec.has-matches {{ display: block; }}
   color: var(--muted);
 }}
 
-/* Unified 34px control height & 8px radius across selects, inputs, and buttons */
-.select-wrap {{
+/* Unified 34px control height & 8px radius across custom dropdowns, inputs, and buttons */
+.dd {{
   position: relative;
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
   flex-shrink: 0;
 }}
-.select {{
+.dd.open {{
+  z-index: 60;
+}}
+.dd-trigger {{
   appearance: none;
   -webkit-appearance: none;
   height: 34px;
-  min-width: 184px;
-  padding: 0 32px 0 12px;
+  min-width: 196px;
+  max-width: 280px;
+  padding: 0 11px 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   background: var(--raised);
   border: 1px solid var(--ctrl-border);
   border-radius: var(--r-ctrl);
@@ -942,20 +949,100 @@ body.searching .sec.has-matches {{ display: block; }}
   line-height: 1;
   cursor: pointer;
   outline: none;
-  transition: border-color 120ms ease;
+  transition: border-color 120ms ease, background 120ms ease;
 }}
-.select option {{
-  background: var(--surface);
-  color: var(--text);
+.dd-trigger:hover,
+.dd-trigger:focus-visible,
+.dd.open .dd-trigger {{
+  border-color: var(--text);
 }}
-.select:hover, .select:focus {{ border-color: var(--text); }}
-.select-chev {{
-  position: absolute;
-  right: 10px;
+.dd-label {{
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}}
+.dd-chev {{
   width: 14px;
   height: 14px;
   color: var(--muted);
-  pointer-events: none;
+  flex-shrink: 0;
+  transition: transform 140ms ease, color 140ms ease;
+}}
+.dd.open .dd-chev {{
+  transform: rotate(180deg);
+  color: var(--text);
+}}
+.dd-menu {{
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 100%;
+  max-width: 310px;
+  max-height: 312px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ctrl-border) transparent;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--ctrl-border);
+  border-radius: 10px;
+  z-index: 60;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42); /* taste-skill-ignore: floating dropdown menu */
+}}
+.dd.open .dd-menu {{
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}}
+.dd.flip-up .dd-menu {{
+  top: auto;
+  bottom: calc(100% + 6px);
+}}
+.dd-opt {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 100ms ease, color 100ms ease;
+}}
+.dd-opt-text {{
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.dd-opt:hover,
+.dd-opt.focused {{
+  background: var(--raised);
+  color: var(--text);
+}}
+.dd-opt[aria-selected="true"] {{
+  color: var(--text);
+  font-weight: 500;
+}}
+.dd-opt svg {{
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+  flex-shrink: 0;
+  opacity: 0;
+}}
+.dd-opt[aria-selected="true"] svg {{
+  opacity: 1;
 }}
 
 .num-in, .hex-in {{
@@ -1387,6 +1474,8 @@ kbd {{
   .nav-btn {{ height: 34px; padding: 0 9px; font-size: 13px; }}
   .page-head {{ flex-direction: column; align-items: flex-start; padding-bottom: 18px; margin-bottom: 20px; }}
   .row:not(.row-toggle) {{ flex-direction: column; align-items: flex-start; gap: 10px; }}
+  .dd, .dd-trigger {{ width: 100%; max-width: 100%; }}
+  .dd-menu {{ left: 0; right: 0; max-width: 100%; }}
   .path-row {{ flex-direction: column; align-items: flex-start; gap: 6px; }}
   .path-val {{ max-width: 100%; }}
   .preset-grid {{ grid-template-columns: 1fr; }}
@@ -1458,9 +1547,13 @@ kbd {{
               <div class="row-label">Default search engine</div>
               <div class="row-hint" id="engNote">Used by the address bar and zenko://home</div>
             </div>
-            <div class="select-wrap">
-              <select class="select" id="cfgSearch" aria-label="Default search engine"></select>
-              <svg class="select-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            <div class="dd" data-dd="cfgSearch">
+              <input type="hidden" id="cfgSearch" value="" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Default search engine">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Default search engine"></div>
             </div>
           </div>
           <div class="row row-toggle" data-search="restore previous session startup tabs reopen">
@@ -1576,9 +1669,13 @@ kbd {{
               <div class="row-label">Top bar density</div>
               <div class="row-hint">Minimal, compact slim, or stealth header height.</div>
             </div>
-            <div class="select-wrap">
-              <select class="select" id="cfgChrome" aria-label="Top bar density"></select>
-              <svg class="select-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            <div class="dd" data-dd="cfgChrome">
+              <input type="hidden" id="cfgChrome" value="" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Top bar density">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Top bar density"></div>
             </div>
           </div>
           <div class="row" data-search="window control buttons dots pills minimal close maximize">
@@ -1586,9 +1683,13 @@ kbd {{
               <div class="row-label">Window controls</div>
               <div class="row-hint">Minimal glyphs, monochrome dots, or surface pills.</div>
             </div>
-            <div class="select-wrap">
-              <select class="select" id="cfgControls" aria-label="Window controls"></select>
-              <svg class="select-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            <div class="dd" data-dd="cfgControls">
+              <input type="hidden" id="cfgControls" value="" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Window controls">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Window controls"></div>
             </div>
           </div>
         </div>
@@ -1682,9 +1783,13 @@ kbd {{
               <div class="row-label">Preferred engine</div>
               <div class="row-hint">Auto uses native Zenko WebKit2GTK with automatic fallbacks.</div>
             </div>
-            <div class="select-wrap">
-              <select class="select" id="cfgBackend" aria-label="Preferred engine"></select>
-              <svg class="select-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            <div class="dd" data-dd="cfgBackend">
+              <input type="hidden" id="cfgBackend" value="" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Preferred engine">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Preferred engine"></div>
             </div>
           </div>
           <div class="row row-toggle" data-search="auto domain routing drm figma spotify netflix chromium">
@@ -1964,17 +2069,90 @@ function applySearchFilter() {{
   renderHeaderForSection(Boolean(q), totalMatches, q);
 }}
 
+const DD_CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+
+function renderDropdown(id, items, selectedId) {{
+  const wrap = document.querySelector(`.dd[data-dd="${{id}}"]`);
+  const input = document.getElementById(id);
+  if (!wrap || !input) return;
+  const list = items || [];
+  const current = list.find((it) => it.id === selectedId) || list[0] || {{ id: selectedId || '', label: selectedId || '' }};
+  input.value = current.id;
+  const labelEl = wrap.querySelector('.dd-label');
+  if (labelEl) labelEl.textContent = current.label;
+  const menu = wrap.querySelector('.dd-menu');
+  if (menu) {{
+    menu.innerHTML = list.map((it) => `
+      <button class="dd-opt" type="button" role="option" data-dd-opt="${{esc(it.id)}}" aria-selected="${{it.id === current.id ? 'true' : 'false'}}">
+        <span class="dd-opt-text">${{esc(it.label)}}</span>
+        ${{DD_CHECK_SVG}}
+      </button>
+    `).join('');
+  }}
+}}
+
+function closeAllDropdowns(exceptWrap) {{
+  document.querySelectorAll('.dd.open').forEach((dd) => {{
+    if (dd === exceptWrap) return;
+    dd.classList.remove('open', 'flip-up');
+    const trig = dd.querySelector('.dd-trigger');
+    if (trig) trig.setAttribute('aria-expanded', 'false');
+    dd.querySelectorAll('.dd-opt.focused').forEach((o) => o.classList.remove('focused'));
+  }});
+}}
+
+function openDropdown(wrap) {{
+  closeAllDropdowns(wrap);
+  wrap.classList.add('open');
+  const trig = wrap.querySelector('.dd-trigger');
+  if (trig) trig.setAttribute('aria-expanded', 'true');
+  const rect = wrap.getBoundingClientRect();
+  const menu = wrap.querySelector('.dd-menu');
+  const estHeight = menu ? Math.min(312, menu.scrollHeight + 12) : 220;
+  const spaceBelow = window.innerHeight - rect.bottom;
+  const spaceAbove = rect.top;
+  wrap.classList.toggle('flip-up', spaceBelow < estHeight && spaceAbove > spaceBelow);
+  const activeOpt = wrap.querySelector('.dd-opt[aria-selected="true"]') || wrap.querySelector('.dd-opt');
+  if (activeOpt) {{
+    wrap.querySelectorAll('.dd-opt.focused').forEach((o) => o.classList.remove('focused'));
+    activeOpt.classList.add('focused');
+    activeOpt.scrollIntoView({{ block: 'nearest' }});
+  }}
+}}
+
+function selectDropdownOption(wrap, optBtn) {{
+  const id = wrap.dataset.dd;
+  const val = optBtn.dataset.ddOpt;
+  const input = document.getElementById(id);
+  if (!input) return;
+  const changed = input.value !== val;
+  input.value = val;
+  const labelEl = wrap.querySelector('.dd-label');
+  const txtEl = optBtn.querySelector('.dd-opt-text');
+  if (labelEl && txtEl) labelEl.textContent = txtEl.textContent;
+  wrap.querySelectorAll('.dd-opt').forEach((o) => {{
+    o.setAttribute('aria-selected', o === optBtn ? 'true' : 'false');
+  }});
+  closeAllDropdowns(null);
+  const trig = wrap.querySelector('.dd-trigger');
+  if (trig) trig.focus();
+  if (changed) {{
+    if (id === 'cfgSearch') {{
+      const curEng = (STATE.search_engines || []).find((e) => e.id === val);
+      if (curEng) document.getElementById('engNote').textContent = curEng.privacy_note;
+    }}
+    saveCurrentSettings(null);
+  }}
+}}
+
 function hydrateControls() {{
   const cfg = STATE.config || {{}};
   const th = STATE.theme || {{}};
   applyLiveCssVars(th);
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.3');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.4');
 
-  const engSel = document.getElementById('cfgSearch');
-  engSel.innerHTML = (STATE.search_engines || []).map((e) =>
-    `<option value="${{esc(e.id)}}"${{e.id === cfg.search_engine ? ' selected' : ''}}>${{esc(e.label)}}</option>`
-  ).join('');
+  renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);
   if (curEng) document.getElementById('engNote').textContent = curEng.privacy_note;
 
@@ -2017,12 +2195,8 @@ function hydrateControls() {{
   document.getElementById('cfgAccentColor').value = accentVal;
   document.getElementById('cfgAccentHex').value = accentVal;
 
-  document.getElementById('cfgChrome').innerHTML = (STATE.chrome_styles || []).map((c) =>
-    `<option value="${{esc(c.id)}}"${{c.id === th.chrome_style ? ' selected' : ''}}>${{esc(c.label)}}</option>`
-  ).join('');
-  document.getElementById('cfgControls').innerHTML = (STATE.window_controls || []).map((c) =>
-    `<option value="${{esc(c.id)}}"${{c.id === th.window_controls ? ' selected' : ''}}>${{esc(c.label)}}</option>`
-  ).join('');
+  renderDropdown('cfgChrome', STATE.chrome_styles || [], th.chrome_style);
+  renderDropdown('cfgControls', STATE.window_controls || [], th.window_controls);
 
   document.getElementById('cfgTrackers').checked = Boolean(cfg.block_trackers);
   document.getElementById('cfgRemember').checked = Boolean(cfg.remember_sessions);
@@ -2042,11 +2216,8 @@ function hydrateControls() {{
     </div>
   `).join('') + `</div>` : '<div class="empty-slot">No saved logins yet. Sign in on any site to save encrypted credentials in Zenko Vault.</div>';
 
-  const backendSel = document.getElementById('cfgBackend');
   const engines = [{{ id: 'auto', label: 'Auto (Recommended)' }}, ...(STATE.engines || [])];
-  backendSel.innerHTML = engines.map((e) =>
-    `<option value="${{esc(e.id)}}"${{e.id === cfg.backend ? ' selected' : ''}}>${{esc(e.label)}}</option>`
-  ).join('');
+  renderDropdown('cfgBackend', engines, cfg.backend || 'auto');
   document.getElementById('cfgDomainRouting').checked = Boolean(cfg.auto_domain_routing);
   document.getElementById('cfgFastHeadless').checked = Boolean(cfg.headless_fast_engine);
   document.getElementById('cfgTabSuspend').value = cfg.tab_suspend_secs ?? 60;
@@ -2150,8 +2321,8 @@ document.getElementById('searchClear').addEventListener('click', () => {{
 }});
 
 [
-  'cfgSearch', 'cfgRestore', 'cfgWidth', 'cfgHeight', 'cfgChrome', 'cfgControls',
-  'cfgTrackers', 'cfgRemember', 'cfgHistory', 'cfgBackend', 'cfgDomainRouting',
+  'cfgRestore', 'cfgWidth', 'cfgHeight',
+  'cfgTrackers', 'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
   'cfgFastHeadless', 'cfgTabSuspend', 'cfgIdleTimeout', 'cfgNoFocus', 'cfgMuteGui', 'cfgDebug'
 ].forEach((id) => {{
   const el = document.getElementById(id);
@@ -2170,7 +2341,30 @@ document.getElementById('cfgAccentHex').addEventListener('change', (e) => {{
   }}
 }});
 
+window.addEventListener('resize', () => closeAllDropdowns(null));
+
 document.addEventListener('click', (e) => {{
+  const ddTrig = e.target.closest('.dd-trigger');
+  if (ddTrig) {{
+    const wrap = ddTrig.closest('.dd');
+    if (wrap) {{
+      if (wrap.classList.contains('open')) closeAllDropdowns(null);
+      else openDropdown(wrap);
+    }}
+    return;
+  }}
+
+  const ddOpt = e.target.closest('.dd-opt');
+  if (ddOpt) {{
+    const wrap = ddOpt.closest('.dd');
+    if (wrap) selectDropdownOption(wrap, ddOpt);
+    return;
+  }}
+
+  if (!e.target.closest('.dd')) {{
+    closeAllDropdowns(null);
+  }}
+
   const navBtn = e.target.closest('[data-sec]');
   if (navBtn) {{
     activeSec = navBtn.dataset.sec;
@@ -2217,6 +2411,42 @@ document.addEventListener('click', (e) => {{
 }});
 
 document.addEventListener('keydown', (e) => {{
+  const openDd = document.querySelector('.dd.open');
+  if (openDd) {{
+    const opts = Array.from(openDd.querySelectorAll('.dd-opt'));
+    const curIdx = opts.findIndex((o) => o.classList.contains('focused'));
+    if (e.key === 'Escape') {{
+      e.preventDefault();
+      const trig = openDd.querySelector('.dd-trigger');
+      closeAllDropdowns(null);
+      if (trig) trig.focus();
+      return;
+    }}
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {{
+      e.preventDefault();
+      if (!opts.length) return;
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const nextIdx = curIdx < 0 ? 0 : (curIdx + step + opts.length) % opts.length;
+      opts.forEach((o, i) => o.classList.toggle('focused', i === nextIdx));
+      opts[nextIdx].scrollIntoView({{ block: 'nearest' }});
+      return;
+    }}
+    if (e.key === 'Enter' || e.key === ' ') {{
+      e.preventDefault();
+      const pick = opts[curIdx >= 0 ? curIdx : 0];
+      if (pick) selectDropdownOption(openDd, pick);
+      return;
+    }}
+    if (e.key === 'Tab') {{
+      closeAllDropdowns(null);
+    }}
+  }} else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && document.activeElement && document.activeElement.classList.contains('dd-trigger')) {{
+    e.preventDefault();
+    const wrap = document.activeElement.closest('.dd');
+    if (wrap) openDropdown(wrap);
+    return;
+  }}
+
   if (e.key === '/' && document.activeElement !== searchEl && !['INPUT','SELECT','TEXTAREA'].includes((document.activeElement || {{}}).tagName)) {{
     e.preventDefault();
     searchEl.focus();
@@ -2272,6 +2502,9 @@ mod tests {
         assert!(set_html.contains("Obsidian Vermilion"));
         assert!(set_html.contains("searchSettings"));
         assert!(set_html.contains("<svg"));
+        assert!(set_html.contains("class=\"dd-menu\""));
+        assert!(set_html.contains("role=\"listbox\""));
+        assert!(!set_html.contains("<select"));
         assert!(!set_html.contains("radial-gradient"));
         assert!(!set_html.contains("backdrop-filter"));
         assert!(!set_html.contains('⚡'));

@@ -2695,10 +2695,9 @@ impl EngineState {
     }
 
     fn sync_tab_bar_visibility(&self) {
-        let sidebar_open = is_sidebar_visible(&self.api, &self.chrome);
-        let show = self.gui && (!sidebar_open || self.sidebar_bookmarks_open) && self.tabs.len() > 1;
+        // Tabs live exclusively in the Zen-style left sidebar; never duplicate a top tab strip.
         unsafe {
-            (self.api.gtk_notebook_set_show_tabs)(self.notebook, i32::from(show));
+            (self.api.gtk_notebook_set_show_tabs)(self.notebook, 0);
         }
     }
 

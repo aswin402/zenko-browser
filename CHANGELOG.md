@@ -2,6 +2,13 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.4] - 2026-12-21
+
+### Changed
+- **Removed Duplicate Top Horizontal Tab Bar:** Updated `sync_tab_bar_visibility` in [`crates/zenko-webkit/src/engine.rs`](crates/zenko-webkit/src/engine.rs) to keep `GtkNotebook` tabs permanently hidden (`0`) so tabs live exclusively in the Zen-style left sidebar, even when the sidebar is collapsed or switched to Bookmarks.
+- **Custom Theme-Native Dropdowns on `zenko://settings`:** Replaced all four native `<select>` controls (`Default search engine`, `Top bar density`, `Window controls`, `Preferred engine`) in [`crates/zenko-webkit/src/internal_pages.rs`](crates/zenko-webkit/src/internal_pages.rs) with accessible custom `role="combobox"` / `role="listbox"` dropdowns styled in our `true-black-flat` 60/30/10 tokens (`--surface`, `--raised`, `--ctrl-border`, `--accent` checkmarks, automatic viewport-edge flip-up, full keyboard navigation, and instant live theme updates).
+- **Themed GTK3 Popups & Context Menus:** Added 60/30/10 GTK3 CSS styling for `menu`, `.menu`, `.context-menu`, `popover`, `menuitem` (`label`/`arrow`/`separator`), and `window.popup treeview` in [`crates/zenko-webkit/src/chrome.rs`](crates/zenko-webkit/src/chrome.rs) so right-click menus, URL autocomplete popups, and native `<select>` menus on external websites match the active Zenko theme.
+
 ## [0.1.3] - 2026-12-21
 
 ### Added

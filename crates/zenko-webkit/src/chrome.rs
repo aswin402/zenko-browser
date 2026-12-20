@@ -1256,6 +1256,85 @@ tooltip label {{
     font-weight: 500;
     text-shadow: none;
 }}
+menu,
+.menu,
+.context-menu,
+popover,
+popover.background {{
+    background-color: {surface};
+    background-image: none;
+    color: {text};
+    border: 1px solid {border};
+    border-radius: 10px;
+    padding: 4px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}}
+menu menuitem,
+.menu menuitem,
+.context-menu menuitem {{
+    background-color: transparent;
+    background-image: none;
+    color: {text};
+    border-radius: 7px;
+    padding: 5px 10px;
+    min-height: 22px;
+    font-size: 12px;
+}}
+menu menuitem label,
+.menu menuitem label,
+.context-menu menuitem label {{
+    color: inherit;
+    text-shadow: none;
+}}
+menu menuitem arrow,
+.menu menuitem arrow,
+.context-menu menuitem arrow {{
+    color: {muted};
+}}
+menu menuitem:hover,
+.menu menuitem:hover,
+.context-menu menuitem:hover {{
+    background-color: {bg};
+    color: {text};
+}}
+menu menuitem:hover label,
+.menu menuitem:hover label,
+.context-menu menuitem:hover label {{
+    color: {text};
+}}
+menu menuitem:disabled,
+.menu menuitem:disabled,
+menu menuitem:disabled label,
+.menu menuitem:disabled label {{
+    color: {muted};
+}}
+menu separator,
+.menu separator {{
+    background-color: {border};
+    min-height: 1px;
+    margin: 4px 6px;
+}}
+window.popup,
+window.popup > frame,
+window.popup > scrolledwindow,
+window.popup treeview,
+window.popup treeview.view {{
+    background-color: {surface};
+    background-image: none;
+    color: {text};
+    border: 1px solid {border};
+    border-radius: 10px;
+}}
+window.popup > scrolledwindow,
+window.popup treeview,
+window.popup treeview.view {{
+    border: none;
+}}
+window.popup treeview.view:selected,
+window.popup treeview.view:hover {{
+    background-color: {bg};
+    color: {accent};
+}}
 scrollbar,
 scrollbar.vertical,
 scrollbar.horizontal {{
@@ -3355,6 +3434,7 @@ mod tests {
         assert!(!css.contains("button#zenko-sidebar-bm"));
         assert!(css.contains("button#zenko-devtools"));
         assert!(css.contains("tooltip.background"));
+        assert!(css.contains(".context-menu menuitem"));
         assert!(css.contains("scrollbar.vertical slider"));
         assert!(css.contains("background-color: #101216;"));
         assert!(css.contains("#ea5829"));
