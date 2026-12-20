@@ -27,6 +27,10 @@ pub const G_PRIORITY_DEFAULT: c_int = 0;
 pub const GTK_WINDOW_TOPLEVEL: c_int = 0;
 pub const GTK_ORIENTATION_HORIZONTAL: c_int = 0;
 pub const GTK_ORIENTATION_VERTICAL: c_int = 1;
+pub const GTK_ALIGN_START: c_int = 1;
+pub const GTK_ALIGN_CENTER: c_int = 3;
+pub const GTK_POLICY_AUTOMATIC: c_int = 1;
+pub const GTK_POLICY_NEVER: c_int = 2;
 pub const GTK_STYLE_PROVIDER_PRIORITY_USER: c_uint = 800;
 pub const PANGO_ELLIPSIZE_END: c_int = 3;
 pub const GDK_MOTION_NOTIFY: c_int = 3;
@@ -47,9 +51,11 @@ pub const GDK_WINDOW_OFFSCREEN: c_int = 5;
 pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND: c_int = 0;
 pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS: c_int = 1;
 pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER: c_int = 2;
+pub const WEBKIT_LOAD_COMMITTED: c_int = 2;
 pub const WEBKIT_LOAD_FINISHED: c_int = 3;
 pub const WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES: c_int = 0;
 pub const WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START: c_int = 0;
+pub const WEBKIT_USER_STYLE_LEVEL_USER: c_int = 0;
 pub const WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE: c_int = 1;
 pub const WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS: c_int = 0;
 pub const WEBKIT_WEBSITE_DATA_MEMORY_CACHE: c_uint = 1;
@@ -234,6 +240,11 @@ pub struct WebKitApi {
     pub gtk_window_present: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_container_add: unsafe extern "C" fn(*mut c_void, *mut c_void),
     pub gtk_container_remove: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    pub gtk_container_get_children: Option<unsafe extern "C" fn(*mut c_void) -> *mut GList>,
+    pub gtk_bin_get_child: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gtk_scrolled_window_new:
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>,
+    pub gtk_scrolled_window_set_policy: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int)>,
     pub gtk_widget_set_size_request: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int)>,
     pub gtk_widget_queue_resize: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_widget_set_can_focus: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
@@ -285,6 +296,8 @@ pub struct WebKitApi {
     pub gtk_widget_grab_focus: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_widget_has_focus: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
     pub gtk_widget_set_hexpand: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub gtk_widget_set_vexpand: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub gtk_widget_set_halign: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_widget_draw: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub gtk_widget_queue_draw: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_entry_new: Option<unsafe extern "C" fn() -> *mut c_void>,
@@ -293,6 +306,7 @@ pub struct WebKitApi {
     pub gtk_entry_set_placeholder_text: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub gtk_entry_set_progress_fraction: Option<unsafe extern "C" fn(*mut c_void, f64)>,
     pub gtk_entry_set_width_chars: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_entry_set_max_width_chars: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_entry_set_completion: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub gtk_entry_completion_new: Option<unsafe extern "C" fn() -> *mut c_void>,
     pub gtk_entry_completion_set_model: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
@@ -313,6 +327,7 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void, *const c_char, c_long, *const c_char)>,
     pub gtk_label_set_text: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub gtk_label_set_ellipsize: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_label_set_xalign: Option<unsafe extern "C" fn(*mut c_void, f32)>,
     pub gtk_notebook_set_tab_label_text: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char)>,
     pub gtk_notebook_set_scrollable: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub gtk_css_provider_new: Option<unsafe extern "C" fn() -> *mut c_void>,
@@ -449,6 +464,20 @@ pub struct WebKitApi {
     pub webkit_web_context_clear_cache: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_user_content_manager_new: unsafe extern "C" fn() -> *mut c_void,
     pub webkit_user_content_manager_add_script: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    pub webkit_user_content_manager_add_style_sheet:
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    pub webkit_user_content_manager_remove_all_style_sheets:
+        Option<unsafe extern "C" fn(*mut c_void)>,
+    pub webkit_user_style_sheet_new: Option<
+        unsafe extern "C" fn(
+            *const c_char,
+            c_int,
+            c_int,
+            *const *const c_char,
+            *const *const c_char,
+        ) -> *mut c_void,
+    >,
+    pub webkit_user_style_sheet_unref: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_user_content_manager_register_script_message_handler:
         Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> GBoolean>,
     pub webkit_javascript_result_get_js_value:
@@ -693,6 +722,10 @@ impl WebKitApi {
                 gtk_window_present: load_opt_sym(gtk, "gtk_window_present"),
                 gtk_container_add: load_sym(gtk, "gtk_container_add")?,
                 gtk_container_remove: load_opt_sym(gtk, "gtk_container_remove"),
+                gtk_container_get_children: load_opt_sym(gtk, "gtk_container_get_children"),
+                gtk_bin_get_child: load_opt_sym(gtk, "gtk_bin_get_child"),
+                gtk_scrolled_window_new: load_opt_sym(gtk, "gtk_scrolled_window_new"),
+                gtk_scrolled_window_set_policy: load_opt_sym(gtk, "gtk_scrolled_window_set_policy"),
                 gtk_widget_set_size_request: load_opt_sym(gtk, "gtk_widget_set_size_request"),
                 gtk_widget_queue_resize: load_opt_sym(gtk, "gtk_widget_queue_resize"),
                 gtk_widget_set_can_focus: load_opt_sym(gtk, "gtk_widget_set_can_focus"),
@@ -753,6 +786,8 @@ impl WebKitApi {
                 gtk_widget_grab_focus: load_opt_sym(gtk, "gtk_widget_grab_focus"),
                 gtk_widget_has_focus: load_opt_sym(gtk, "gtk_widget_has_focus"),
                 gtk_widget_set_hexpand: load_opt_sym(gtk, "gtk_widget_set_hexpand"),
+                gtk_widget_set_vexpand: load_opt_sym(gtk, "gtk_widget_set_vexpand"),
+                gtk_widget_set_halign: load_opt_sym(gtk, "gtk_widget_set_halign"),
                 gtk_widget_draw: load_opt_sym(gtk, "gtk_widget_draw"),
                 gtk_widget_queue_draw: load_opt_sym(gtk, "gtk_widget_queue_draw"),
                 gtk_entry_new: load_opt_sym(gtk, "gtk_entry_new"),
@@ -764,6 +799,7 @@ impl WebKitApi {
                     "gtk_entry_set_progress_fraction",
                 ),
                 gtk_entry_set_width_chars: load_opt_sym(gtk, "gtk_entry_set_width_chars"),
+                gtk_entry_set_max_width_chars: load_opt_sym(gtk, "gtk_entry_set_max_width_chars"),
                 gtk_entry_set_completion: load_opt_sym(gtk, "gtk_entry_set_completion"),
                 gtk_entry_completion_new: load_opt_sym(gtk, "gtk_entry_completion_new"),
                 gtk_entry_completion_set_model: load_opt_sym(gtk, "gtk_entry_completion_set_model"),
@@ -792,6 +828,7 @@ impl WebKitApi {
                 gtk_settings_set_long_property: load_opt_sym(gtk, "gtk_settings_set_long_property"),
                 gtk_label_set_text: load_opt_sym(gtk, "gtk_label_set_text"),
                 gtk_label_set_ellipsize: load_opt_sym(gtk, "gtk_label_set_ellipsize"),
+                gtk_label_set_xalign: load_opt_sym(gtk, "gtk_label_set_xalign"),
                 gtk_notebook_set_tab_label_text: load_opt_sym(
                     gtk,
                     "gtk_notebook_set_tab_label_text",
@@ -939,6 +976,16 @@ impl WebKitApi {
                     wk,
                     "webkit_user_content_manager_add_script",
                 )?,
+                webkit_user_content_manager_add_style_sheet: load_opt_sym(
+                    wk,
+                    "webkit_user_content_manager_add_style_sheet",
+                ),
+                webkit_user_content_manager_remove_all_style_sheets: load_opt_sym(
+                    wk,
+                    "webkit_user_content_manager_remove_all_style_sheets",
+                ),
+                webkit_user_style_sheet_new: load_opt_sym(wk, "webkit_user_style_sheet_new"),
+                webkit_user_style_sheet_unref: load_opt_sym(wk, "webkit_user_style_sheet_unref"),
                 webkit_user_content_manager_register_script_message_handler: load_opt_sym(
                     wk,
                     "webkit_user_content_manager_register_script_message_handler",

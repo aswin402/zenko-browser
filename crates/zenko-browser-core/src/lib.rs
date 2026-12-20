@@ -2,6 +2,7 @@
 //! types, configuration, deterministic secret redaction, and ChaCha20-Poly1305 `BrowserVault`
 //! shared by standalone `zenko-browser`, `zenko-webkit`, `zenko-browser` (engine), and Zenko.
 
+pub mod bookmarks;
 pub mod config;
 pub mod constants;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod registry;
 pub mod types;
 pub mod vault;
 
+pub use bookmarks::*;
 pub use config::*;
 pub use constants::*;
 pub use error::{BrowserError, Result};

@@ -2,6 +2,19 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.2] - 2026-12-20
+
+### Added
+- **Zen-Style Collapsible Left Sidebar (`Ctrl+B` / `◧`):** Added a native GTK3 left sidebar with quick actions (`⌂` Home, `+` New Tab, `★` Bookmarks Panel, `⌕` Find), vertical scrollable tab list, and a bottom `⚙ Settings` footer (`Ctrl+,`).
+- **Inline Firefox-Style Bookmarks & Categories Sidebar (`★` / `Ctrl+Shift+O`):** Clicking `★` swaps the left sidebar in-place from Tabs to a themed Bookmarks panel with a `×` close-to-tabs button, pill-shaped live search input, collapsible/expandable category folders (`▾`/`▸`) + `Other Bookmarks`, and full inline CRUD (create/rename/delete folders, save current page into a specific folder, cycle/move bookmarks across categories, and remove bookmarks) backed by [`crates/zenko-browser-core/src/bookmarks.rs`](crates/zenko-browser-core/src/bookmarks.rs) (`0o600` atomic JSON).
+- **Live Browser Settings Workbench (`zenko://settings`):** Added [`crates/zenko-webkit/src/internal_pages.rs`](crates/zenko-webkit/src/internal_pages.rs) and `zenko://`-gated `zenkoInternal` message handling for live 60/30/10 theme presets (5 curated presets in `registry.rs` + custom accent picker, chrome style, window controls), search engine, privacy & tracker blocker toggles, engine/performance settings, clear history/cookies/cache, and config persistence in `~/.zenko/zenko.toml` (`save_standalone_browser_settings`).
+- **Curved Viewport Corners & Rounded Chrome:** Added seamless `12px` curved viewport framing (`#zenko-viewport-frame` + TrustedHTML-safe `setViewportCorners` Shadow DOM mask in `bridge.js` applied on `WEBKIT_LOAD_COMMITTED`/`WEBKIT_LOAD_FINISHED` and live theme updates) plus pill-shaped search bars (`999px`) and soft `9px–12px` rounded UI chrome.
+
+### Changed
+- **Refined Topbar & Controls:** Centered balanced pill URL bar with attached right-side bookmark star (`☆`/`★`), icon-only Take-Over toggle (`⏸`/`▶`), right-side DevTools (`</>`), 60/30/10 themed tooltips, and slim compact GTK + WebKit scrollbars (`WebKitUserStyleSheet`).
+- **Redesigned `zenko://home` Welcome Page:** Rebuilt [`crates/zenko-webkit/src/start_page.rs`](crates/zenko-webkit/src/start_page.rs) as a zero-network 60/30/10 command deck with live clock & greeting, inline `!bang` detection badge, `/` focus shortcut, monogram speed-dial bookmarks, and recent/automations grid.
+- **Test Coverage:** Expanded workspace unit test suite to 51 passing tests covering bookmarks/category CRUD, standalone settings round-trip, internal pages security gate, and curvy GTK/WebKit chrome CSS.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added

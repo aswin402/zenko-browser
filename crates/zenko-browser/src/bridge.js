@@ -2012,11 +2012,76 @@
     }
   }
 
+  let cornerFrameHost = null;
+
+  function setViewportCorners(spec = {}) {
+    try {
+      if (window !== window.top) return { ok: true, skipped: 'subframe' };
+      const enabled = spec && spec.enabled !== false;
+      if (!enabled) {
+        if (cornerFrameHost) {
+          cornerFrameHost.remove();
+          cornerFrameHost = null;
+        }
+        return { ok: true, enabled: false };
+      }
+      const bg = String((spec && spec.bg) || '#0a0a0b');
+      const border = String((spec && spec.border) || '#26262b');
+      const r = Math.max(6, Math.min(20, Number(spec && spec.radius) || 12));
+      const root = document.documentElement || document.body;
+      if (!root) return { ok: false };
+      if (cornerFrameHost && !cornerFrameHost.isConnected) cornerFrameHost = null;
+      if (!cornerFrameHost) {
+        cornerFrameHost = document.createElement('div');
+        cornerFrameHost.id = '__zbrowser_frame_corners';
+        cornerFrameHost.setAttribute('aria-hidden', 'true');
+        cornerFrameHost.style.cssText =
+          'position:fixed;inset:0;pointer-events:none;z-index:2147483646;overflow:hidden;';
+        const shadow = cornerFrameHost.attachShadow({ mode: 'open' });
+        cornerFrameHost.__shadow = shadow;
+        root.appendChild(cornerFrameHost);
+      }
+      const shadow = cornerFrameHost.__shadow;
+      while (shadow.firstChild) shadow.removeChild(shadow.firstChild);
+      const ns = 'http://www.w3.org/2000/svg';
+      const ring = document.createElement('div');
+      ring.style.cssText =
+        `position:fixed;inset:0;border-radius:${r}px;box-shadow:inset 0 0 0 1px ${border};pointer-events:none;`;
+      shadow.appendChild(ring);
+      const corners = [
+        { pos: 'top:0;left:0;', rot: 0 },
+        { pos: 'top:0;right:0;', rot: 90 },
+        { pos: 'bottom:0;right:0;', rot: 180 },
+        { pos: 'bottom:0;left:0;', rot: 270 },
+      ];
+      for (const c of corners) {
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('width', String(r));
+        svg.setAttribute('height', String(r));
+        svg.setAttribute('viewBox', `0 0 ${r} ${r}`);
+        svg.style.cssText =
+          `position:fixed;${c.pos}width:${r}px;height:${r}px;pointer-events:none;display:block;`
+          + (c.rot ? `transform:rotate(${c.rot}deg);` : '');
+        const mask = document.createElementNS(ns, 'path');
+        mask.setAttribute('d', `M-1 -1 H${r} V0 A${r} ${r} 0 0 0 0 ${r} H-1 Z`);
+        mask.setAttribute('fill', bg);
+        mask.setAttribute('shape-rendering', 'geometricPrecision');
+        svg.appendChild(mask);
+        shadow.appendChild(svg);
+      }
+      cornerFrameHost.style.display = overlayHiddenForCapture ? 'none' : '';
+      return { ok: true, enabled: true, radius: r };
+    } catch (_) {
+      return { ok: false };
+    }
+  }
+
   function hideOverlayForCapture() {
     overlayHiddenForCapture = true;
     stopBeamAnimator();
     setBeamIdle(true);
     if (overlayHost) overlayHost.style.display = 'none';
+    if (cornerFrameHost) cornerFrameHost.style.display = 'none';
     const oldBanner = document.getElementById('__zbrowser_banner');
     if (oldBanner) oldBanner.remove();
     return { ok: true };
@@ -2025,6 +2090,7 @@
   function restoreOverlayAfterCapture() {
     overlayHiddenForCapture = false;
     if (overlayHost && overlayState.active) overlayHost.style.display = '';
+    if (cornerFrameHost) cornerFrameHost.style.display = '';
     wakeBeamMotion();
     return { ok: true };
   }
@@ -5000,6 +5066,7 @@
     setHumanTakeover,
     isPaused: isHumanPaused,
     configureOverlay,
+    setViewportCorners,
     glideCursorTo,
     hideOverlayForCapture,
     restoreOverlayAfterCapture,

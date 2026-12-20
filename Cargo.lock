@@ -1977,7 +1977,7 @@ dependencies = [
 
 [[package]]
 name = "zenko-browser"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1998,7 +1998,7 @@ dependencies = [
 
 [[package]]
 name = "zenko-browser-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -2014,7 +2014,7 @@ dependencies = [
 
 [[package]]
 name = "zenko-webkit"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "libc",

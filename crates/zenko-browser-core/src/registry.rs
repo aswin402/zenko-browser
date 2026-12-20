@@ -350,3 +350,80 @@ pub const ZBROWSER_WINDOW_CONTROL_STYLES: &[BrowserMenuPositionDescriptor] = &[
     BrowserMenuPositionDescriptor { id: "macos_dots", label: "Monochrome Dots" },
     BrowserMenuPositionDescriptor { id: "pill_icons", label: "Surface Pills" },
 ];
+
+/// Declarative 60/30/10 theme preset descriptor shared between `zenko://settings` and GTK chrome.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct BrowserThemePreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub mode: &'static str,
+    pub bg: &'static str,
+    pub surface: &'static str,
+    pub border: &'static str,
+    pub text: &'static str,
+    pub muted: &'static str,
+    pub accent: &'static str,
+}
+
+pub const ZBROWSER_THEME_PRESETS: &[BrowserThemePreset] = &[
+    BrowserThemePreset {
+        id: "obsidian_vermilion",
+        label: "Obsidian Vermilion",
+        mode: "dark",
+        bg: "#0a0a0b",
+        surface: "#141417",
+        border: "#26262b",
+        text: "#f5f5f6",
+        muted: "#a1a1aa",
+        accent: "#ea5829",
+    },
+    BrowserThemePreset {
+        id: "midnight_cobalt",
+        label: "Midnight Cobalt",
+        mode: "dark",
+        bg: "#0b0d12",
+        surface: "#141822",
+        border: "#252c3d",
+        text: "#f1f5f9",
+        muted: "#94a3b8",
+        accent: "#3b82f6",
+    },
+    BrowserThemePreset {
+        id: "forest_slate",
+        label: "Forest Slate",
+        mode: "dark",
+        bg: "#090e0b",
+        surface: "#111a15",
+        border: "#223028",
+        text: "#eff7f2",
+        muted: "#9ab0a3",
+        accent: "#22c55e",
+    },
+    BrowserThemePreset {
+        id: "graphite_amber",
+        label: "Graphite Amber",
+        mode: "dark",
+        bg: "#0c0b0a",
+        surface: "#171513",
+        border: "#2b2723",
+        text: "#faf6f0",
+        muted: "#a8a095",
+        accent: "#f59e0b",
+    },
+    BrowserThemePreset {
+        id: "warm_paper",
+        label: "Warm Paper Light",
+        mode: "light",
+        bg: "#f7f6f2",
+        surface: "#eeece6",
+        border: "#d9d5cb",
+        text: "#18181b",
+        muted: "#64646d",
+        accent: "#d94e20",
+    },
+];
+
+pub fn find_theme_preset(id: &str) -> Option<&'static BrowserThemePreset> {
+    let needle = id.trim().to_ascii_lowercase();
+    ZBROWSER_THEME_PRESETS.iter().find(|p| p.id == needle)
+}

@@ -14,11 +14,18 @@
 #![cfg(target_os = "linux")]
 
 use crate::chrome::{
-    ChromeHandles, apply_theme_css, attach_minimal_chrome, focus_url_bar, hide_find_bar,
-    hide_vault_prompt, is_find_bar_visible, is_vault_bar_visible, make_clean_tab_title,
-    normalize_human_url_input_with_engine, refresh_url_autocomplete, set_widget_name,
-    show_find_bar, show_vault_prompt, update_bookmark_star, update_download_pill,
+    ChromeHandles, SidebarBookmarksCallbacks, apply_theme_css, attach_minimal_chrome,
+    build_webkit_scrollbar_user_css, focus_url_bar, hide_find_bar, hide_sidebar_bm_folder_bar,
+    hide_vault_prompt, is_find_bar_visible, is_sidebar_bm_folder_bar_visible, is_sidebar_visible,
+    is_vault_bar_visible, make_clean_tab_title, normalize_human_url_input_with_engine,
+    refresh_url_autocomplete, set_sidebar_bookmarks_mode, set_sidebar_visible, set_widget_name,
+    show_find_bar, show_sidebar_bm_folder_bar, show_vault_prompt, sync_sidebar_bookmarks_tree,
+    sync_sidebar_tabs, toggle_sidebar, update_bookmark_star, update_download_pill,
     update_header_progress, update_header_title,
+};
+use crate::internal_pages::{
+    build_bookmarks_state_payload, build_settings_state_payload, render_bookmarks_page_html,
+    render_settings_page_html, safe_json_for_script,
 };
 use crate::start_page::{collect_url_autocomplete_entries, render_start_page_html};
 use crate::content_filter::{
@@ -33,12 +40,12 @@ use crate::ffi::{
     WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS, WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE,
     WEBKIT_FIND_OPTIONS_WRAP_AROUND, WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS,
     WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER, WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND,
-    WEBKIT_LOAD_FINISHED,
+    WEBKIT_LOAD_COMMITTED, WEBKIT_LOAD_FINISHED,
     WEBKIT_SCRIPT_DIALOG_ALERT, WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM,
     WEBKIT_SCRIPT_DIALOG_CONFIRM, WEBKIT_SCRIPT_DIALOG_PROMPT, WEBKIT_SNAPSHOT_OPTIONS_NONE,
     WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT, WEBKIT_SNAPSHOT_REGION_VISIBLE,
     WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
-    WEBKIT_WEBSITE_DATA_MEMORY_CACHE, WebKitApi,
+    WEBKIT_USER_STYLE_LEVEL_USER, WEBKIT_WEBSITE_DATA_MEMORY_CACHE, WebKitApi,
 };
 use crate::input::{
     apply_webkit_focus_state, synthesize_gdk_click, synthesize_gdk_drag, synthesize_gdk_key,
@@ -49,27 +56,33 @@ use base64::Engine;
 use libc::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use serde_json::{Value, json};
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
 use zenko_browser_core::{
-    BrowserBookmark, BrowserThemeColors, BrowserVault, SavedLoginMeta, ZBROWSER_BOOKMARKS_FILENAME,
-    ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX, ZBROWSER_LAST_SESSION_FILENAME,
-    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_START_PAGE_URI,
+    BrowserBookmark, BrowserThemeColors, BrowserVault, SavedLoginMeta, StandaloneBrowserSettings,
+    ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BOOKMARKS_PAGE_URI,
+    ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX, ZBROWSER_HISTORY_FILENAME,
+    ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME,
+    ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_START_PAGE_URI,
     ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
-    ZBROWSER_VAULT_MSG_HANDLER, ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB,
-    ZBROWSER_WEBKIT_DEFAULT_DPI, ZBROWSER_WEBKIT_DEFAULT_USER_AGENT,
-    ZBROWSER_WEBKIT_DISABLE_GPU_ENV, ZBROWSER_WEBKIT_DPI_PANGO_SCALE,
-    ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV, ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB,
-    ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH, ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS,
-    ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES, ZBROWSER_WEBKIT_NAV_SETTLE_MS,
-    ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI,
+    ZBROWSER_VAULT_MSG_HANDLER, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
+    ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB, ZBROWSER_WEBKIT_DEFAULT_DPI,
+    ZBROWSER_WEBKIT_DEFAULT_USER_AGENT, ZBROWSER_WEBKIT_DISABLE_GPU_ENV,
+    ZBROWSER_WEBKIT_DPI_PANGO_SCALE, ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV,
+    ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB, ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH,
+    ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS, ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES,
+    ZBROWSER_WEBKIT_NAV_SETTLE_MS, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI,
     ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS, ZBROWSER_WEBKIT_RAM_LIMIT_MB,
     ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
     ZBROWSER_WEBKIT_RAM_STRICT_GUI, ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
-    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, current_utc_rfc3339, parse_hex_rgb,
-    record_history_visit_with_timestamp, write_owner_only_atomic,
+    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, create_bookmark_category, current_utc_rfc3339,
+    delete_bookmark_category, delete_bookmark_item, load_bookmark_categories,
+    load_bookmarks_store, parse_hex_rgb, record_history_visit_with_timestamp,
+    rename_bookmark_category, save_standalone_browser_settings, update_bookmark_item,
+    upsert_bookmark_item, write_owner_only_atomic,
 };
 
 const ZBROWSER_BRIDGE_JS: &str = include_str!("../../zenko-browser/src/bridge.js");
@@ -147,6 +160,7 @@ struct EngineState {
     viewport_width: i32,
     viewport_height: i32,
     web_process_crash_count: u8,
+    profile_dir: PathBuf,
     data_dir: PathBuf,
     downloads_dir: PathBuf,
     search_engine: String,
@@ -170,6 +184,11 @@ struct EngineState {
     headless_asset_filter_id: String,
     chrome: ChromeHandles,
     last_header_key: String,
+    last_sidebar_key: String,
+    sidebar_bookmarks_open: bool,
+    sidebar_bm_query: String,
+    sidebar_bm_expanded: HashSet<String>,
+    sidebar_bm_renaming_cat: Option<String>,
     theme: BrowserThemeColors,
     overlay_config_json: Option<String>,
     devtools_open: bool,
@@ -329,6 +348,7 @@ fn toggle_active_tab_bookmark(state: &mut EngineState) {
     }
     update_bookmark_star(&state.api, &state.chrome, now_bookmarked);
     state.refresh_autocomplete();
+    state.sync_sidebar_bookmarks_tree_ui();
     send_json_event(json!({
         "event": "bookmark_toggled",
         "bookmarked": now_bookmarked,
@@ -368,6 +388,67 @@ fn on_chrome_nav_action(action: &'static str) {
             return;
         };
         match action {
+            "toggle_sidebar" => {
+                toggle_sidebar(&state.api, &state.chrome);
+                state.sync_tab_bar_visibility();
+                return;
+            }
+            "home" => {
+                state.load_start_page_on_active();
+                return;
+            }
+            "toggle_bookmarks_panel" => {
+                state.toggle_sidebar_bookmarks_panel();
+                return;
+            }
+            "close_bookmarks_panel" => {
+                state.set_sidebar_bookmarks_open(false);
+                return;
+            }
+            "bm_add_current" => {
+                state.bookmark_active_tab_into_category("");
+                return;
+            }
+            "bm_new_folder" => {
+                if is_sidebar_bm_folder_bar_visible(&state.api, &state.chrome)
+                    && state.sidebar_bm_renaming_cat.is_none()
+                {
+                    hide_sidebar_bm_folder_bar(&state.api, &state.chrome);
+                } else {
+                    state.sidebar_bm_renaming_cat = None;
+                    show_sidebar_bm_folder_bar(
+                        &state.api,
+                        &state.chrome,
+                        "",
+                        "New category name...",
+                        "Add",
+                    );
+                }
+                return;
+            }
+            "bm_folder_cancel" => {
+                state.sidebar_bm_renaming_cat = None;
+                hide_sidebar_bm_folder_bar(&state.api, &state.chrome);
+                return;
+            }
+            "open_bookmarks" => {
+                state.set_sidebar_bookmarks_open(true);
+                return;
+            }
+            "open_settings" => {
+                state.open_internal_page(ZBROWSER_SETTINGS_PAGE_URI);
+                return;
+            }
+            "reopen_closed_tab" => {
+                if let Some(url) = state.closed_tabs.pop() {
+                    state.create_tab(Some(&url), false);
+                }
+                return;
+            }
+            "find_open" => {
+                show_find_bar(&state.api, &state.chrome);
+                return;
+            }
             "new_tab" => {
                 state.create_tab(None, false);
                 if state.gui {
@@ -436,6 +517,246 @@ fn on_chrome_nav_action(action: &'static str) {
     });
 }
 
+fn on_sidebar_select_tab(tab_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if let Some(idx) = state.tabs.iter().position(|t| t.id == tab_id) {
+            state.active_idx = idx;
+            unsafe {
+                (state.api.gtk_notebook_set_current_page)(state.notebook, idx as c_int);
+            }
+            state.last_header_key.clear();
+            state.sync_active_header();
+        }
+    });
+}
+
+fn on_sidebar_close_tab(tab_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let Some(idx) = state.tabs.iter().position(|t| t.id == tab_id) else {
+            return;
+        };
+        let (cur_u, _) = state.tab_url_and_title(state.tabs[idx].view);
+        state.push_closed_tab(&cur_u);
+        if state.tabs.len() > 1 {
+            state.close_tab_at_index(idx);
+            state.last_header_key.clear();
+            state.sync_tab_bar_visibility();
+            state.sync_active_header();
+        } else {
+            state.load_start_page_on_active();
+        }
+    });
+}
+
+fn on_sidebar_bm_search_change(query: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        state.sidebar_bm_query = query.to_string();
+        state.sync_sidebar_bookmarks_tree_ui();
+    });
+}
+
+fn on_sidebar_bm_folder_submit(raw_name: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let trimmed = raw_name.trim();
+        let renaming = state.sidebar_bm_renaming_cat.take();
+        if !trimmed.is_empty() {
+            match renaming {
+                Some(old_cat) => {
+                    if let Ok(new_cat) = rename_bookmark_category(&state.data_dir, &old_cat, trimmed)
+                    {
+                        state.sidebar_bm_expanded.remove(&old_cat);
+                        state.sidebar_bm_expanded.insert(new_cat);
+                    }
+                }
+                None => {
+                    if let Ok(created) = create_bookmark_category(&state.data_dir, trimmed) {
+                        state.sidebar_bm_expanded.insert(created);
+                    }
+                }
+            }
+        }
+        hide_sidebar_bm_folder_bar(&state.api, &state.chrome);
+        state.sync_sidebar_bookmarks_tree_ui();
+    });
+}
+
+fn on_sidebar_bm_toggle_folder(cat: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if state.sidebar_bm_expanded.contains(cat) {
+            state.sidebar_bm_expanded.remove(cat);
+        } else {
+            state.sidebar_bm_expanded.insert(cat.to_string());
+        }
+        state.sync_sidebar_bookmarks_tree_ui();
+    });
+}
+
+fn on_sidebar_bm_add_to_folder(cat: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        state.bookmark_active_tab_into_category(cat);
+    });
+}
+
+fn on_sidebar_bm_rename_folder(cat: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        state.sidebar_bm_renaming_cat = Some(cat.to_string());
+        show_sidebar_bm_folder_bar(&state.api, &state.chrome, cat, "Rename category...", "Save");
+    });
+}
+
+fn on_sidebar_bm_delete_folder(cat: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let _ = delete_bookmark_category(&state.data_dir, cat, false);
+        state.sidebar_bm_expanded.remove(cat);
+        state.sidebar_bm_expanded.insert(String::new());
+        if state.sidebar_bm_renaming_cat.as_deref() == Some(cat) {
+            state.sidebar_bm_renaming_cat = None;
+            hide_sidebar_bm_folder_bar(&state.api, &state.chrome);
+        }
+        state.refresh_autocomplete();
+        state.sync_sidebar_bookmarks_tree_ui();
+    });
+}
+
+fn on_sidebar_bm_cycle_category(bm_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let cats = load_bookmark_categories(&state.data_dir);
+        if cats.is_empty() {
+            state.sidebar_bm_renaming_cat = None;
+            show_sidebar_bm_folder_bar(
+                &state.api,
+                &state.chrome,
+                "",
+                "New category name...",
+                "Add",
+            );
+            return;
+        }
+        let bms = load_bookmarks_store(&state.data_dir);
+        let Some(bm) = bms.iter().find(|b| b.id == bm_id) else {
+            return;
+        };
+        let mut slots: Vec<&str> = cats.iter().map(String::as_str).collect();
+        slots.push("");
+        let cur = bm.folder.trim();
+        let cur_pos = slots
+            .iter()
+            .position(|s| s.eq_ignore_ascii_case(cur))
+            .unwrap_or(slots.len() - 1);
+        let next_cat = slots[(cur_pos + 1) % slots.len()];
+        if update_bookmark_item(
+            &state.data_dir,
+            &bm.id,
+            &bm.url,
+            &bm.title,
+            next_cat,
+            bm.tags.clone(),
+        )
+        .is_ok()
+        {
+            state.sidebar_bm_expanded.insert(next_cat.to_string());
+            state.sync_sidebar_bookmarks_tree_ui();
+        }
+    });
+}
+
+fn on_sidebar_bm_delete_item(bm_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let _ = delete_bookmark_item(&state.data_dir, bm_id);
+        if let Some(view) = state.active_view() {
+            let (url, _) = state.tab_url_and_title(view);
+            update_bookmark_star(
+                &state.api,
+                &state.chrome,
+                is_url_bookmarked(&state.data_dir, &url),
+            );
+        }
+        state.refresh_autocomplete();
+        state.sync_sidebar_bookmarks_tree_ui();
+    });
+}
+
+fn apply_viewport_corners(
+    api: WebKitApi,
+    view: *mut c_void,
+    enabled: bool,
+    theme: &BrowserThemeColors,
+) {
+    if view.is_null() {
+        return;
+    }
+    let spec = json!({
+        "enabled": enabled,
+        "bg": theme.bg,
+        "border": theme.border,
+        "radius": ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
+    });
+    let expr = format!(
+        "window.__zbrowser && window.__zbrowser.setViewportCorners && window.__zbrowser.setViewportCorners({spec})"
+    );
+    fire_and_forget_js(api, view, &expr);
+}
+
 fn on_chrome_url_submit(raw: &str) {
     ENGINE.with(|cell| {
         let Ok(mut borrow) = cell.try_borrow_mut() else {
@@ -447,8 +768,11 @@ fn on_chrome_url_submit(raw: &str) {
         let Some(target_url) = normalize_human_url_input_with_engine(raw, &state.search_engine) else {
             return;
         };
-        if target_url == ZBROWSER_START_PAGE_URI {
-            state.load_start_page_on_active();
+        if target_url == ZBROWSER_START_PAGE_URI
+            || target_url == ZBROWSER_BOOKMARKS_PAGE_URI
+            || target_url == ZBROWSER_SETTINGS_PAGE_URI
+        {
+            state.load_internal_page_on_active(&target_url);
             return;
         }
         let Some(view) = state.active_view() else {
@@ -532,6 +856,9 @@ extern "C" fn on_window_key_press(
         (true, false, false, 0x0077 | 0x0057) => Some("close_tab"),
         (true, false, false, 0x0072 | 0x0052) | (false, false, false, 0xffc2) => Some("reload"),
         (true, false, false, 0x0064 | 0x0044) => Some("bookmark"),
+        (true, false, true, 0x006f | 0x004f) => Some("open_bookmarks"),
+        (true, false, false, 0x002c) => Some("open_settings"),
+        (true, false, false, 0x0062 | 0x0042) => Some("toggle_sidebar"),
         (true, false, false, 0x0066 | 0x0046) => Some("find_open"),
         (false, true, false, 0xff51) => Some("back"),
         (false, true, false, 0xff53) => Some("forward"),
@@ -642,12 +969,29 @@ extern "C" fn on_window_key_press(
                 toggle_active_tab_bookmark(state);
                 handled = true;
             }
+            "open_bookmarks" => {
+                state.toggle_sidebar_bookmarks_panel();
+                handled = true;
+            }
+            "open_settings" => {
+                state.open_internal_page(ZBROWSER_SETTINGS_PAGE_URI);
+                handled = true;
+            }
+            "toggle_sidebar" => {
+                toggle_sidebar(&state.api, &state.chrome);
+                state.sync_tab_bar_visibility();
+                handled = true;
+            }
             "find_open" => {
                 show_find_bar(&state.api, &state.chrome);
                 handled = true;
             }
             "escape" => {
-                if is_find_bar_visible(&state.api, &state.chrome) {
+                if is_sidebar_bm_folder_bar_visible(&state.api, &state.chrome) {
+                    state.sidebar_bm_renaming_cat = None;
+                    hide_sidebar_bm_folder_bar(&state.api, &state.chrome);
+                    handled = true;
+                } else if is_find_bar_visible(&state.api, &state.chrome) {
                     state.close_find_bar();
                     handled = true;
                 } else if is_vault_bar_visible(&state.api, &state.chrome) {
@@ -696,6 +1040,9 @@ extern "C" fn on_view_title_changed(view: *mut c_void, _pspec: *mut c_void, _use
         {
             let c = WebKitApi::cstring(&label);
             unsafe { set_tab(state.notebook, view, c.as_ptr()) };
+        }
+        if label_changed {
+            state.sync_sidebar_tabs_ui();
         }
         if state.active_view() == Some(view) {
             let header_key = format!("{title}\0{url}");
@@ -805,7 +1152,7 @@ extern "C" fn on_view_load_overlay_sync(
     load_event: c_int,
     _user: *mut c_void,
 ) {
-    if load_event != WEBKIT_LOAD_FINISHED {
+    if load_event != WEBKIT_LOAD_COMMITTED && load_event != WEBKIT_LOAD_FINISHED {
         return;
     }
     ENGINE.with(|cell| {
@@ -815,6 +1162,12 @@ extern "C" fn on_view_load_overlay_sync(
         let Some(state) = borrow.as_mut() else {
             return;
         };
+        if load_event == WEBKIT_LOAD_COMMITTED {
+            if state.gui {
+                apply_viewport_corners(state.api, view, true, &state.theme);
+            }
+            return;
+        }
         state.web_process_crash_count = 0;
         if state.debug_logging {
             let (u, t) = state.tab_url_and_title(view);
@@ -828,6 +1181,7 @@ extern "C" fn on_view_load_overlay_sync(
         if !state.gui {
             return;
         }
+        apply_viewport_corners(state.api, view, true, &state.theme);
         if state.standalone && state.save_history && !state.private_mode {
             let isolated_tab = state
                 .tabs
@@ -1344,10 +1698,421 @@ extern "C" fn on_vault_script_message(
     });
 }
 
+fn is_trusted_internal_uri(uri: &str) -> bool {
+    let trimmed = uri.trim();
+    trimmed.starts_with(ZBROWSER_START_PAGE_URI)
+        || trimmed.starts_with(ZBROWSER_BOOKMARKS_PAGE_URI)
+        || trimmed.starts_with(ZBROWSER_SETTINGS_PAGE_URI)
+}
+
+extern "C" fn on_internal_script_message(
+    _ucm: *mut c_void,
+    js_result: *mut c_void,
+    _user_data: *mut c_void,
+) {
+    if js_result.is_null() {
+        return;
+    }
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if !state.gui {
+            return;
+        }
+        let Some(active_view) = state.active_view() else {
+            return;
+        };
+        let (cur_uri, _) = state.tab_url_and_title(active_view);
+        if !is_trusted_internal_uri(&cur_uri) {
+            return;
+        }
+        let Some(get_val) = state.api.webkit_javascript_result_get_js_value else {
+            return;
+        };
+        let parsed: Option<Value> = unsafe {
+            let jsc_val = get_val(js_result);
+            if jsc_val.is_null() || (state.api.jsc_value_is_undefined)(jsc_val) != 0 {
+                None
+            } else {
+                let raw_ptr = (state.api.jsc_value_to_json)(jsc_val, 0);
+                if raw_ptr.is_null() {
+                    None
+                } else {
+                    let s = WebKitApi::cstr_to_string(raw_ptr);
+                    (state.api.g_free)(raw_ptr as *mut c_void);
+                    serde_json::from_str::<Value>(&s).ok()
+                }
+            }
+        };
+        let Some(obj) = parsed.as_ref().and_then(Value::as_object) else {
+            return;
+        };
+        let op = obj.get("op").and_then(Value::as_str).unwrap_or("").trim();
+
+        match op {
+            "open_internal" => {
+                if let Some(uri) = obj.get("uri").and_then(Value::as_str)
+                    && is_trusted_internal_uri(uri)
+                {
+                    if uri == ZBROWSER_BOOKMARKS_PAGE_URI {
+                        state.set_sidebar_bookmarks_open(true);
+                    } else {
+                        state.load_internal_page_on_active(uri);
+                    }
+                }
+            }
+            "open_url" => {
+                let raw_url = obj.get("url").and_then(Value::as_str).unwrap_or("").trim();
+                if !(raw_url.starts_with("http://") || raw_url.starts_with("https://")) {
+                    return;
+                }
+                let new_tab = obj.get("new_tab").and_then(Value::as_bool).unwrap_or(false);
+                if new_tab {
+                    state.create_tab(Some(raw_url), false);
+                } else {
+                    let c_url = WebKitApi::cstring(raw_url);
+                    unsafe { (state.api.webkit_web_view_load_uri)(active_view, c_url.as_ptr()) };
+                }
+            }
+            "open_category_tabs" => {
+                let cat = obj.get("category").and_then(Value::as_str).unwrap_or("").trim();
+                if cat.is_empty() {
+                    return;
+                }
+                let urls: Vec<String> = load_bookmarks_store(&state.data_dir)
+                    .into_iter()
+                    .filter(|b| b.folder.trim().eq_ignore_ascii_case(cat))
+                    .map(|b| b.url)
+                    .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+                    .take(8)
+                    .collect();
+                for u in urls {
+                    state.create_tab(Some(&u), false);
+                }
+            }
+            "bookmark_create" => {
+                let title = obj.get("title").and_then(Value::as_str).unwrap_or("");
+                let url = obj.get("url").and_then(Value::as_str).unwrap_or("");
+                let category = obj.get("category").and_then(Value::as_str).unwrap_or("");
+                let tags: Vec<String> = obj
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let toast = match upsert_bookmark_item(&state.data_dir, url, title, category, tags) {
+                    Ok(_) => "Bookmark saved",
+                    Err(_) => "Invalid bookmark URL",
+                };
+                state.refresh_autocomplete();
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some(toast));
+            }
+            "bookmark_update" => {
+                let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+                let title = obj.get("title").and_then(Value::as_str).unwrap_or("");
+                let url = obj.get("url").and_then(Value::as_str).unwrap_or("");
+                let category = obj.get("category").and_then(Value::as_str).unwrap_or("");
+                let tags: Vec<String> = obj
+                    .get("tags")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(String::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let toast = match update_bookmark_item(&state.data_dir, id, url, title, category, tags) {
+                    Ok(_) => "Bookmark updated",
+                    Err(_) => "Failed to update bookmark",
+                };
+                state.refresh_autocomplete();
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some(toast));
+            }
+            "bookmark_delete" => {
+                let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+                let toast = match delete_bookmark_item(&state.data_dir, id) {
+                    Ok(true) => "Bookmark removed",
+                    _ => "Bookmark not found",
+                };
+                state.refresh_autocomplete();
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some(toast));
+            }
+            "category_create" => {
+                let name = obj.get("name").and_then(Value::as_str).unwrap_or("");
+                let toast = match create_bookmark_category(&state.data_dir, name) {
+                    Ok(_) => "Category created",
+                    Err(_) => "Invalid category name",
+                };
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some(toast));
+            }
+            "category_rename" => {
+                let old_name = obj.get("old_name").and_then(Value::as_str).unwrap_or("");
+                let new_name = obj.get("new_name").and_then(Value::as_str).unwrap_or("");
+                let toast = match rename_bookmark_category(&state.data_dir, old_name, new_name) {
+                    Ok(_) => "Category renamed",
+                    Err(_) => "Failed to rename category",
+                };
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some(toast));
+            }
+            "category_delete" => {
+                let name = obj.get("name").and_then(Value::as_str).unwrap_or("");
+                let del_bms = obj
+                    .get("delete_bookmarks")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let toast = match delete_bookmark_category(&state.data_dir, name, del_bms) {
+                    Ok(true) => "Category deleted",
+                    _ => "Category not found",
+                };
+                state.refresh_autocomplete();
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some(toast));
+            }
+            "settings_save" => {
+                let Some(patch) = obj.get("patch").and_then(Value::as_object) else {
+                    return;
+                };
+                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                let mut loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                let bcfg = &mut loaded.browser;
+
+                if let Some(se) = patch.get("search_engine").and_then(Value::as_str)
+                    && !se.trim().is_empty()
+                {
+                    bcfg.search_engine = se.trim().to_ascii_lowercase();
+                    state.search_engine = bcfg.search_engine.clone();
+                }
+                if let Some(v) = patch.get("restore_last_session").and_then(Value::as_bool) {
+                    bcfg.restore_last_session = v;
+                    state.restore_session = v;
+                }
+                if let Some(w) = patch.get("viewport_width").and_then(Value::as_u64) {
+                    bcfg.viewport_width = (w as u32).clamp(320, 3840);
+                }
+                if let Some(h) = patch.get("viewport_height").and_then(Value::as_u64) {
+                    bcfg.viewport_height = (h as u32).clamp(320, 3840);
+                }
+                if let Some(v) = patch.get("block_trackers").and_then(Value::as_bool) {
+                    bcfg.block_trackers = v;
+                    state.block_trackers = v;
+                    unsafe {
+                        if v {
+                            if !state.compiled_filter.is_null()
+                                && let Some(add_f) = state.api.webkit_user_content_manager_add_filter
+                            {
+                                add_f(state.user_content, state.compiled_filter);
+                                for tab in &state.tabs {
+                                    if !tab.ephemeral_ucm.is_null() {
+                                        add_f(tab.ephemeral_ucm, state.compiled_filter);
+                                    }
+                                }
+                            } else if !state.filter_store.is_null() {
+                                let (fid, frules) = tracker_filter_spec();
+                                load_or_compile_filter_async(
+                                    &state.api,
+                                    state.filter_store,
+                                    fid,
+                                    frules,
+                                    on_tracker_filter_ready,
+                                );
+                            }
+                        } else if let Some(rem_f) =
+                            state.api.webkit_user_content_manager_remove_filter_by_id
+                        {
+                            let (fid, _) = tracker_filter_spec();
+                            let cid = WebKitApi::cstring(&fid);
+                            rem_f(state.user_content, cid.as_ptr());
+                            for tab in &state.tabs {
+                                if !tab.ephemeral_ucm.is_null() {
+                                    rem_f(tab.ephemeral_ucm, cid.as_ptr());
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(v) = patch.get("remember_sessions").and_then(Value::as_bool) {
+                    bcfg.remember_sessions = v;
+                    state.remember_sessions = v;
+                }
+                if let Some(v) = patch.get("save_history").and_then(Value::as_bool) {
+                    bcfg.save_history = v;
+                    state.save_history = !state.private_mode && state.standalone && v;
+                }
+                if let Some(bk) = patch.get("backend").and_then(Value::as_str)
+                    && !bk.trim().is_empty()
+                {
+                    bcfg.backend = bk.trim().to_ascii_lowercase();
+                }
+                if let Some(v) = patch.get("auto_domain_routing").and_then(Value::as_bool) {
+                    bcfg.auto_domain_routing = v;
+                }
+                if let Some(v) = patch.get("headless_fast_engine").and_then(Value::as_bool) {
+                    bcfg.headless_fast_engine = v;
+                }
+                if let Some(v) = patch.get("tab_suspend_secs").and_then(Value::as_u64) {
+                    bcfg.tab_suspend_secs = v.min(3600);
+                }
+                if let Some(v) = patch.get("idle_timeout_secs").and_then(Value::as_u64) {
+                    bcfg.idle_timeout_secs = v.clamp(15, 7200);
+                }
+                if let Some(v) = patch.get("no_focus_steal").and_then(Value::as_bool) {
+                    bcfg.no_focus_steal = v;
+                    state.no_focus_steal = v;
+                }
+                if let Some(v) = patch.get("mute_audio_in_gui").and_then(Value::as_bool) {
+                    bcfg.mute_audio_in_gui = v;
+                    state.mute_audio = v;
+                }
+                if let Some(v) = patch.get("debug_logging").and_then(Value::as_bool) {
+                    bcfg.debug_logging = v;
+                    state.debug_logging = v;
+                }
+                if let Some(theme_val) = patch.get("theme")
+                    && let Ok(next_theme) = serde_json::from_value::<BrowserThemeColors>(theme_val.clone())
+                {
+                    state.apply_live_theme(next_theme);
+                }
+
+                let toast = match save_standalone_browser_settings(&cfg_path, bcfg, &state.theme) {
+                    Ok(()) => "Settings saved",
+                    Err(_) => "Applied live (failed writing zenko.toml)",
+                };
+                state.push_settings_sync(active_view, bcfg, Some(toast));
+            }
+            "clear_history" => {
+                let hist_path = state.data_dir.join(ZBROWSER_HISTORY_FILENAME);
+                let _ = std::fs::remove_file(&hist_path);
+                state.refresh_autocomplete();
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some("Browsing history cleared"));
+            }
+            "clear_cookies" => {
+                state.clear_web_caches();
+                if let Some(clear_wdm) = state.api.webkit_website_data_manager_clear
+                    && !state.website_data_manager.is_null()
+                {
+                    // Clear memory cache, disk cache, localStorage, sessionStorage, IndexedDB, and cookies.
+                    const ALL_BROWSING_DATA_MASK: u32 =
+                        (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 6) | (1 << 8);
+                    unsafe {
+                        clear_wdm(
+                            state.website_data_manager,
+                            ALL_BROWSING_DATA_MASK,
+                            0,
+                            ptr::null_mut(),
+                            ptr::null(),
+                            ptr::null_mut(),
+                        );
+                    }
+                }
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some("Cache & cookies cleared"));
+            }
+            "vault_delete_login" => {
+                let target_id = obj.get("id").and_then(Value::as_str).unwrap_or("").trim();
+                if !target_id.is_empty() {
+                    let meta_path = state.data_dir.join(ZBROWSER_SAVED_LOGINS_FILENAME);
+                    let mut list: Vec<SavedLoginMeta> = std::fs::read_to_string(&meta_path)
+                        .ok()
+                        .and_then(|raw| serde_json::from_str(&raw).ok())
+                        .unwrap_or_default();
+                    let before = list.len();
+                    list.retain(|m| m.id != target_id);
+                    if list.len() != before
+                        && let Ok(bytes) = serde_json::to_vec_pretty(&list)
+                    {
+                        let _ = write_owner_only_atomic(&meta_path, &bytes);
+                    }
+                    let vault = BrowserVault::open(
+                        state.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
+                        state.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
+                    );
+                    let _ = vault.remove(&format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{target_id}"));
+                }
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some("Saved login removed"));
+            }
+            "set_default_browser" => {
+                let desktop_id = format!("{ZBROWSER_APP_ID}.desktop");
+                let ok = std::process::Command::new("xdg-settings")
+                    .args(["set", "default-web-browser", &desktop_id])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                let msg = match ok {
+                    true => "Zenko Browser set as system default",
+                    false => "xdg-settings unavailable on this system",
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(msg));
+            }
+            _ => {}
+        }
+    });
+}
+
+unsafe fn apply_scrollbar_user_stylesheet(
+    api: &WebKitApi,
+    ucm: *mut c_void,
+    theme: &BrowserThemeColors,
+) {
+    if ucm.is_null() {
+        return;
+    }
+    let (Some(new_ss), Some(add_ss), Some(unref_ss)) = (
+        api.webkit_user_style_sheet_new,
+        api.webkit_user_content_manager_add_style_sheet,
+        api.webkit_user_style_sheet_unref,
+    ) else {
+        return;
+    };
+    if let Some(clear_ss) = api.webkit_user_content_manager_remove_all_style_sheets {
+        unsafe { clear_ss(ucm) };
+    }
+    let css = build_webkit_scrollbar_user_css(theme);
+    let c_css = WebKitApi::cstring(&css);
+    unsafe {
+        let sheet = new_ss(
+            c_css.as_ptr(),
+            WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_STYLE_LEVEL_USER,
+            ptr::null(),
+            ptr::null(),
+        );
+        if !sheet.is_null() {
+            add_ss(ucm, sheet);
+            unref_ss(sheet);
+        }
+    }
+}
+
 unsafe fn create_bridge_ucm(
     api: &WebKitApi,
     compiled_filter: *mut c_void,
     headless_filter: *mut c_void,
+    theme: &BrowserThemeColors,
 ) -> *mut c_void {
     let ucm = unsafe { (api.webkit_user_content_manager_new)() };
     let bridge_c = WebKitApi::cstring(ZBROWSER_BRIDGE_JS);
@@ -1363,6 +2128,7 @@ unsafe fn create_bridge_ucm(
     unsafe {
         (api.webkit_user_content_manager_add_script)(ucm, script);
         (api.webkit_user_script_unref)(script);
+        apply_scrollbar_user_stylesheet(api, ucm, theme);
         if let Some(reg_fn) = api.webkit_user_content_manager_register_script_message_handler {
             let h_name = WebKitApi::cstring(ZBROWSER_VAULT_MSG_HANDLER);
             if reg_fn(ucm, h_name.as_ptr()) != 0 {
@@ -1373,6 +2139,20 @@ unsafe fn create_bridge_ucm(
                     ucm,
                     sig.as_ptr(),
                     on_vault_script_message as *const c_void,
+                    ptr::null_mut(),
+                    ptr::null(),
+                    0,
+                );
+            }
+            let int_name = WebKitApi::cstring(ZBROWSER_INTERNAL_MSG_HANDLER);
+            if reg_fn(ucm, int_name.as_ptr()) != 0 {
+                let sig = WebKitApi::cstring(&format!(
+                    "script-message-received::{ZBROWSER_INTERNAL_MSG_HANDLER}"
+                ));
+                (api.g_signal_connect_data)(
+                    ucm,
+                    sig.as_ptr(),
+                    on_internal_script_message as *const c_void,
                     ptr::null_mut(),
                     ptr::null(),
                     0,
@@ -1434,6 +2214,8 @@ fn create_container_window(
                 on_chrome_nav_action,
                 on_chrome_url_submit,
                 on_chrome_find_change,
+                on_sidebar_bm_search_change,
+                on_sidebar_bm_folder_submit,
             )
         } else {
             ChromeHandles::default()
@@ -1453,17 +2235,126 @@ fn create_container_window(
 }
 
 impl EngineState {
-    fn load_start_page_on_active(&self) {
+    fn load_internal_page_on_active(&self, uri: &str) {
         let Some(view) = self.active_view() else {
             return;
         };
         let Some(load_html) = self.api.webkit_web_view_load_html else {
             return;
         };
-        let html = render_start_page_html(&self.data_dir, &self.theme, &self.search_engine);
+        let (html, base_uri) = match uri {
+            ZBROWSER_BOOKMARKS_PAGE_URI => (
+                render_bookmarks_page_html(&self.data_dir, &self.theme),
+                ZBROWSER_BOOKMARKS_PAGE_URI,
+            ),
+            ZBROWSER_SETTINGS_PAGE_URI => {
+                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                let mut loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                loaded.browser.search_engine = self.search_engine.clone();
+                loaded.browser.remember_sessions = self.remember_sessions;
+                loaded.browser.save_history = self.save_history;
+                loaded.browser.restore_last_session = self.restore_session;
+                loaded.browser.debug_logging = self.debug_logging;
+                loaded.browser.block_trackers = self.block_trackers;
+                loaded.browser.mute_audio_in_gui = self.mute_audio;
+                loaded.browser.no_focus_steal = self.no_focus_steal;
+                (
+                    render_settings_page_html(
+                        &self.data_dir,
+                        &self.profile_dir,
+                        &loaded.browser,
+                        &self.theme,
+                    ),
+                    ZBROWSER_SETTINGS_PAGE_URI,
+                )
+            }
+            _ => (
+                render_start_page_html(&self.data_dir, &self.theme, &self.search_engine),
+                ZBROWSER_START_PAGE_URI,
+            ),
+        };
         let c_html = WebKitApi::cstring(&html);
-        let c_base = WebKitApi::cstring(ZBROWSER_START_PAGE_URI);
+        let c_base = WebKitApi::cstring(base_uri);
         unsafe { load_html(view, c_html.as_ptr(), c_base.as_ptr()) };
+    }
+
+    fn load_start_page_on_active(&self) {
+        self.load_internal_page_on_active(ZBROWSER_START_PAGE_URI);
+    }
+
+    /// Opens an internal `zenko://` page cleanly: switches to an existing matching tab if open,
+    /// reuses an empty/`zenko://` active tab, or opens a fresh tab so active websites aren't clobbered.
+    fn open_internal_page(&mut self, uri: &str) {
+        if let Some(existing_idx) = self.tabs.iter().position(|t| {
+            let (u, _) = self.tab_url_and_title(t.view);
+            u.starts_with(uri)
+        }) {
+            self.active_idx = existing_idx;
+            unsafe {
+                (self.api.gtk_notebook_set_current_page)(self.notebook, existing_idx as c_int);
+            }
+            self.load_internal_page_on_active(uri);
+            self.last_header_key.clear();
+            self.sync_active_header();
+            return;
+        }
+        let reuse_active = self.active_view().is_some_and(|v| {
+            let (u, _) = self.tab_url_and_title(v);
+            let t = u.trim();
+            t.is_empty()
+                || t == "about:blank"
+                || t.starts_with("zenko://")
+        });
+        if !reuse_active {
+            self.create_tab(None, false);
+        }
+        self.load_internal_page_on_active(uri);
+        self.last_header_key.clear();
+        self.sync_tab_bar_visibility();
+        self.sync_active_header();
+    }
+
+    fn push_bookmarks_sync(&self, view: *mut c_void, toast: Option<&str>) {
+        let payload = build_bookmarks_state_payload(&self.data_dir, toast);
+        let expr = format!(
+            "window.__zenkoSyncState && window.__zenkoSyncState({})",
+            safe_json_for_script(&payload)
+        );
+        fire_and_forget_js(self.api, view, &expr);
+    }
+
+    fn push_settings_sync(&self, view: *mut c_void, cfg: &zenko_browser_core::BrowserConfig, toast: Option<&str>) {
+        let payload = build_settings_state_payload(
+            &self.data_dir,
+            &self.profile_dir,
+            cfg,
+            &self.theme,
+            toast,
+        );
+        let expr = format!(
+            "window.__zenkoSyncState && window.__zenkoSyncState({})",
+            safe_json_for_script(&payload)
+        );
+        fire_and_forget_js(self.api, view, &expr);
+    }
+
+    fn apply_live_theme(&mut self, theme: BrowserThemeColors) {
+        apply_theme_css(&self.api, self.chrome.css_provider, &theme);
+        unsafe {
+            apply_scrollbar_user_stylesheet(&self.api, self.user_content, &theme);
+        }
+        for tab in &self.tabs {
+            apply_webview_background(&self.api, tab.view, &theme);
+            if self.gui {
+                apply_viewport_corners(self.api, tab.view, true, &theme);
+            }
+            if !tab.ephemeral_ucm.is_null() {
+                unsafe {
+                    apply_scrollbar_user_stylesheet(&self.api, tab.ephemeral_ucm, &theme);
+                }
+            }
+        }
+        self.theme = theme;
     }
 
     fn refresh_autocomplete(&self) {
@@ -1753,13 +2644,114 @@ impl EngineState {
     }
 
     fn sync_tab_bar_visibility(&self) {
-        let show = self.gui && self.tabs.len() > 1;
+        let sidebar_open = is_sidebar_visible(&self.api, &self.chrome);
+        let show = self.gui && (!sidebar_open || self.sidebar_bookmarks_open) && self.tabs.len() > 1;
         unsafe {
             (self.api.gtk_notebook_set_show_tabs)(self.notebook, i32::from(show));
         }
     }
 
-    fn sync_active_header(&self) {
+    fn set_sidebar_bookmarks_open(&mut self, open: bool) {
+        if !self.gui {
+            return;
+        }
+        if open && !is_sidebar_visible(&self.api, &self.chrome) {
+            set_sidebar_visible(&self.api, &self.chrome, true);
+        }
+        self.sidebar_bookmarks_open = open;
+        if !open {
+            self.sidebar_bm_renaming_cat = None;
+        }
+        set_sidebar_bookmarks_mode(&self.api, &self.chrome, open);
+        if open {
+            self.sync_sidebar_bookmarks_tree_ui();
+        }
+        self.sync_tab_bar_visibility();
+    }
+
+    fn toggle_sidebar_bookmarks_panel(&mut self) {
+        if !self.gui {
+            return;
+        }
+        if !is_sidebar_visible(&self.api, &self.chrome) {
+            self.set_sidebar_bookmarks_open(true);
+            return;
+        }
+        let next = !self.sidebar_bookmarks_open;
+        self.set_sidebar_bookmarks_open(next);
+    }
+
+    fn bookmark_active_tab_into_category(&mut self, category: &str) {
+        let Some(view) = self.active_view() else {
+            return;
+        };
+        let (url, title) = self.tab_url_and_title(view);
+        let trimmed = url.trim();
+        if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+            return;
+        }
+        if upsert_bookmark_item(&self.data_dir, trimmed, &title, category, Vec::new()).is_ok() {
+            self.sidebar_bm_expanded.insert(category.trim().to_string());
+            update_bookmark_star(&self.api, &self.chrome, true);
+            self.refresh_autocomplete();
+            self.sync_sidebar_bookmarks_tree_ui();
+        }
+    }
+
+    fn sync_sidebar_tabs_ui(&mut self) {
+        if !self.gui || self.chrome.sidebar_tabs_box.is_null() {
+            return;
+        }
+        let mut items: Vec<(String, String, String, bool)> = Vec::with_capacity(self.tabs.len());
+        let mut key = format!("{}|", self.active_idx);
+        for (idx, tab) in self.tabs.iter().enumerate() {
+            let (url, title) = self.tab_url_and_title(tab.view);
+            let clean = make_clean_tab_title(&title, &url);
+            key.push_str(&tab.id);
+            key.push(':');
+            key.push_str(&clean);
+            key.push(';');
+            items.push((tab.id.clone(), title, url, idx == self.active_idx));
+        }
+        if key == self.last_sidebar_key {
+            return;
+        }
+        self.last_sidebar_key = key;
+        sync_sidebar_tabs(
+            &self.api,
+            &self.chrome,
+            &items,
+            on_sidebar_select_tab,
+            on_sidebar_close_tab,
+        );
+    }
+
+    fn sync_sidebar_bookmarks_tree_ui(&self) {
+        if !self.gui || self.chrome.sidebar_bm_tree_box.is_null() {
+            return;
+        }
+        let categories = load_bookmark_categories(&self.data_dir);
+        let bookmarks = load_bookmarks_store(&self.data_dir);
+        sync_sidebar_bookmarks_tree(
+            &self.api,
+            &self.chrome,
+            &categories,
+            &bookmarks,
+            &self.sidebar_bm_expanded,
+            &self.sidebar_bm_query,
+            SidebarBookmarksCallbacks {
+                on_toggle_folder: on_sidebar_bm_toggle_folder,
+                on_add_to_folder: on_sidebar_bm_add_to_folder,
+                on_rename_folder: on_sidebar_bm_rename_folder,
+                on_delete_folder: on_sidebar_bm_delete_folder,
+                on_open_url: on_chrome_url_submit,
+                on_cycle_category: on_sidebar_bm_cycle_category,
+                on_delete_bookmark: on_sidebar_bm_delete_item,
+            },
+        );
+    }
+
+    fn sync_active_header(&mut self) {
         if let Some(view) = self.active_view() {
             let (url, title) = self.tab_url_and_title(view);
             update_header_title(&self.api, &self.chrome, &title, &url);
@@ -1769,6 +2761,7 @@ impl EngineState {
                 is_url_bookmarked(&self.data_dir, &url),
             );
         }
+        self.sync_sidebar_tabs_ui();
     }
 
     /// Attaches the native C++ headless font/media asset blocker when in headless mode (unless
@@ -1958,7 +2951,12 @@ impl EngineState {
                 self.refresh_autocomplete();
             }
             self.last_header_key.clear();
+            self.last_sidebar_key.clear();
             self.sync_headless_asset_filter();
+            if self.gui {
+                set_sidebar_bookmarks_mode(&self.api, &self.chrome, self.sidebar_bookmarks_open);
+                self.sync_sidebar_bookmarks_tree_ui();
+            }
 
             apply_webkit_settings(
                 &self.api,
@@ -1981,6 +2979,7 @@ impl EngineState {
                 if let Some(set_muted) = self.api.webkit_web_view_set_is_muted {
                     set_muted(tab.view, 0);
                 }
+                apply_viewport_corners(self.api, tab.view, self.gui, &self.theme);
                 if !self.gui
                     && let Some(set_zoom) = self.api.webkit_web_view_set_zoom_level
                 {
@@ -2085,7 +3084,12 @@ impl EngineState {
                             true => ptr::null_mut(),
                             false => self.headless_asset_filter,
                         };
-                        let eucm = create_bridge_ucm(&self.api, self.compiled_filter, h_filter);
+                        let eucm = create_bridge_ucm(
+                            &self.api,
+                            self.compiled_filter,
+                            h_filter,
+                            &self.theme,
+                        );
                         (ectx, eucm, ectx, eucm, ecm, true)
                     } else {
                         if !ecm.is_null() {
@@ -3306,8 +4310,16 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
         "set_theme" => {
             if let Ok(theme) = serde_json::from_value::<BrowserThemeColors>(params) {
                 apply_theme_css(&state.api, state.chrome.css_provider, &theme);
+                unsafe {
+                    apply_scrollbar_user_stylesheet(&state.api, state.user_content, &theme);
+                }
                 for tab in &state.tabs {
                     apply_webview_background(&state.api, tab.view, &theme);
+                    if !tab.ephemeral_ucm.is_null() {
+                        unsafe {
+                            apply_scrollbar_user_stylesheet(&state.api, tab.ephemeral_ucm, &theme);
+                        }
+                    }
                 }
                 state.theme = theme;
                 send_response(RpcResponse::ok(id, json!({ "ok": true })));
@@ -4019,7 +5031,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             0,
         );
 
-        let user_content = create_bridge_ucm(&api, ptr::null_mut(), ptr::null_mut());
+        let user_content = create_bridge_ucm(&api, ptr::null_mut(), ptr::null_mut(), &cfg.theme);
         let (filter_store, filter_store_dir, filter_store_ephemeral) =
             create_filter_store(&api, &cfg.profile_dir);
 
@@ -4045,7 +5057,11 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             scroll_fn(notebook, 1);
         }
         if let Some(set_req) = api.gtk_widget_set_size_request {
-            set_req(notebook, cfg.width.max(320), cfg.height.max(320));
+            if cfg.gui {
+                set_req(notebook, 320, 240);
+            } else {
+                set_req(notebook, cfg.width.max(320), cfg.height.max(320));
+            }
         }
         let sig_switch = WebKitApi::cstring("switch-page");
         (api.g_signal_connect_data)(
@@ -4098,6 +5114,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         viewport_width: cfg.width.max(320),
         viewport_height: cfg.height.max(320),
         web_process_crash_count: 0,
+        profile_dir: cfg.profile_dir.clone(),
         data_dir: cfg.data_dir,
         downloads_dir: cfg.downloads_dir,
         search_engine: cfg.search_engine,
@@ -4121,6 +5138,11 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         headless_asset_filter_id: headless_filter_id.clone(),
         chrome,
         last_header_key: String::new(),
+        last_sidebar_key: String::new(),
+        sidebar_bookmarks_open: false,
+        sidebar_bm_query: String::new(),
+        sidebar_bm_expanded: HashSet::from([String::new()]),
+        sidebar_bm_renaming_cat: None,
         theme: cfg.theme,
         overlay_config_json: None,
         devtools_open: false,
@@ -4164,6 +5186,9 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
     }
     if state.gui {
         state.refresh_autocomplete();
+        state.sync_sidebar_bookmarks_tree_ui();
+        state.sync_sidebar_tabs_ui();
+        state.sync_tab_bar_visibility();
     }
     unsafe { (api.gtk_widget_show_all)(state.window) };
     if let Some(view) = state.active_view() {
@@ -4437,5 +5462,15 @@ mod tests {
         assert!(raw.contains("https://docs.rs/zenko?q=browser"));
         assert!(!raw.contains("secret999"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn internal_message_gate_allows_only_zenko_internal_uris() {
+        assert!(is_trusted_internal_uri("zenko://home"));
+        assert!(is_trusted_internal_uri("zenko://bookmarks"));
+        assert!(is_trusted_internal_uri("zenko://settings"));
+        assert!(!is_trusted_internal_uri("https://example.com/zenko://settings"));
+        assert!(!is_trusted_internal_uri("http://localhost:3000/"));
+        assert!(!is_trusted_internal_uri("about:blank"));
     }
 }

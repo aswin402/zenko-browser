@@ -23,6 +23,8 @@ pub mod ffi;
 #[cfg(target_os = "linux")]
 mod input;
 #[cfg(target_os = "linux")]
+pub mod internal_pages;
+#[cfg(target_os = "linux")]
 pub mod ipc;
 pub mod protocol;
 #[cfg(target_os = "linux")]
@@ -96,6 +98,7 @@ pub fn run_cli(default_standalone: bool) {
     let mut no_focus_steal = false;
     let mut check_only = false;
     let mut theme = BrowserThemeColors::default();
+    let mut theme_overridden = false;
     let mut initial_urls: Vec<String> = Vec::new();
 
     while let Some(arg) = args.next() {
@@ -185,46 +188,55 @@ pub fn run_cli(default_standalone: bool) {
             "--theme-bg" => {
                 if let Some(val) = args.next() {
                     theme.bg = val;
+                    theme_overridden = true;
                 }
             }
             "--theme-surface" => {
                 if let Some(val) = args.next() {
                     theme.surface = val;
+                    theme_overridden = true;
                 }
             }
             "--theme-border" => {
                 if let Some(val) = args.next() {
                     theme.border = val;
+                    theme_overridden = true;
                 }
             }
             "--theme-text" => {
                 if let Some(val) = args.next() {
                     theme.text = val;
+                    theme_overridden = true;
                 }
             }
             "--theme-muted" => {
                 if let Some(val) = args.next() {
                     theme.muted = val;
+                    theme_overridden = true;
                 }
             }
             "--theme-accent" => {
                 if let Some(val) = args.next() {
                     theme.accent = val;
+                    theme_overridden = true;
                 }
             }
             "--theme-mode" => {
                 if let Some(val) = args.next() {
                     theme.mode = val;
+                    theme_overridden = true;
                 }
             }
             "--theme-chrome" => {
                 if let Some(val) = args.next() {
                     theme.chrome_style = val;
+                    theme_overridden = true;
                 }
             }
             "--theme-controls" => {
                 if let Some(val) = args.next() {
                     theme.window_controls = val;
+                    theme_overridden = true;
                 }
             }
             other if !other.starts_with('-') => {
@@ -434,6 +446,11 @@ pub fn run_cli(default_standalone: bool) {
             false => ZBROWSER_DEFAULT_VIEWPORT_HEIGHT as i32,
         });
 
+        let effective_theme = match (standalone, theme_overridden) {
+            (true, false) => zcfg.browser_theme.clone(),
+            _ => theme,
+        };
+
         let res = engine::run_sidecar(engine::SidecarLaunchConfig {
             gui,
             standalone,
@@ -454,7 +471,7 @@ pub fn run_cli(default_standalone: bool) {
             save_history,
             restore_session,
             debug_logging,
-            theme,
+            theme: effective_theme,
         });
         if private_mode {
             let _ = std::fs::remove_dir_all(&resolved_profile_dir);
@@ -493,6 +510,7 @@ pub fn run_cli(default_standalone: bool) {
             no_focus_steal,
             check_only,
             theme,
+            theme_overridden,
             initial_urls,
         );
         eprintln!("zenko-browser / zenko-webkit is currently supported on Linux with WebKit2GTK-4.1");

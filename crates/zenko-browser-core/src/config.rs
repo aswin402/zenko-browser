@@ -1,6 +1,9 @@
 //! Browser configuration & lightweight standalone `zenko.toml` loader (zero coupling to `ZenkoConfig`).
 
 use crate::constants::*;
+use crate::error::{BrowserError, Result};
+use crate::types::BrowserThemeColors;
+use crate::vault::write_owner_only_atomic;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -30,7 +33,7 @@ struct StandaloneGeneralSection {
 }
 
 /// Lightweight subset of `~/.zenko/zenko.toml` parsed by standalone desktop `zenko-browser`
-/// so it shares data_dir, hub downloads, profile, search engine, and vault with Zenko
+/// so it shares data_dir, hub downloads, profile, search engine, theme, and vault with Zenko
 /// without importing Zenko's full agent configuration.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct StandaloneBrowserSettings {
@@ -38,6 +41,8 @@ pub struct StandaloneBrowserSettings {
     general: StandaloneGeneralSection,
     #[serde(default)]
     pub browser: BrowserConfig,
+    #[serde(default)]
+    pub browser_theme: BrowserThemeColors,
 }
 
 impl StandaloneBrowserSettings {
@@ -313,4 +318,71 @@ fn default_browser_viewport_width() -> u32 {
 }
 fn default_browser_viewport_height() -> u32 {
     ZBROWSER_DEFAULT_VIEWPORT_HEIGHT
+}
+
+/// Atomically updates `[browser]` and `[browser_theme]` sections inside `zenko.toml` while
+/// preserving `[general]` and any other existing Zenko agent sections untouched.
+pub fn save_standalone_browser_settings(
+    path: &Path,
+    browser: &BrowserConfig,
+    theme: &BrowserThemeColors,
+) -> Result<()> {
+    let mut root: toml::Table = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| toml::from_str::<toml::Table>(&raw).ok())
+        .unwrap_or_default();
+
+    let browser_val = toml::Value::try_from(browser)
+        .map_err(|e| BrowserError::Config(format!("failed to serialize browser config: {e}")))?;
+    let theme_val = toml::Value::try_from(theme)
+        .map_err(|e| BrowserError::Config(format!("failed to serialize browser theme: {e}")))?;
+
+    root.insert("browser".to_string(), browser_val);
+    root.insert("browser_theme".to_string(), theme_val);
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let rendered = toml::to_string_pretty(&root)
+        .map_err(|e| BrowserError::Config(format!("failed to format zenko.toml: {e}")))?;
+    write_owner_only_atomic(path, rendered.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_standalone_browser_settings_preserves_other_sections_and_roundtrips() {
+        let dir = std::env::temp_dir().join(format!("zenko_cfg_save_{}", crate::new_id()));
+        let cfg_path = dir.join("zenko.toml");
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(
+            &cfg_path,
+            "[general]\ndata_dir = \"~/.zenko\"\n\n[llm]\nmodel = \"gemini-2.5-pro\"\n",
+        )
+        .expect("seed toml");
+
+        let mut bcfg = BrowserConfig::default();
+        bcfg.search_engine = "brave".into();
+        bcfg.restore_last_session = true;
+        bcfg.viewport_width = 1440;
+
+        let mut theme = BrowserThemeColors::default();
+        theme.accent = "#3b82f6".into();
+        theme.chrome_style = "compact".into();
+
+        save_standalone_browser_settings(&cfg_path, &bcfg, &theme).expect("save settings");
+
+        let raw = std::fs::read_to_string(&cfg_path).expect("read toml");
+        assert!(raw.contains("gemini-2.5-pro"));
+        let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+        assert_eq!(loaded.browser.search_engine, "brave");
+        assert!(loaded.browser.restore_last_session);
+        assert_eq!(loaded.browser.viewport_width, 1440);
+        assert_eq!(loaded.browser_theme.accent, "#3b82f6");
+        assert_eq!(loaded.browser_theme.chrome_style, "compact");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
