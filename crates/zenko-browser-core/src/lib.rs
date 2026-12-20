@@ -1,0 +1,24 @@
+//! `zenko-browser-core` — Zero-agent-dependency core constants, declarative registries,
+//! types, configuration, deterministic secret redaction, and ChaCha20-Poly1305 `BrowserVault`
+//! shared by standalone `zenko-browser`, `zenko-webkit`, `zenko-browser` (engine), and Zenko.
+
+pub mod config;
+pub mod constants;
+pub mod error;
+pub mod redact;
+pub mod registry;
+pub mod types;
+pub mod vault;
+
+pub use config::*;
+pub use constants::*;
+pub use error::{BrowserError, Result};
+pub use redact::{sanitize_untrusted_markup, scrub_json, scrub_secrets};
+pub use registry::*;
+pub use types::*;
+pub use vault::{BrowserSecretStore, BrowserVault, write_owner_only_atomic};
+
+/// Generates a time-sortable lowercase ULID string.
+pub fn new_id() -> String {
+    ulid::Ulid::new().to_string()
+}

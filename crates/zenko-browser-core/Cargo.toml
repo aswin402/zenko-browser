@@ -1,0 +1,21 @@
+[package]
+name = "zenko-browser-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Core types, constants, registries, config, secret redaction, and ChaCha20-Poly1305 vault for Zenko Browser"
+
+[dependencies]
+base64.workspace = true
+chacha20poly1305.workspace = true
+dirs.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+ulid.workspace = true
+zeroize.workspace = true

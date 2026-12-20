@@ -1,0 +1,75 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/zenko-browser-core",
+    "crates/zenko-browser",
+    "crates/zenko-webkit",
+]
+default-members = ["crates/zenko-webkit"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Aswin <aswin402>"]
+repository = "https://github.com/aswin402/zenko-browser"
+rust-version = "1.88"
+
+[workspace.dependencies]
+# Internal crates
+zenko-browser-core = { path = "crates/zenko-browser-core" }
+
+# Async runtime & concurrency
+tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "process", "fs", "io-util", "io-std"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+futures-util = "0.3"
+async-trait = "0.1"
+
+# Web & HTTP (100% rustls, zero OpenSSL)
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+url = "2.5"
+
+# Serialization & Config
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+
+# Error handling & Observability
+thiserror = "2.0"
+tracing = "0.1"
+
+# Security & Crypto (ChaCha20-Poly1305 vault compatible with Zenko's vault.enc/vault.key)
+chacha20poly1305 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+zeroize = { version = "1.8", features = ["derive"] }
+
+# Utilities & System
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+chrono = { version = "0.4", features = ["serde"] }
+ulid = "1.2"
+dirs = "6.0"
+libc = "0.2"
+mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.test]
+debug = "line-tables-only"
+incremental = false
+
+[profile.test.package."*"]
+debug = 0
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
