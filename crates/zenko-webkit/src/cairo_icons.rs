@@ -10,9 +10,50 @@ use crate::ffi::{
     CAIRO_LINE_JOIN_BEVEL, CAIRO_LINE_JOIN_MITER, CAIRO_LINE_JOIN_ROUND, WebKitApi,
 };
 use crate::icons::{ChromeIcon, render_gtk_icon_svg};
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::f64::consts::{PI, TAU};
 use std::ffi::{c_int, c_void};
 use std::ptr;
+use zenko_browser_core::ZBROWSER_CAIRO_ICON_CACHE_MAX;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct IconCacheKey {
+    pack_id: String,
+    icon_key: &'static str,
+    color_hex: String,
+    bg_hex: String,
+    size_px: u32,
+}
+
+struct CachedSurfaceEntry {
+    key: IconCacheKey,
+    surface: *mut c_void,
+    destroy_fn: unsafe extern "C" fn(*mut c_void),
+}
+
+impl Drop for CachedSurfaceEntry {
+    fn drop(&mut self) {
+        if !self.surface.is_null() {
+            unsafe { (self.destroy_fn)(self.surface) };
+            self.surface = ptr::null_mut();
+        }
+    }
+}
+
+thread_local! {
+    static CAIRO_ICON_CACHE: RefCell<VecDeque<CachedSurfaceEntry>> =
+        RefCell::new(VecDeque::with_capacity(64));
+}
+
+/// Clears all cached Cairo icon surfaces (e.g., on theme switch or shutdown).
+pub fn clear_cairo_icon_cache() {
+    CAIRO_ICON_CACHE.with(|cell| {
+        if let Ok(mut cache) = cell.try_borrow_mut() {
+            cache.clear();
+        }
+    });
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Rgba {
@@ -751,8 +792,8 @@ pub fn render_cairo_icon_surface(
     }
 }
 
-/// Builds a native GTK3 `GtkImage*` directly from an in-process Cairo icon surface
-/// (zero `gdk_pixbuf_loader`, zero `glycin-svg` worker process).
+/// Builds a native GTK3 `GtkImage*` directly from a bounded LRU-cached in-process Cairo icon
+/// surface (`ZBROWSER_CAIRO_ICON_CACHE_MAX` entries, zero `gdk_pixbuf_loader` / `glycin-svg`).
 pub fn build_cairo_icon_image(
     api: &WebKitApi,
     pack_id: &str,
@@ -761,10 +802,52 @@ pub fn build_cairo_icon_image(
     bg_hex: &str,
     size_px: u32,
 ) -> *mut c_void {
-    let surface = render_cairo_icon_surface(api, pack_id, icon, color_hex, bg_hex, size_px);
-    if surface.is_null() {
-        return ptr::null_mut();
-    }
+    let key = IconCacheKey {
+        pack_id: pack_id.to_string(),
+        icon_key: icon.key(),
+        color_hex: color_hex.to_string(),
+        bg_hex: bg_hex.to_string(),
+        size_px,
+    };
+
+    let cached_surface = api.cairo_surface_reference.and_then(|ref_fn| {
+        CAIRO_ICON_CACHE.with(|cell| {
+            let mut cache = cell.try_borrow_mut().ok()?;
+            let pos = cache.iter().position(|e| e.key == key)?;
+            let entry = cache.remove(pos)?;
+            let ptr = unsafe { ref_fn(entry.surface) };
+            cache.push_back(entry);
+            Some(ptr)
+        })
+    });
+
+    let surface = match cached_surface {
+        Some(s) if !s.is_null() => s,
+        _ => {
+            let fresh = render_cairo_icon_surface(api, pack_id, icon, color_hex, bg_hex, size_px);
+            if fresh.is_null() {
+                return ptr::null_mut();
+            }
+            if let Some(ref_fn) = api.cairo_surface_reference {
+                CAIRO_ICON_CACHE.with(|cell| {
+                    if let Ok(mut cache) = cell.try_borrow_mut() {
+                        if cache.len() >= ZBROWSER_CAIRO_ICON_CACHE_MAX {
+                            let _ = cache.pop_front();
+                        }
+                        let retained = unsafe { ref_fn(fresh) };
+                        if !retained.is_null() {
+                            cache.push_back(CachedSurfaceEntry {
+                                key,
+                                surface: retained,
+                                destroy_fn: api.cairo_surface_destroy,
+                            });
+                        }
+                    }
+                });
+            }
+            fresh
+        }
+    };
     unsafe {
         if let Some(from_surf) = api.gtk_image_new_from_surface {
             let img = from_surf(surface);

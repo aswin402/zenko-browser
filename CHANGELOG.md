@@ -2,6 +2,18 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.15] - 2026-12-21
+
+### Added
+- **Lightweight Human Core Script (`human_core.js`) & Lazy On-Demand AI Bridge Promotion ([human_core.js](crates/zenko-webkit/src/human_core.js), [engine.rs](crates/zenko-webkit/src/engine.rs), [ffi.rs](crates/zenko-webkit/src/ffi.rs)):** Split the `216 KB` `ALL_FRAMES` AI automation bridge from human desktop browsing by introducing a ~6 KB zero-regex `TOP_FRAME`-only human core (`window.__zbrowser_core` for Vault form capture/autofill, bezel corners, tab muting, media cache trim, 85 ms hover preconnect, and hidden muted video pause). Standalone GUI tabs run in `BridgeInjectionMode::HumanLightweight` with zero AI bridge parse cost per tab/iframe and promote seamlessly in 1 RTT to `FullAgent` on the first AI agent RPC (`eval_bridge` referencing `__zbrowser` or `set_overlay`).
+- **True Widget-Destroying Tab Unloading ([engine.rs](crates/zenko-webkit/src/engine.rs)):** Sleeping and lazy-restored tabs now destroy their `WebKitWebView` widget (`tab.view = null`) while keeping only an empty `GtkBox` slot in `GtkNotebook`, re-instantiating `WebKitWebView` and restoring `WebKitWebViewSessionState` only when selected — cutting hibernated 4-tab PSS from `231.13 MB` to `219.70 MB` (`-11.43 MB` PSS / `-8.5 MB` private UI process USS) and booting 6 lazy-restored tabs in `363.7 ms` with `1` live WebView (`222.75 MB` PSS, dropping to `204.98 MB` after sleeping back to 1 tab).
+- **Native `zenko://` Custom URI Scheme & `WebKitSecurityManager` Isolation ([ffi.rs](crates/zenko-webkit/src/ffi.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs), [constants.rs](crates/zenko-browser-core/src/constants.rs)):** Registered `zenko://` natively on main, container, and ephemeral `WebKitWebContext`s using a non-owning `ENGINE.with(...)` callback (zero GObject ref cycles) and marked the scheme `secure` + `local` via `WebKitSecurityManager` so untrusted sites cannot navigate to, iframe, or fetch `zenko://` while `--url zenko://settings`, `zenko://home`, `zenko://bookmarks`, `zenko://crash`, Back/Forward, and `F5` reload work natively.
+- **Per-Tab Crash/OOM Recovery Page (`zenko://crash`) & Safe Memory Saver `kill_threshold` ([internal_pages.rs](crates/zenko-webkit/src/internal_pages.rs), [registry.rs](crates/zenko-browser-core/src/registry.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):** Added a 60/30/10 themed `zenko://crash` recovery card (`Reload Tab` / `Sleep Other Tabs & Reload`) with per-tab `crash_count` loop protection (`ZBROWSER_TAB_MAX_CRASH_RELOADS = 2`) and preset-driven `kill_threshold` (`balanced: 2.0`, `maximum: 1.75`, `off: 0.0`) so runaway tabs are reclaimed cleanly without destabilizing other tabs.
+
+### Changed & Fixed
+- **Hardware Acceleration Policy `ON_DEMAND` ([engine.rs](crates/zenko-webkit/src/engine.rs)):** Switched desktop GUI WebKit hardware acceleration from `ALWAYS` to `ON_DEMAND` so static text/docs/internal pages avoid GPU context overhead while WebGL/video/CSS-3D pages promote transparently.
+- **Bounded Cairo Icon Surface LRU Cache & `GtkMenu` Leak Fix ([cairo_icons.rs](crates/zenko-webkit/src/cairo_icons.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):** Added a bounded 256-entry LRU `cairo_surface_t` cache (`CAIRO_ICON_CACHE`, cleared on theme switch and shutdown), fixed a floating `GtkMenu` leak on right-click tab context menus (`g_object_ref_sink` + `selection-done` destroy/unref), and ensured `saved_session_state` handles are unreffed cleanly on shutdown.
+
 ## [0.1.14] - 2026-12-21
 
 ### Added

@@ -15,7 +15,8 @@ use zenko_browser_core::{
     SavedLoginMeta, StandaloneBrowserSettings, ZBROWSER_ADBLOCK_LEVELS,
     ZBROWSER_ADBLOCK_LIST_SOURCES, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
     ZBROWSER_CHROME_STYLES, ZBROWSER_CONTAINER_PRESETS, ZBROWSER_ENGINE_DESCRIPTORS,
-    ZBROWSER_FONT_PRESETS, ZBROWSER_ICON_PACKS, ZBROWSER_IPC_SOCKET_NAME,
+    ZBROWSER_FONT_PRESETS, ZBROWSER_ICON_PACKS, ZBROWSER_INTERNAL_MSG_HANDLER,
+    ZBROWSER_IPC_SOCKET_NAME,
     ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_MEMORY_SAVER_PRESETS, ZBROWSER_SAVED_LOGINS_FILENAME,
     ZBROWSER_SEARCH_BANGS,
     ZBROWSER_SEARCH_ENGINES, ZBROWSER_THEME_PRESETS, ZBROWSER_VAULT_ENC_FILENAME,
@@ -2919,7 +2920,7 @@ function hydrateControls() {{
   applyActiveIconPackDom(activeIconPackId());
   renderNav();
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.14');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '{pkg_version}');
 
   renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);
@@ -3507,11 +3508,208 @@ hydrateControls();
 </body>
 </html>"#,
         app_name = ZBROWSER_APP_NAME,
+        pkg_version = env!("CARGO_PKG_VERSION"),
         font_ui = font.css_stack,
         font_display = font.display_stack,
         font_mono = font.mono_stack,
         font_tracking = font.letter_spacing,
         icon_motion_css = ZENKO_ICON_MOTION_CSS,
+    )
+}
+
+/// Escapes HTML text/attribute content deterministically without regex.
+fn html_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 16);
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Renders the zero-network 60/30/10 `zenko://crash` per-tab recovery page shown when a tab's
+/// WebKit renderer process hits an OOM kill or crash loop.
+pub fn render_crash_recovery_html(
+    url: &str,
+    reason: &str,
+    theme: &BrowserThemeColors,
+    font_preset: &str,
+) -> String {
+    let vars = shared_theme_css(theme);
+    let font = find_font_preset(font_preset);
+    let safe_url = html_escape(url.trim());
+    let (headline, detail) = match reason.trim() {
+        "exceeded_memory_limit" => (
+            "Tab paused to protect system memory",
+            "This tab exceeded the active Memory Saver limit and its renderer process was safely reclaimed.",
+        ),
+        "crashed" => (
+            "This tab stopped responding",
+            "The isolated renderer process closed unexpectedly. Your other open tabs and session were unaffected.",
+        ),
+        _ => (
+            "This tab could not be displayed",
+            "The tab renderer process exited before finishing the page.",
+        ),
+    };
+    let display_url = match safe_url.is_empty() {
+        true => "about:blank".to_string(),
+        false => safe_url,
+    };
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Tab Recovery — {app_name}</title>
+<style>
+{vars}
+:root {{
+  --font-ui: {font_ui};
+  --font-mono: {font_mono}; /* taste-skill-ignore: monospace font token */
+  --font-tracking: {font_tracking};
+}}
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+html, body {{
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: var(--font-tracking);
+  -webkit-font-smoothing: antialiased;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}}
+.card {{
+  width: min(520px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}}
+.head {{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}}
+.badge {{
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}}
+.badge svg {{ width: 18px; height: 18px; display: block; }}
+h1 {{
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}}
+.desc {{
+  color: var(--muted);
+  font-size: 13.5px;
+}}
+.url-pill {{
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}}
+.actions {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}}
+.btn {{
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 9px;
+  padding: 8px 15px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, opacity 120ms ease;
+}}
+.btn:hover {{ border-color: var(--accent); }}
+.btn.primary {{
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}}
+.btn.primary:hover {{ opacity: 0.92; }}
+</style>
+</head>
+<body>
+  <main class="card" role="main">
+    <div class="head">
+      <div class="badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 9v4" />
+          <path d="M12 17h.01" />
+          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+        </svg>
+      </div>
+      <h1>{headline}</h1>
+    </div>
+    <p class="desc">{detail}</p>
+    <div class="url-pill" title="{display_url}">{display_url}</div>
+    <div class="actions">
+      <button type="button" class="btn primary" id="btnReload">Reload Tab</button>
+      <button type="button" class="btn" id="btnSleepReload">Sleep Other Tabs &amp; Reload</button>
+    </div>
+  </main>
+<script>
+(() => {{
+  function postInternal(payload) {{
+    try {{
+      const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.{handler};
+      if (h && typeof h.postMessage === 'function') h.postMessage(payload);
+    }} catch (_) {{}}
+  }}
+  document.getElementById('btnReload').addEventListener('click', () => {{
+    postInternal({{ op: 'crash_reload' }});
+  }});
+  document.getElementById('btnSleepReload').addEventListener('click', () => {{
+    postInternal({{ op: 'crash_sleep_others_reload' }});
+  }});
+}})();
+</script>
+</body>
+</html>"#,
+        app_name = ZBROWSER_APP_NAME,
+        font_ui = font.css_stack,
+        font_mono = font.mono_stack,
+        font_tracking = font.letter_spacing,
+        handler = ZBROWSER_INTERNAL_MSG_HANDLER,
     )
 }
 
@@ -3582,6 +3780,20 @@ mod tests {
         assert!(!set_html.contains("backdrop-filter"));
         assert!(!set_html.contains('⚡'));
         assert!(set_html.contains("zenkoInternal"));
+
+        let crash_html = render_crash_recovery_html(
+            "https://example.com/<script>alert(1)</script>",
+            "exceeded_memory_limit",
+            &theme,
+            "inter",
+        );
+        assert!(crash_html.contains("color-scheme:dark;"));
+        assert!(crash_html.contains("--accent:#3b82f6"));
+        assert!(crash_html.contains("Tab paused to protect system memory"));
+        assert!(!crash_html.contains("<script>alert(1)</script>"));
+        assert!(crash_html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(crash_html.contains("crash_reload"));
+        assert!(crash_html.contains("crash_sleep_others_reload"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

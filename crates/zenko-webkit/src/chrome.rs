@@ -998,6 +998,9 @@ pub fn normalize_human_url_input_with_bangs(
     if lower == ZBROWSER_SETTINGS_PAGE_URI || lower == "about:settings" {
         return Some(ZBROWSER_SETTINGS_PAGE_URI.to_string());
     }
+    if lower.starts_with("zenko://") {
+        return Some(trimmed.to_string());
+    }
     if lower.starts_with("https://")
         || lower.starts_with("http://")
         || lower.starts_with("about:")
@@ -2652,6 +2655,30 @@ struct MenuItemDispatchCtx {
     callback: fn(&str, &'static str),
 }
 
+struct PopupMenuDropCtx {
+    destroy_fn: unsafe extern "C" fn(*mut c_void),
+    unref_fn: unsafe extern "C" fn(*mut c_void),
+}
+
+extern "C" fn drop_popup_menu_ctx(data: *mut c_void, _closure: *mut c_void) {
+    if !data.is_null() {
+        unsafe { drop(Box::from_raw(data as *mut PopupMenuDropCtx)) };
+    }
+}
+
+extern "C" fn on_tab_menu_selection_done(menu: *mut c_void, user_data: *mut c_void) {
+    if menu.is_null() || user_data.is_null() {
+        return;
+    }
+    let ctx = unsafe { &*(user_data as *const PopupMenuDropCtx) };
+    let destroy = ctx.destroy_fn;
+    let unref = ctx.unref_fn;
+    unsafe {
+        destroy(menu);
+        unref(menu);
+    }
+}
+
 extern "C" fn on_tab_menu_item_activate(_item: *mut c_void, user_data: *mut c_void) {
     if user_data.is_null() {
         return;
@@ -2766,6 +2793,22 @@ extern "C" fn on_sidebar_tab_button_press(
                 }
             }
         }
+        // Sink the floating GtkMenu reference; `selection-done` destroys all children and releases
+        // our strong ref once dismissed, preventing floating-menu GObject & closure leaks.
+        let _ = (ctx.api.g_object_ref_sink)(menu);
+        let pctx = Box::new(PopupMenuDropCtx {
+            destroy_fn: ctx.api.gtk_widget_destroy,
+            unref_fn: ctx.api.g_object_unref,
+        });
+        let sig_done = WebKitApi::cstring("selection-done");
+        (ctx.api.g_signal_connect_data)(
+            menu,
+            sig_done.as_ptr(),
+            on_tab_menu_selection_done as *const c_void,
+            Box::into_raw(pctx) as *mut c_void,
+            drop_popup_menu_ctx as *const c_void,
+            0,
+        );
         (ctx.api.gtk_widget_show_all)(menu);
         popup_ptr(menu, event_ptr);
     }

@@ -51,16 +51,15 @@ use crate::ffi::{
     WEBKIT_CACHE_MODEL_WEB_BROWSER, WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT,
     WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY,
     WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE, WEBKIT_FIND_OPTIONS_WRAP_AROUND,
-    WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
-    WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND, WEBKIT_LOAD_COMMITTED, WEBKIT_LOAD_FINISHED,
-    WEBKIT_NAVIGATION_TYPE_LINK_CLICKED, WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION,
-    WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION, WEBKIT_SCRIPT_DIALOG_ALERT,
-    WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM, WEBKIT_SCRIPT_DIALOG_CONFIRM,
-    WEBKIT_SCRIPT_DIALOG_PROMPT, WEBKIT_SNAPSHOT_OPTIONS_NONE,
+    WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER, WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND,
+    WEBKIT_LOAD_COMMITTED, WEBKIT_LOAD_FINISHED, WEBKIT_NAVIGATION_TYPE_LINK_CLICKED,
+    WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION, WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION,
+    WEBKIT_SCRIPT_DIALOG_ALERT, WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM,
+    WEBKIT_SCRIPT_DIALOG_CONFIRM, WEBKIT_SCRIPT_DIALOG_PROMPT, WEBKIT_SNAPSHOT_OPTIONS_NONE,
     WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT, WEBKIT_SNAPSHOT_REGION_VISIBLE,
     WEBKIT_TLS_ERRORS_POLICY_FAIL, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-    WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WEBKIT_USER_STYLE_LEVEL_USER,
-    WEBKIT_WEBSITE_DATA_MEMORY_CACHE, WebKitApi,
+    WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+    WEBKIT_USER_STYLE_LEVEL_USER, WEBKIT_WEBSITE_DATA_MEMORY_CACHE, WebKitApi,
 };
 use crate::icons::{ChromeIcon, IconPackStyle, icon_inner_svg};
 use crate::input::{
@@ -69,7 +68,8 @@ use crate::input::{
 };
 use crate::internal_pages::{
     build_bookmarks_state_payload, build_settings_state_payload_with_shield,
-    render_bookmarks_page_html, render_settings_page_html_with_shield, safe_json_for_script,
+    render_bookmarks_page_html, render_crash_recovery_html,
+    render_settings_page_html_with_shield, safe_json_for_script,
 };
 use crate::palette::{
     build_palette_style_sync_js, render_palette_page_html, serialize_palette_items,
@@ -94,24 +94,25 @@ use zenko_browser_core::{
     DownloadRisk, NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings,
     VaultCredentialPolicy, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME,
     ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
-    ZBROWSER_CONTAINERS_DIR_NAME, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS, ZBROWSER_DEVTOOLS_ANIM_OPEN_MS,
-    ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_HISTORY_FILENAME, ZBROWSER_HOVER_PRECONNECT_MAX_CACHE,
-    ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_LAST_SESSION_FILENAME,
-    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_PALETTE_FLOAT_WIDTH_PX, ZBROWSER_PALETTE_PAGE_URI,
-    ZBROWSER_PRECONNECT_MSG_HANDLER, ZBROWSER_READER_PAGE_URI, ZBROWSER_SAVED_LOGINS_FILENAME,
-    ZBROWSER_SESSION_RESTORE_MAX_TABS, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER,
-    ZBROWSER_SIDEBAR_CLOSE_MS, ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_HIDE_MS,
-    ZBROWSER_SIDEBAR_TRANSITION_MS, ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI,
+    ZBROWSER_CONTAINERS_DIR_NAME, ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS,
+    ZBROWSER_DEVTOOLS_ANIM_OPEN_MS, ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_HISTORY_FILENAME,
+    ZBROWSER_HOVER_PRECONNECT_MAX_CACHE, ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER,
+    ZBROWSER_INTERNAL_SCHEME, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME,
+    ZBROWSER_PALETTE_FLOAT_WIDTH_PX, ZBROWSER_PALETTE_PAGE_URI, ZBROWSER_PRECONNECT_MSG_HANDLER,
+    ZBROWSER_READER_PAGE_URI, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SESSION_RESTORE_MAX_TABS,
+    ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER, ZBROWSER_SIDEBAR_CLOSE_MS,
+    ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_HIDE_MS, ZBROWSER_SIDEBAR_TRANSITION_MS,
+    ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI, ZBROWSER_TAB_MAX_CRASH_RELOADS,
     ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
     ZBROWSER_VAULT_MSG_HANDLER, ZBROWSER_VAULT_PROMPT_TTL_SECS, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
     ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB, ZBROWSER_WEBKIT_DEFAULT_DPI,
     ZBROWSER_WEBKIT_DEFAULT_USER_AGENT, ZBROWSER_WEBKIT_DISABLE_GPU_ENV,
     ZBROWSER_WEBKIT_DPI_PANGO_SCALE, ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV,
-    ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH, ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS,
-    ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES, ZBROWSER_WEBKIT_NAV_SETTLE_MS,
-    ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS, ZBROWSER_WEBKIT_RAM_LIMIT_MB,
-    ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS, ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
-    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, ZBROWSER_WEBKIT_SANDBOX_ENV, ZoomMemoryStore,
+    ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS, ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES,
+    ZBROWSER_WEBKIT_NAV_SETTLE_MS, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
+    ZBROWSER_WEBKIT_RAM_LIMIT_MB, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
+    ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV,
+    ZBROWSER_WEBKIT_SANDBOX_ENV, ZoomMemoryStore,
     canonical_origin, classify_download_filename, create_bookmark_category, current_utc_rfc3339,
     delete_bookmark_category, delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut,
     detect_idn_spoof, extract_url_host, find_container_preset, find_memory_saver_preset,
@@ -127,6 +128,27 @@ use zenko_browser_core::{
 use zeroize::Zeroizing;
 
 const ZBROWSER_BRIDGE_JS: &str = include_str!("../../zenko-browser/src/bridge.js");
+const ZBROWSER_HUMAN_CORE_JS: &str = include_str!("human_core.js");
+
+/// Governs which JavaScript runtime is injected at `DOCUMENT_START`:
+/// - `HumanLightweight`: ~6 KB `TOP_FRAME`-only human browsing core (vault capture, bezel corners,
+///   mute, hover preconnect, hidden muted video pause) — zero 216 KB AI bridge parse per page/iframe.
+/// - `FullAgent`: full 216 KB `ALL_FRAMES` AI automation bridge, automatically promoted on demand
+///   when an AI agent connects and invokes `eval_bridge(__zbrowser...)` or `set_overlay`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BridgeInjectionMode {
+    HumanLightweight,
+    FullAgent,
+}
+
+impl BridgeInjectionMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::HumanLightweight => "human_lightweight",
+            Self::FullAgent => "full_agent",
+        }
+    }
+}
 
 pub struct SidecarLaunchConfig {
     pub gui: bool,
@@ -193,6 +215,9 @@ struct TabEntry {
     last_origin: String,
     last_tab_label: String,
     last_active_at: Instant,
+    crash_count: u8,
+    last_crash_url: String,
+    last_crash_reason: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -305,7 +330,8 @@ struct EngineState {
     no_focus_steal: bool,
     viewport_width: i32,
     viewport_height: i32,
-    web_process_crash_count: u8,
+    bridge_mode: BridgeInjectionMode,
+    native_zenko_scheme: bool,
     profile_dir: PathBuf,
     data_dir: PathBuf,
     downloads_dir: PathBuf,
@@ -433,6 +459,112 @@ unsafe fn harden_webkit_context(
         }
     }
     false
+}
+
+/// Extracts the normalized host component from a `zenko://<host>[/...][?...]` URI without regex.
+fn parse_zenko_scheme_host(uri: &str) -> &str {
+    uri.trim()
+        .strip_prefix("zenko://")
+        .unwrap_or("")
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+}
+
+/// Extracts a simple `key=value` query parameter from a `zenko://` URI without regex.
+fn parse_zenko_query_param<'a>(uri: &'a str, key: &str) -> Option<&'a str> {
+    let query = uri.split_once('?')?.1.split('#').next().unwrap_or("");
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=')
+            && k == key
+            && !v.is_empty()
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Non-owning native `zenko://` URI scheme callback (WRY zero-cycle pattern: passes null user_data
+/// and borrows thread-local `ENGINE` read-only so `WebKitWebContext` never retains Rust state).
+extern "C" fn on_zenko_uri_scheme_request(request: *mut c_void, _user_data: *mut c_void) {
+    if request.is_null() {
+        return;
+    }
+    let rendered: Option<(WebKitApi, String)> = ENGINE.with(|cell| {
+        let Ok(borrow) = cell.try_borrow() else {
+            return None;
+        };
+        let state = borrow.as_ref()?;
+        let get_uri = state.api.webkit_uri_scheme_request_get_uri?;
+        let uri = unsafe { WebKitApi::cstr_to_string(get_uri(request)) };
+        let (html, _) = state.render_internal_page_html(&uri);
+        Some((state.api, html))
+    });
+    let Some((api, html)) = rendered else {
+        return;
+    };
+    let (Some(bytes_new), Some(bytes_unref), Some(mem_stream), Some(finish)) = (
+        api.g_bytes_new,
+        api.g_bytes_unref,
+        api.g_memory_input_stream_new_from_bytes,
+        api.webkit_uri_scheme_request_finish,
+    ) else {
+        return;
+    };
+    let raw = html.as_bytes();
+    let mime = WebKitApi::cstring("text/html; charset=utf-8");
+    unsafe {
+        let gbytes = bytes_new(raw.as_ptr() as *const c_void, raw.len());
+        if gbytes.is_null() {
+            return;
+        }
+        let stream = mem_stream(gbytes);
+        if !stream.is_null() {
+            finish(request, stream, raw.len() as i64, mime.as_ptr());
+            (api.g_object_unref)(stream);
+        }
+        bytes_unref(gbytes);
+    }
+}
+
+/// Registers `zenko://` natively on `web_context` and locks it down as `secure` + `local` via
+/// `WebKitSecurityManager` so untrusted web origins can never navigate to, iframe, or fetch it.
+unsafe fn register_zenko_uri_scheme(api: &WebKitApi, web_context: *mut c_void) -> bool {
+    if web_context.is_null() {
+        return false;
+    }
+    let (Some(reg_scheme), Some(_), Some(_), Some(_), Some(_)) = (
+        api.webkit_web_context_register_uri_scheme,
+        api.webkit_uri_scheme_request_get_uri,
+        api.webkit_uri_scheme_request_finish,
+        api.g_bytes_new,
+        api.g_memory_input_stream_new_from_bytes,
+    ) else {
+        return false;
+    };
+    let scheme_c = WebKitApi::cstring(ZBROWSER_INTERNAL_SCHEME);
+    unsafe {
+        reg_scheme(
+            web_context,
+            scheme_c.as_ptr(),
+            on_zenko_uri_scheme_request as *const c_void,
+            ptr::null_mut(),
+            ptr::null(),
+        );
+        if let Some(get_sm) = api.webkit_web_context_get_security_manager {
+            let sm = get_sm(web_context);
+            if !sm.is_null() {
+                if let Some(as_sec) = api.webkit_security_manager_register_uri_scheme_as_secure {
+                    as_sec(sm, scheme_c.as_ptr());
+                }
+                if let Some(as_loc) = api.webkit_security_manager_register_uri_scheme_as_local {
+                    as_loc(sm, scheme_c.as_ptr());
+                }
+            }
+        }
+    }
+    true
 }
 
 extern "C" fn on_idle_tab_hibernate_tick(_user_data: *mut c_void) -> GBoolean {
@@ -1385,7 +1517,7 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
             "duplicate" => state.duplicate_tab_by_id(tab_id),
             "copy_clean" => {
                 if let Some(tab) = state.tabs.iter().find(|t| t.id == tab_id) {
-                    let (url, _) = state.tab_url_and_title(tab.view);
+                    let (url, _) = state.tab_effective_url_and_title(tab);
                     let clean = strip_tracking_params(&url);
                     if copy_text_to_clipboard(&state.api, &clean) {
                         update_download_pill(&state.api, &state.chrome, Some("✓ Clean link copied"));
@@ -1399,7 +1531,7 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
                     .tabs
                     .iter()
                     .find(|t| t.id == tab_id)
-                    .map(|t| state.tab_url_and_title(t.view).0)
+                    .map(|t| state.tab_effective_url_and_title(t).0)
                     .filter(|u| u.starts_with("http://") || u.starts_with("https://"));
                 state.create_tab_in_container(url.as_deref(), cid);
             }
@@ -1415,7 +1547,7 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
                         break;
                     }
                     if let Some(idx) = state.tabs.iter().position(|t| t.id == cid) {
-                        let (u, _) = state.tab_url_and_title(state.tabs[idx].view);
+                        let (u, _) = state.tab_effective_url_and_title(&state.tabs[idx]);
                         state.push_closed_tab(&u);
                         state.close_tab_at_index(idx);
                     }
@@ -1426,7 +1558,7 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
             }
             "close" => {
                 if let Some(idx) = state.tabs.iter().position(|t| t.id == tab_id) {
-                    let (u, _) = state.tab_url_and_title(state.tabs[idx].view);
+                    let (u, _) = state.tab_effective_url_and_title(&state.tabs[idx]);
                     state.push_closed_tab(&u);
                     if state.tabs.len() > 1 {
                         state.close_tab_at_index(idx);
@@ -1434,6 +1566,7 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
                         state.last_sidebar_key.clear();
                         state.sync_active_header();
                     } else {
+                        state.wake_tab_if_sleeping(0);
                         state.load_start_page_on_active();
                     }
                 }
@@ -1600,7 +1733,7 @@ fn on_sidebar_close_tab(tab_id: &str) {
         let Some(idx) = state.tabs.iter().position(|t| t.id == tab_id) else {
             return;
         };
-        let (cur_u, _) = state.tab_url_and_title(state.tabs[idx].view);
+        let (cur_u, _) = state.tab_effective_url_and_title(&state.tabs[idx]);
         state.push_closed_tab(&cur_u);
         if state.tabs.len() > 1 {
             state.close_tab_at_index(idx);
@@ -1608,6 +1741,7 @@ fn on_sidebar_close_tab(tab_id: &str) {
             state.sync_tab_bar_visibility();
             state.sync_active_header();
         } else {
+            state.wake_tab_if_sleeping(0);
             state.load_start_page_on_active();
         }
     });
@@ -1809,7 +1943,7 @@ fn apply_viewport_corners(
         "radius": ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
     });
     let expr = format!(
-        "window.__zbrowser && window.__zbrowser.setViewportCorners && window.__zbrowser.setViewportCorners({spec})"
+        "((zb) => zb && zb.setViewportCorners && zb.setViewportCorners({spec}))(window.__zbrowser || window.__zbrowser_core)"
     );
     fire_and_forget_js(api, view, &expr);
 }
@@ -1837,6 +1971,7 @@ fn on_chrome_url_submit(raw: &str) {
         if raw_target == ZBROWSER_START_PAGE_URI
             || raw_target == ZBROWSER_BOOKMARKS_PAGE_URI
             || raw_target == ZBROWSER_SETTINGS_PAGE_URI
+            || raw_target.starts_with(ZBROWSER_CRASH_PAGE_URI)
         {
             state.load_internal_page_on_active(&raw_target);
             if let Some(view) = state.active_view()
@@ -1897,6 +2032,7 @@ extern "C" fn on_notebook_switch_page(
         let idx = page_num as usize;
         if idx < state.tabs.len() && state.active_idx != idx {
             state.active_idx = idx;
+            state.wake_tab_if_sleeping(idx);
             state.last_header_key.clear();
             state.sync_active_header();
             if state.devtools_open {
@@ -2231,12 +2367,12 @@ extern "C" fn on_overlay_reinject_done(
     }
 }
 
-/// Lightweight fire-and-forget bridge call: trusts the `DOCUMENT_START` `WebKitUserScript`
-/// instead of re-embedding 120 KB of `bridge.js` on every overlay sync.
+/// Lightweight fire-and-forget page JS call (works in both `HumanLightweight` and `FullAgent` modes).
 fn fire_and_forget_js(api: WebKitApi, view: *mut c_void, expr: &str) {
-    let wrapped = format!(
-        "if (window.__zbrowser && window.__zbrowser.__v === {ZBROWSER_BRIDGE_VERSION}) {{ return await (\n{expr}\n); }} return null;"
-    );
+    if view.is_null() {
+        return;
+    }
+    let wrapped = format!("return await (\n{expr}\n);");
     let c_body = WebKitApi::cstring(&wrapped);
     let ctx = Box::new(api);
     unsafe {
@@ -2254,8 +2390,45 @@ fn fire_and_forget_js(api: WebKitApi, view: *mut c_void, expr: &str) {
     }
 }
 
-/// Emits a structured NDJSON event when a WebKit renderer subprocess crashes or OOMs,
-/// and triggers a bounded automatic reload when an HTTP(S) tab was active.
+/// Fire-and-forget call targeting the full AI bridge (`window.__zbrowser`). When `inject_if_missing`
+/// is `true`, lazily injects `bridge.js` onto an already-open `HumanLightweight` page in one shot.
+fn fire_and_forget_agent_js(
+    api: WebKitApi,
+    view: *mut c_void,
+    expr: &str,
+    inject_if_missing: bool,
+) {
+    if view.is_null() {
+        return;
+    }
+    let wrapped = match inject_if_missing {
+        true => format!(
+            "if (!window.__zbrowser || window.__zbrowser.__v !== {ZBROWSER_BRIDGE_VERSION}) {{\n{ZBROWSER_BRIDGE_JS}\n}}\nreturn await (\n{expr}\n);"
+        ),
+        false => format!(
+            "if (window.__zbrowser && window.__zbrowser.__v === {ZBROWSER_BRIDGE_VERSION}) {{ return await (\n{expr}\n); }} return null;"
+        ),
+    };
+    let c_body = WebKitApi::cstring(&wrapped);
+    let ctx = Box::new(api);
+    unsafe {
+        (api.webkit_web_view_call_async_javascript_function)(
+            view,
+            c_body.as_ptr(),
+            -1,
+            ptr::null_mut(),
+            ptr::null(),
+            ptr::null(),
+            ptr::null_mut(),
+            on_overlay_reinject_done,
+            Box::into_raw(ctx) as *mut c_void,
+        );
+    }
+}
+
+/// Emits a structured NDJSON event when a WebKit renderer subprocess crashes or hits the Memory
+/// Saver OOM `kill_threshold`, performing bounded per-tab auto-reload before showing the 60/30/10
+/// `zenko://crash` recovery card.
 extern "C" fn on_web_process_terminated(
     view: *mut c_void,
     reason: c_int,
@@ -2268,10 +2441,11 @@ extern "C" fn on_web_process_terminated(
         _ => "unknown",
     };
     let mut reloaded = false;
+    let mut showed_recovery = false;
     let mut url = String::new();
     // `reason == 2` (`terminated_by_api`) fires synchronously inside `webkit_web_view_terminate_web_process`
-    // while `handle_rpc` already holds a mutable borrow on `ENGINE`; use `try_borrow_mut` cleanly.
-    if reason != 2 {
+    // while `handle_rpc` or `sleep_tab_at_index` already holds a mutable borrow on `ENGINE`.
+    if reason != 2 && !view.is_null() {
         ENGINE.with(|cell| {
             let Ok(mut borrow) = cell.try_borrow_mut() else {
                 return;
@@ -2279,14 +2453,41 @@ extern "C" fn on_web_process_terminated(
             let Some(state) = borrow.as_mut() else {
                 return;
             };
+            if reason == 1 {
+                state.clear_web_caches();
+            }
             url = unsafe { WebKitApi::cstr_to_string((state.api.webkit_web_view_get_uri)(view)) };
             let recoverable_url = url.starts_with("http://") || url.starts_with("https://");
-            if recoverable_url
-                && state.web_process_crash_count < ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH
-            {
-                state.web_process_crash_count = state.web_process_crash_count.saturating_add(1);
+            if !recoverable_url {
+                return;
+            }
+            let Some(tab_idx) = state.tabs.iter().position(|t| t.view == view) else {
+                return;
+            };
+            if state.tabs[tab_idx].crash_count < ZBROWSER_TAB_MAX_CRASH_RELOADS {
+                state.tabs[tab_idx].crash_count = state.tabs[tab_idx].crash_count.saturating_add(1);
                 unsafe { (state.api.webkit_web_view_reload)(view) };
                 reloaded = true;
+            } else {
+                state.tabs[tab_idx].last_crash_url = url.clone();
+                state.tabs[tab_idx].last_crash_reason = reason_str.to_string();
+                let crash_uri = format!("{ZBROWSER_CRASH_PAGE_URI}?tab={}", state.tabs[tab_idx].id);
+                if state.native_zenko_scheme {
+                    let c_uri = WebKitApi::cstring(&crash_uri);
+                    unsafe { (state.api.webkit_web_view_load_uri)(view, c_uri.as_ptr()) };
+                    showed_recovery = true;
+                } else if let Some(load_html) = state.api.webkit_web_view_load_html {
+                    let html = render_crash_recovery_html(
+                        &url,
+                        reason_str,
+                        &state.theme,
+                        &state.font_preset,
+                    );
+                    let c_html = WebKitApi::cstring(&html);
+                    let c_base = WebKitApi::cstring(ZBROWSER_CRASH_PAGE_URI);
+                    unsafe { load_html(view, c_html.as_ptr(), c_base.as_ptr()) };
+                    showed_recovery = true;
+                }
             }
         });
     }
@@ -2296,11 +2497,12 @@ extern "C" fn on_web_process_terminated(
         "code": reason,
         "url": url,
         "auto_reloaded": reloaded,
+        "recovery_page_shown": showed_recovery,
     }));
 }
 
 /// Automatically re-applies the active overlay whenever any document finishes loading in GUI mode,
-/// resets crash-recovery counters, and trims glibc heap arenas.
+/// resets per-tab crash-recovery counters, and records standalone history when enabled.
 extern "C" fn on_view_load_overlay_sync(
     view: *mut c_void,
     load_event: c_int,
@@ -2326,13 +2528,17 @@ extern "C" fn on_view_load_overlay_sync(
             }
             return;
         }
-        state.web_process_crash_count = 0;
+        let (loaded_url, loaded_title) = state.tab_url_and_title(view);
+        if (loaded_url.starts_with("http://") || loaded_url.starts_with("https://"))
+            && let Some(tab) = state.tabs.iter_mut().find(|t| t.view == view)
+        {
+            tab.crash_count = 0;
+        }
         if state.debug_logging {
-            let (u, t) = state.tab_url_and_title(view);
             send_json_event(json!({
                 "event": "debug_load_finished",
-                "url": u,
-                "title": t,
+                "url": loaded_url,
+                "title": loaded_title,
                 "remember_sessions": state.remember_sessions,
             }));
         }
@@ -2345,7 +2551,7 @@ extern "C" fn on_view_load_overlay_sync(
             fire_and_forget_js(
                 state.api,
                 view,
-                "window.__zbrowser && window.__zbrowser.setTabMuted && window.__zbrowser.setTabMuted(true)",
+                "((zb) => zb && zb.setTabMuted && zb.setTabMuted(true))(window.__zbrowser || window.__zbrowser_core)",
             );
         }
         if state.active_view() == Some(view) {
@@ -2360,11 +2566,10 @@ extern "C" fn on_view_load_overlay_sync(
                 .iter()
                 .find(|t| t.view == view)
                 .is_some_and(|t| t.isolated);
-            let (u, t) = state.tab_url_and_title(view);
             if record_standalone_history_if_allowed(
                 &state.data_dir,
-                &u,
-                &t,
+                &loaded_url,
+                &loaded_title,
                 state.standalone,
                 state.save_history,
                 state.private_mode,
@@ -2377,7 +2582,7 @@ extern "C" fn on_view_load_overlay_sync(
             let expr = format!(
                 "window.__zbrowser && window.__zbrowser.configureOverlay && window.__zbrowser.configureOverlay({cfg_json})"
             );
-            fire_and_forget_js(state.api, view, &expr);
+            fire_and_forget_agent_js(state.api, view, &expr, true);
         }
     });
 }
@@ -2439,6 +2644,9 @@ fn on_headless_asset_filter_ready(filter: *mut c_void) {
 }
 
 fn apply_webview_background(api: &WebKitApi, view: *mut c_void, theme: &BrowserThemeColors) {
+    if view.is_null() {
+        return;
+    }
     let Some(set_bg) = api.webkit_web_view_set_background_color else {
         return;
     };
@@ -2481,8 +2689,7 @@ fn apply_webkit_settings(
         }
         if let Some(set_hw) = api.webkit_settings_set_hardware_acceleration_policy {
             let policy = match (gui && !disable_gpu, webgl) {
-                (true, _) => WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS,
-                (false, true) => WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND,
+                (true, _) | (false, true) => WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND,
                 (false, false) => WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
             };
             set_hw(settings, policy);
@@ -2973,6 +3180,7 @@ fn is_trusted_internal_uri(uri: &str) -> bool {
     trimmed.starts_with(ZBROWSER_START_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_BOOKMARKS_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_SETTINGS_PAGE_URI)
+        || trimmed.starts_with(ZBROWSER_CRASH_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_READER_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_DEVTOOLS_PAGE_URI)
 }
@@ -3641,6 +3849,9 @@ extern "C" fn on_adblock_lists_updated(user_data: *mut c_void) -> GBoolean {
         loaded.browser.youtube_ad_shield = state.youtube_ad_shield;
         loaded.browser.adblock_allowlist = state.adblock_allowlist.clone();
         for tab in &state.tabs {
+            if tab.view.is_null() {
+                continue;
+            }
             let (u, _) = state.tab_url_and_title(tab.view);
             if u.starts_with(ZBROWSER_SETTINGS_PAGE_URI) {
                 state.push_settings_sync(tab.view, &loaded.browser, Some(&toast));
@@ -4301,6 +4512,53 @@ extern "C" fn on_internal_script_message(
             "reader_exit" => {
                 state.toggle_reader_mode_active();
             }
+            "crash_reload" => {
+                let target_url = state
+                    .tabs
+                    .get_mut(state.active_idx)
+                    .map(|t| {
+                        t.crash_count = 0;
+                        t.last_crash_url.clone()
+                    })
+                    .unwrap_or_default();
+                if target_url.starts_with("http://") || target_url.starts_with("https://") {
+                    let c_url = WebKitApi::cstring(&target_url);
+                    unsafe { (state.api.webkit_web_view_load_uri)(active_view, c_url.as_ptr()) };
+                } else {
+                    state.load_start_page_on_active();
+                }
+            }
+            "crash_sleep_others_reload" => {
+                let active_idx = state.active_idx;
+                let others: Vec<usize> = (0..state.tabs.len())
+                    .filter(|&i| i != active_idx)
+                    .collect();
+                let mut slept = 0usize;
+                for idx in others {
+                    if state.sleep_tab_at_index(idx) {
+                        slept += 1;
+                    }
+                }
+                if slept > 0 {
+                    state.clear_web_caches();
+                    state.last_sidebar_key.clear();
+                    state.sync_sidebar_tabs_ui();
+                }
+                let target_url = state
+                    .tabs
+                    .get_mut(active_idx)
+                    .map(|t| {
+                        t.crash_count = 0;
+                        t.last_crash_url.clone()
+                    })
+                    .unwrap_or_default();
+                if target_url.starts_with("http://") || target_url.starts_with("https://") {
+                    let c_url = WebKitApi::cstring(&target_url);
+                    unsafe { (state.api.webkit_web_view_load_uri)(active_view, c_url.as_ptr()) };
+                } else {
+                    state.load_start_page_on_active();
+                }
+            }
             _ => {}
         }
     });
@@ -4344,6 +4602,7 @@ unsafe fn apply_scrollbar_user_stylesheet(
 unsafe fn apply_ucm_user_scripts(
     api: &WebKitApi,
     ucm: *mut c_void,
+    bridge_mode: BridgeInjectionMode,
     shield_script: Option<&str>,
 ) {
     if ucm.is_null() {
@@ -4353,10 +4612,18 @@ unsafe fn apply_ucm_user_scripts(
         if let Some(clear_scripts) = api.webkit_user_content_manager_remove_all_scripts {
             clear_scripts(ucm);
         }
-        let bridge_c = WebKitApi::cstring(ZBROWSER_BRIDGE_JS);
+        let (bridge_src, inject_frames) = match bridge_mode {
+            BridgeInjectionMode::HumanLightweight => {
+                (ZBROWSER_HUMAN_CORE_JS, WEBKIT_USER_CONTENT_INJECT_TOP_FRAME)
+            }
+            BridgeInjectionMode::FullAgent => {
+                (ZBROWSER_BRIDGE_JS, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES)
+            }
+        };
+        let bridge_c = WebKitApi::cstring(bridge_src);
         let bridge_script = (api.webkit_user_script_new)(
             bridge_c.as_ptr(),
-            WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            inject_frames,
             WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
             ptr::null(),
             ptr::null(),
@@ -4385,12 +4652,13 @@ unsafe fn create_bridge_ucm(
     api: &WebKitApi,
     compiled_filter: *mut c_void,
     headless_filter: *mut c_void,
+    bridge_mode: BridgeInjectionMode,
     shield_script: Option<&str>,
     theme: &BrowserThemeColors,
 ) -> *mut c_void {
     let ucm = unsafe { (api.webkit_user_content_manager_new)() };
     unsafe {
-        apply_ucm_user_scripts(api, ucm, shield_script);
+        apply_ucm_user_scripts(api, ucm, bridge_mode, shield_script);
         apply_scrollbar_user_stylesheet(api, ucm, theme);
         if let Some(reg_fn) = api.webkit_user_content_manager_register_script_message_handler {
             let h_name = WebKitApi::cstring(ZBROWSER_VAULT_MSG_HANDLER);
@@ -4549,25 +4817,23 @@ fn create_container_window(
 }
 
 impl EngineState {
-    fn load_internal_page_on_active(&self, uri: &str) {
-        let Some(view) = self.active_view() else {
-            return;
-        };
-        let Some(load_html) = self.api.webkit_web_view_load_html else {
-            return;
-        };
-        let (html, base_uri) = match uri {
-            ZBROWSER_BOOKMARKS_PAGE_URI => (
+    fn render_internal_page_html(&self, uri: &str) -> (String, &'static str) {
+        match parse_zenko_scheme_host(uri).to_ascii_lowercase().as_str() {
+            "bookmarks" => (
                 render_bookmarks_page_html(&self.data_dir, &self.theme),
                 ZBROWSER_BOOKMARKS_PAGE_URI,
             ),
-            ZBROWSER_SETTINGS_PAGE_URI => {
+            "settings" => {
                 let cfg_path = StandaloneBrowserSettings::default_config_path();
                 let mut loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
                 loaded.browser.search_engine = self.search_engine.clone();
                 loaded.browser.remember_sessions = self.remember_sessions;
                 loaded.browser.save_history = self.save_history;
                 loaded.browser.restore_last_session = self.restore_session;
+                loaded.browser.lazy_session_restore = self.lazy_session_restore;
+                loaded.browser.memory_saver_mode = self.memory_saver_mode.clone();
+                loaded.browser.bfcache_enabled = self.bfcache_enabled;
+                loaded.browser.hover_preconnect = self.hover_preconnect;
                 loaded.browser.debug_logging = self.debug_logging;
                 loaded.browser.block_trackers = self.block_trackers;
                 loaded.browser.adblock_level = self.adblock_level.as_str().to_string();
@@ -4597,6 +4863,25 @@ impl EngineState {
                     ZBROWSER_SETTINGS_PAGE_URI,
                 )
             }
+            "crash" => {
+                let target_tab = parse_zenko_query_param(uri, "tab")
+                    .and_then(|tid| self.tabs.iter().find(|t| t.id == tid))
+                    .or_else(|| self.tabs.get(self.active_idx))
+                    .or_else(|| self.tabs.iter().find(|t| !t.last_crash_url.is_empty()));
+                let (crash_url, crash_reason) = match target_tab {
+                    Some(t) => (t.last_crash_url.as_str(), t.last_crash_reason.as_str()),
+                    None => ("", "crashed"),
+                };
+                (
+                    render_crash_recovery_html(
+                        crash_url,
+                        crash_reason,
+                        &self.theme,
+                        &self.font_preset,
+                    ),
+                    ZBROWSER_CRASH_PAGE_URI,
+                )
+            }
             _ => (
                 render_start_page_html_with_style(
                     &self.data_dir,
@@ -4607,7 +4892,22 @@ impl EngineState {
                 ),
                 ZBROWSER_START_PAGE_URI,
             ),
+        }
+    }
+
+    fn load_internal_page_on_active(&self, uri: &str) {
+        let Some(view) = self.active_view() else {
+            return;
         };
+        if self.native_zenko_scheme {
+            let c_uri = WebKitApi::cstring(uri);
+            unsafe { (self.api.webkit_web_view_load_uri)(view, c_uri.as_ptr()) };
+            return;
+        }
+        let Some(load_html) = self.api.webkit_web_view_load_html else {
+            return;
+        };
+        let (html, base_uri) = self.render_internal_page_html(uri);
         let c_html = WebKitApi::cstring(&html);
         let c_base = WebKitApi::cstring(base_uri);
         unsafe { load_html(view, c_html.as_ptr(), c_base.as_ptr()) };
@@ -4617,17 +4917,49 @@ impl EngineState {
         self.load_internal_page_on_active(ZBROWSER_START_PAGE_URI);
     }
 
+    /// Promotes `HumanLightweight` (~6 KB `TOP_FRAME`) to `FullAgent` (216 KB `ALL_FRAMES`) on
+    /// first AI agent automation request so pure human desktop browsing pays zero AI bridge cost.
+    fn ensure_full_agent_bridge(&mut self) {
+        if self.bridge_mode == BridgeInjectionMode::FullAgent {
+            return;
+        }
+        self.bridge_mode = BridgeInjectionMode::FullAgent;
+        let active_script = match self.block_trackers || self.fingerprint_farbling {
+            true => Some(self.shield_script_js.as_str()),
+            false => None,
+        };
+        unsafe {
+            apply_ucm_user_scripts(&self.api, self.user_content, self.bridge_mode, active_script);
+            for tab in &self.tabs {
+                if !tab.ephemeral_ucm.is_null() {
+                    apply_ucm_user_scripts(
+                        &self.api,
+                        tab.ephemeral_ucm,
+                        self.bridge_mode,
+                        active_script,
+                    );
+                }
+            }
+            for crt in self.containers.values() {
+                if !crt.ucm.is_null() {
+                    apply_ucm_user_scripts(&self.api, crt.ucm, self.bridge_mode, active_script);
+                }
+            }
+        }
+    }
+
     /// Opens an internal `zenko://` page cleanly: switches to an existing matching tab if open,
     /// reuses an empty/`zenko://` active tab, or opens a fresh tab so active websites aren't clobbered.
     fn open_internal_page(&mut self, uri: &str) {
         if let Some(existing_idx) = self.tabs.iter().position(|t| {
-            let (u, _) = self.tab_url_and_title(t.view);
+            let (u, _) = self.tab_effective_url_and_title(t);
             u.starts_with(uri)
         }) {
             self.active_idx = existing_idx;
             unsafe {
                 (self.api.gtk_notebook_set_current_page)(self.notebook, existing_idx as c_int);
             }
+            self.wake_tab_if_sleeping(existing_idx);
             self.load_internal_page_on_active(uri);
             self.last_header_key.clear();
             self.sync_active_header();
@@ -4656,6 +4988,9 @@ impl EngineState {
             "window.__zenkoSyncShortcuts && window.__zenkoSyncShortcuts({payload})"
         );
         for tab in &self.tabs {
+            if tab.view.is_null() {
+                continue;
+            }
             let (u, _) = self.tab_url_and_title(tab.view);
             if u.starts_with(ZBROWSER_START_PAGE_URI) {
                 fire_and_forget_js(self.api, tab.view, &expr);
@@ -4728,15 +5063,20 @@ impl EngineState {
             false => None,
         };
         unsafe {
-            apply_ucm_user_scripts(&self.api, self.user_content, active_script);
+            apply_ucm_user_scripts(&self.api, self.user_content, self.bridge_mode, active_script);
             for tab in &self.tabs {
                 if !tab.ephemeral_ucm.is_null() {
-                    apply_ucm_user_scripts(&self.api, tab.ephemeral_ucm, active_script);
+                    apply_ucm_user_scripts(
+                        &self.api,
+                        tab.ephemeral_ucm,
+                        self.bridge_mode,
+                        active_script,
+                    );
                 }
             }
             for crt in self.containers.values() {
                 if !crt.ucm.is_null() {
-                    apply_ucm_user_scripts(&self.api, crt.ucm, active_script);
+                    apply_ucm_user_scripts(&self.api, crt.ucm, self.bridge_mode, active_script);
                 }
             }
         }
@@ -4753,6 +5093,7 @@ impl EngineState {
     }
 
     fn apply_live_theme(&mut self, theme: BrowserThemeColors) {
+        crate::cairo_icons::clear_cairo_icon_cache();
         apply_theme_css_with_font(&self.api, self.chrome.css_provider, &theme, &self.font_preset);
         apply_chrome_icons(
             &self.api,
@@ -4812,13 +5153,15 @@ impl EngineState {
             "(() => {{ const t = {appearance_sync}; if (window.__zenkoApplyAppearance) {{ window.__zenkoApplyAppearance(t); return; }} const r = document.documentElement.style; r.colorScheme = t.scheme; r.setProperty('--bg', t.bg); r.setProperty('--surface', t.surface); r.setProperty('--border', t.border); r.setProperty('--text', t.text); r.setProperty('--muted', t.muted); r.setProperty('--accent', t.accent); if (t.font_ui) r.setProperty('--font-ui', t.font_ui); if (t.font_display) r.setProperty('--font-display', t.font_display); if (t.font_mono) r.setProperty('--font-mono', t.font_mono); if (t.font_tracking) r.setProperty('--font-tracking', t.font_tracking); }})()"
         );
         for tab in &self.tabs {
-            apply_webview_background(&self.api, tab.view, &theme);
-            if self.gui {
-                apply_viewport_corners(self.api, tab.view, true, &theme);
-            }
-            let (u, _) = self.tab_url_and_title(tab.view);
-            if u.starts_with("zenko://") {
-                fire_and_forget_js(self.api, tab.view, &css_expr);
+            if !tab.view.is_null() {
+                apply_webview_background(&self.api, tab.view, &theme);
+                if self.gui {
+                    apply_viewport_corners(self.api, tab.view, true, &theme);
+                }
+                let (u, _) = self.tab_url_and_title(tab.view);
+                if u.starts_with("zenko://") {
+                    fire_and_forget_js(self.api, tab.view, &css_expr);
+                }
             }
             if !tab.ephemeral_ucm.is_null() {
                 unsafe {
@@ -4938,21 +5281,23 @@ impl EngineState {
             return;
         }
         // Brave-style Forgetful Browsing: purge cookies & web storage when last tab for domain closes.
-        let (closing_url, _) = self.tab_url_and_title(self.tabs[idx].view);
+        let (closing_url, _) = self.tab_effective_url_and_title(&self.tabs[idx]);
         if let Some(closing_host) = extract_url_host(&closing_url)
             && is_domain_in_list(&closing_host, &self.forgetful_domains)
         {
             let still_open = self.tabs.iter().enumerate().any(|(i, t)| {
                 i != idx
-                    && extract_url_host(&self.tab_url_and_title(t.view).0)
+                    && extract_url_host(&self.tab_effective_url_and_title(t).0)
                         .is_some_and(|h| h == closing_host)
             });
             if !still_open {
-                fire_and_forget_js(
-                    self.api,
-                    self.tabs[idx].view,
-                    "try{localStorage.clear();sessionStorage.clear();}catch(_){}",
-                );
+                if !self.tabs[idx].view.is_null() {
+                    fire_and_forget_js(
+                        self.api,
+                        self.tabs[idx].view,
+                        "try{localStorage.clear();sessionStorage.clear();}catch(_){}",
+                    );
+                }
                 let cm = match self.tabs[idx].ephemeral_cookie_manager.is_null() {
                     false => self.tabs[idx].ephemeral_cookie_manager,
                     true => self
@@ -4980,11 +5325,15 @@ impl EngineState {
             };
             // Hold a strong ref across `gtk_notebook_remove_page` so `gtk_widget_destroy`
             // never touches an already-freed widget (fixes double-destroy UAF).
-            if let Some(g_ref) = self.api.g_object_ref {
-                let _ = g_ref(page_widget);
-                (self.api.gtk_notebook_remove_page)(self.notebook, idx as c_int);
-                (self.api.gtk_widget_destroy)(page_widget);
-                (self.api.g_object_unref)(page_widget);
+            if !page_widget.is_null() {
+                if let Some(g_ref) = self.api.g_object_ref {
+                    let _ = g_ref(page_widget);
+                    (self.api.gtk_notebook_remove_page)(self.notebook, idx as c_int);
+                    (self.api.gtk_widget_destroy)(page_widget);
+                    (self.api.g_object_unref)(page_widget);
+                } else {
+                    (self.api.gtk_notebook_remove_page)(self.notebook, idx as c_int);
+                }
             } else {
                 (self.api.gtk_notebook_remove_page)(self.notebook, idx as c_int);
             }
@@ -5014,6 +5363,7 @@ impl EngineState {
                     self.active_idx as c_int,
                 );
             }
+            self.wake_tab_if_sleeping(self.active_idx);
         }
     }
 
@@ -5023,15 +5373,12 @@ impl EngineState {
         }
         let mut entries: Vec<SavedSessionTab> = Vec::new();
         for tab in &self.tabs {
-            let (raw_url, raw_title) = self.tab_url_and_title(tab.view);
-            let url = tab.sleeping_url.clone().unwrap_or(raw_url);
+            let (url, title) = self.tab_effective_url_and_title(tab);
             if url.starts_with("http://") || url.starts_with("https://") {
-                let title = if tab.sleeping_url.is_some() && !tab.saved_title.trim().is_empty() {
-                    tab.saved_title.clone()
-                } else {
-                    make_clean_tab_title(&raw_title, &url)
-                };
-                entries.push(SavedSessionTab { url, title });
+                entries.push(SavedSessionTab {
+                    title: make_clean_tab_title(&title, &url),
+                    url,
+                });
             }
         }
         persist_session_tabs_if_allowed(&self.data_dir, &entries, self.private_mode);
@@ -5287,7 +5634,7 @@ impl EngineState {
             return;
         }
         let expr = Zeroizing::new(format!(
-            "window.__zbrowser && window.__zbrowser.autofillCredentials && window.__zbrowser.autofillCredentials({})",
+            "((zb) => zb && zb.autofillCredentials && zb.autofillCredentials({}))(window.__zbrowser || window.__zbrowser_core)",
             payload.as_str()
         ));
         fire_and_forget_js(self.api, view, expr.as_str());
@@ -5688,16 +6035,10 @@ impl EngineState {
         let mut items: Vec<SidebarTabRenderItem> = Vec::with_capacity(self.tabs.len());
         let mut key = format!("{}|{}|", self.active_idx, self.icon_pack);
         for (idx, tab) in self.tabs.iter().enumerate() {
-            let (raw_url, raw_title) = self.tab_url_and_title(tab.view);
-            let is_sleeping = tab.sleeping_url.is_some();
-            let url = tab.sleeping_url.clone().unwrap_or(raw_url);
-            let title = if is_sleeping && !tab.saved_title.trim().is_empty() {
-                tab.saved_title.clone()
-            } else {
-                raw_title
-            };
+            let is_sleeping = tab.sleeping_url.is_some() || tab.view.is_null();
+            let (url, title) = self.tab_effective_url_and_title(tab);
             let clean = make_clean_tab_title(&title, &url);
-            let favicon_surface = match is_sleeping {
+            let favicon_surface = match is_sleeping || tab.view.is_null() {
                 true => ptr::null_mut(),
                 false => self
                     .api
@@ -5705,7 +6046,7 @@ impl EngineState {
                     .map(|f| unsafe { f(tab.view) })
                     .unwrap_or(ptr::null_mut()),
             };
-            let is_playing_audio = match is_sleeping {
+            let is_playing_audio = match is_sleeping || tab.view.is_null() {
                 true => false,
                 false => self
                     .api
@@ -6263,8 +6604,7 @@ impl EngineState {
         let mut snaps: Vec<(String, String, String, String, bool)> =
             Vec::with_capacity(self.tabs.len());
         for (idx, tab) in self.tabs.iter().enumerate() {
-            let (raw_u, title) = self.tab_url_and_title(tab.view);
-            let url = tab.sleeping_url.clone().unwrap_or(raw_u);
+            let (url, title) = self.tab_effective_url_and_title(tab);
             let container_label = find_container_preset(&tab.container_id).label.to_string();
             snaps.push((
                 tab.id.clone(),
@@ -6294,22 +6634,29 @@ impl EngineState {
         tab.muted = !tab.muted;
         let muted = tab.muted;
         let view = tab.view;
-        let expr = format!(
-            "window.__zbrowser && window.__zbrowser.setTabMuted && window.__zbrowser.setTabMuted({muted})"
-        );
-        fire_and_forget_js(self.api, view, &expr);
+        if !view.is_null() {
+            let expr = format!(
+                "((zb) => zb && zb.setTabMuted && zb.setTabMuted({muted}))(window.__zbrowser || window.__zbrowser_core)"
+            );
+            fire_and_forget_js(self.api, view, &expr);
+        }
         self.last_sidebar_key.clear();
         self.sync_sidebar_tabs_ui();
     }
 
+    /// True widget-destroying tab hibernation (GNOME Web / Nyxt pattern): preserves
+    /// `WebKitWebViewSessionState`, title, and URL, terminates the tab's WebProcess, and
+    /// destroys the `WebKitWebView` widget itself (`tab.view = null`) while keeping its
+    /// lightweight `slot_box` placeholder in `GtkNotebook`.
     fn sleep_tab_at_index(&mut self, idx: usize) -> bool {
         let Some(tab) = self.tabs.get(idx) else {
             return false;
         };
-        if tab.sleeping_url.is_some() {
+        if tab.sleeping_url.is_some() || tab.view.is_null() {
             return false;
         }
         let view = tab.view;
+        let has_slot = !tab.slot_box.is_null();
         let (url, raw_title) = self.tab_url_and_title(view);
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return false;
@@ -6330,12 +6677,19 @@ impl EngineState {
             tab_mut.saved_title = clean_title;
             tab_mut.sleeping_url = Some(url);
             tab_mut.last_origin.clear();
+            if has_slot {
+                tab_mut.view = ptr::null_mut();
+            }
         }
-        let blank = WebKitApi::cstring("about:blank");
         unsafe {
-            (self.api.webkit_web_view_load_uri)(view, blank.as_ptr());
             if let Some(term) = self.api.webkit_web_view_terminate_web_process {
                 term(view);
+            }
+            if has_slot {
+                (self.api.gtk_widget_destroy)(view);
+            } else {
+                let blank = WebKitApi::cstring("about:blank");
+                (self.api.webkit_web_view_load_uri)(view, blank.as_ptr());
             }
         }
         true
@@ -6345,7 +6699,7 @@ impl EngineState {
         let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) else {
             return;
         };
-        if self.tabs[idx].sleeping_url.is_some() {
+        if self.tabs[idx].sleeping_url.is_some() || self.tabs[idx].view.is_null() {
             self.wake_tab_if_sleeping(idx);
             return;
         }
@@ -6358,27 +6712,83 @@ impl EngineState {
         update_download_pill(&self.api, &self.chrome, Some("☾ Tab hibernated (RAM freed)"));
     }
 
+    /// Re-instantiates a destroyed `WebKitWebView` inside the tab's `slot_box`, restores its
+    /// saved `WebKitWebViewSessionState` (history + scroll position), and loads its URL.
     fn wake_tab_if_sleeping(&mut self, idx: usize) {
-        let Some(tab) = self.tabs.get_mut(idx) else {
+        let Some((needs_view, has_url, slot_box, ectx, eucm, container_id)) =
+            self.tabs.get_mut(idx).map(|tab| {
+                tab.last_active_at = Instant::now();
+                (
+                    tab.view.is_null(),
+                    tab.sleeping_url.is_some(),
+                    tab.slot_box,
+                    tab.ephemeral_context,
+                    tab.ephemeral_ucm,
+                    tab.container_id.clone(),
+                )
+            })
+        else {
             return;
         };
-        tab.last_active_at = Instant::now();
-        let Some(url) = tab.sleeping_url.take() else {
+        if !needs_view && !has_url {
             return;
+        }
+        let (ctx_for_view, ucm_for_view) = if !ectx.is_null() && !eucm.is_null() {
+            (ectx, eucm)
+        } else if container_id != "default" {
+            self.ensure_container_runtime(&container_id)
+                .map(|(cctx, cucm, _)| (cctx, cucm))
+                .unwrap_or((self.web_context, self.user_content))
+        } else {
+            (self.web_context, self.user_content)
         };
-        let saved_ss = tab.saved_session_state;
-        tab.saved_session_state = ptr::null_mut();
+        let view = if needs_view {
+            let new_view = self.create_and_wire_webview(ctx_for_view, ucm_for_view);
+            unsafe {
+                if !slot_box.is_null()
+                    && let Some(bpack) = self.api.gtk_box_pack_start
+                {
+                    bpack(slot_box, new_view, 1, 1, 0);
+                }
+                (self.api.gtk_widget_show)(new_view);
+            }
+            if let Some(tab) = self.tabs.get_mut(idx) {
+                tab.view = new_view;
+            }
+            new_view
+        } else {
+            self.tabs[idx].view
+        };
+        let (url, saved_ss) = {
+            let tab = &mut self.tabs[idx];
+            let u = tab.sleeping_url.take();
+            let ss = tab.saved_session_state;
+            tab.saved_session_state = ptr::null_mut();
+            (u, ss)
+        };
         unsafe {
             if !saved_ss.is_null() {
                 if let Some(restore) = self.api.webkit_web_view_restore_session_state {
-                    restore(tab.view, saved_ss);
+                    restore(view, saved_ss);
                 }
                 if let Some(unref_ss) = self.api.webkit_web_view_session_state_unref {
                     unref_ss(saved_ss);
                 }
             }
-            let c = WebKitApi::cstring(&url);
-            (self.api.webkit_web_view_load_uri)(tab.view, c.as_ptr());
+            if let Some(ref target) = url {
+                if let Some(orig) = extract_http_origin(target)
+                    && let Some(tab) = self.tabs.get_mut(idx)
+                {
+                    tab.last_origin = orig;
+                }
+                let c = WebKitApi::cstring(target);
+                (self.api.webkit_web_view_load_uri)(view, c.as_ptr());
+            } else if needs_view {
+                self.load_start_page_on_active();
+            }
+        }
+        if idx == self.active_idx {
+            apply_webkit_focus_state(&self.api, self.window, view, true);
         }
         self.last_sidebar_key.clear();
         self.sync_sidebar_tabs_ui();
@@ -6394,7 +6804,7 @@ impl EngineState {
         }
         let mut to_sleep: Vec<usize> = Vec::new();
         for (idx, tab) in self.tabs.iter().enumerate() {
-            if idx == self.active_idx || tab.sleeping_url.is_some() {
+            if idx == self.active_idx || tab.sleeping_url.is_some() || tab.view.is_null() {
                 continue;
             }
             if tab.last_active_at.elapsed().as_secs() < preset.idle_hibernate_secs {
@@ -6447,8 +6857,17 @@ impl EngineState {
                     .unwrap_or(false)
             })
             .count();
-        let hibernated_tabs = self.tabs.iter().filter(|t| t.sleeping_url.is_some()).count();
+        let hibernated_tabs = self
+            .tabs
+            .iter()
+            .filter(|t| t.sleeping_url.is_some() || t.view.is_null())
+            .count();
+        let live_webviews_count = self.tabs.iter().filter(|t| !t.view.is_null()).count();
         let preset = find_memory_saver_preset(&self.memory_saver_mode);
+        let hw_accel_policy = match (self.gui && !self.disable_gpu, self.webgl) {
+            (true, _) | (false, true) => "on_demand",
+            (false, false) => "never",
+        };
         json!({
             "sandbox_enabled": self.webkit_sandbox_active,
             "tls_strict": true,
@@ -6469,11 +6888,16 @@ impl EngineState {
             "agent_allowed_logins_count": agent_allowed_count,
             "idle_hibernation_enabled": preset.idle_hibernate_secs > 0,
             "hibernated_tabs_count": hibernated_tabs,
+            "live_webviews_count": live_webviews_count,
             "memory_saver_mode": preset.id,
+            "memory_saver_kill_threshold": preset.kill_threshold,
             "lazy_session_restore": self.lazy_session_restore,
             "bfcache_enabled": self.gui && self.bfcache_enabled && preset.enable_bfcache,
             "hover_preconnect": self.hover_preconnect,
             "prefetched_dns_count": self.prefetched_dns_hosts.len(),
+            "bridge_mode": self.bridge_mode.as_str(),
+            "native_zenko_scheme": self.native_zenko_scheme,
+            "hw_accel_policy": hw_accel_policy,
         })
     }
 
@@ -6481,8 +6905,7 @@ impl EngineState {
         let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
             return;
         };
-        let (raw_u, _) = self.tab_url_and_title(tab.view);
-        let url = tab.sleeping_url.clone().unwrap_or(raw_u);
+        let (url, _) = self.tab_effective_url_and_title(tab);
         let cid = tab.container_id.clone();
         if url.starts_with("http://") || url.starts_with("https://") {
             self.create_tab_in_container(Some(&url), &cid);
@@ -6563,6 +6986,7 @@ impl EngineState {
                 return None;
             }
             let _ = harden_webkit_context(&self.api, wdm, ctx, &self.downloads_dir);
+            let _ = register_zenko_uri_scheme(&self.api, ctx);
             (self.api.webkit_web_context_set_cache_model)(ctx, WEBKIT_CACHE_MODEL_WEB_BROWSER);
             if let Some(set_fav) = self.api.webkit_web_context_set_favicon_database_directory {
                 let c_fav = WebKitApi::cstring(&fav_dir.to_string_lossy());
@@ -6585,6 +7009,7 @@ impl EngineState {
                 &self.api,
                 self.compiled_filter,
                 ptr::null_mut(),
+                self.bridge_mode,
                 active_shield,
                 &self.theme,
             );
@@ -6653,10 +7078,11 @@ impl EngineState {
                 true => Some(self.shield_script_js.as_str()),
                 false => None,
             };
-            let eucm = create_bridge_ucm(
+            let ucm = create_bridge_ucm(
                 &self.api,
                 self.compiled_filter,
                 ptr::null_mut(),
+                self.bridge_mode,
                 active_shield,
                 &self.theme,
             );
@@ -6669,13 +7095,13 @@ impl EngineState {
                 p_ctx.as_ptr(),
                 ectx,
                 p_ucm.as_ptr(),
-                eucm,
+                ucm,
                 p_set.as_ptr(),
                 self.settings,
                 ptr::null::<c_void>(),
             );
             if view.is_null() {
-                (self.api.g_object_unref)(eucm);
+                (self.api.g_object_unref)(ucm);
                 (self.api.g_object_unref)(ectx);
                 return;
             }
@@ -6698,7 +7124,7 @@ impl EngineState {
 
             self.glance_view = view;
             self.glance_ephemeral_ctx = ectx;
-            self.glance_ephemeral_ucm = eucm;
+            self.glance_ephemeral_ucm = ucm;
             self.glance_url = url.to_string();
         }
         let host = extract_url_host(url).unwrap_or_else(|| url.to_string());
@@ -6756,6 +7182,9 @@ impl EngineState {
         let Some(tab) = self.tabs.get_mut(self.active_idx) else {
             return;
         };
+        if tab.view.is_null() {
+            return;
+        }
         if let Some(origin_url) = tab.reader_origin_url.take() {
             let c = WebKitApi::cstring(&origin_url);
             unsafe { (self.api.webkit_web_view_load_uri)(tab.view, c.as_ptr()) };
@@ -7406,7 +7835,9 @@ impl EngineState {
                 }
                 if let Some(set_muted) = self.api.webkit_web_view_set_is_muted {
                     for tab in &self.tabs {
-                        set_muted(tab.view, 0);
+                        if !tab.view.is_null() {
+                            set_muted(tab.view, 0);
+                        }
                     }
                 }
             }
@@ -7476,6 +7907,9 @@ impl EngineState {
                     false => set_req(self.notebook, self.viewport_width, self.viewport_height),
                 }
                 for tab in &self.tabs {
+                    if tab.view.is_null() {
+                        continue;
+                    }
                     match target_gui {
                         true => set_req(tab.view, 120, 120),
                         false => set_req(tab.view, self.viewport_width, self.viewport_height),
@@ -7547,6 +7981,9 @@ impl EngineState {
             };
             (self.api.webkit_web_context_set_cache_model)(self.web_context, cache_model);
             for tab in &self.tabs {
+                if tab.view.is_null() {
+                    continue;
+                }
                 // Never call `webkit_web_view_set_is_muted(view, 1)` on GUI views: WebKit2GTK 2.52
                 // stalls the GStreamer audio sink clock at t=0.00s when the view is muted at the
                 // WebKit level, causing YouTube/MSE players to throw "Something went wrong".
@@ -7567,7 +8004,9 @@ impl EngineState {
                 queue_draw(self.window);
                 queue_draw(self.notebook);
                 for tab in &self.tabs {
-                    queue_draw(tab.view);
+                    if !tab.view.is_null() {
+                        queue_draw(tab.view);
+                    }
                 }
             }
             if target_gui
@@ -7599,12 +8038,13 @@ impl EngineState {
                     let expr = format!(
                         "window.__zbrowser && window.__zbrowser.configureOverlay && window.__zbrowser.configureOverlay({cfg_json})"
                     );
-                    fire_and_forget_js(self.api, view, &expr);
+                    fire_and_forget_agent_js(self.api, view, &expr, true);
                 } else if !target_gui {
-                    fire_and_forget_js(
+                    fire_and_forget_agent_js(
                         self.api,
                         view,
                         "window.__zbrowser && window.__zbrowser.hideBanner && window.__zbrowser.hideBanner()",
+                        false,
                     );
                 }
             }
@@ -7612,140 +8052,16 @@ impl EngineState {
         true
     }
 
-    fn create_tab(&mut self, initial_url: Option<&str>, isolated: bool) -> usize {
-        let cid = match isolated {
-            true => "ephemeral",
-            false => "default",
-        };
-        self.create_tab_in_container(initial_url, cid)
-    }
-
-    fn create_tab_in_container(&mut self, initial_url: Option<&str>, container_id: &str) -> usize {
-        self.next_tab_seq += 1;
-        let id = format!("wk-tab-{}", self.next_tab_seq);
-        let preset = find_container_preset(container_id);
-        let isolated = preset.ephemeral;
-        let resolved_container = preset.id.to_string();
+    /// Allocates and wires all GTK/WebKit signals on a fresh `WebKitWebView`. Shared between
+    /// initial tab creation and lazy wake-up of widget-destroyed sleeping/deferred tabs.
+    fn create_and_wire_webview(
+        &self,
+        ctx_for_view: *mut c_void,
+        ucm_for_view: *mut c_void,
+    ) -> *mut c_void {
         let p_ctx = WebKitApi::cstring("web-context");
         let p_ucm = WebKitApi::cstring("user-content-manager");
         let p_set = WebKitApi::cstring("settings");
-
-        let (
-            ctx_for_view,
-            ucm_for_view,
-            ephemeral_context,
-            ephemeral_ucm,
-            ephemeral_cookie_manager,
-            is_isolated,
-        ) = if !isolated && resolved_container != "default" {
-            match self.ensure_container_runtime(&resolved_container) {
-                Some((cctx, cucm, _ccm)) => (
-                    cctx,
-                    cucm,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    false,
-                ),
-                None => (
-                    self.web_context,
-                    self.user_content,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    false,
-                ),
-            }
-        } else if isolated
-            && let Some(new_ephem_dm) = self.api.webkit_website_data_manager_new_ephemeral
-        {
-            unsafe {
-                let dm = new_ephem_dm();
-                if !dm.is_null() {
-                    let ecm = (self.api.webkit_website_data_manager_get_cookie_manager)(dm);
-                    if !ecm.is_null() {
-                        if let Some(set_pol) = self.api.webkit_cookie_manager_set_accept_policy {
-                            set_pol(ecm, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
-                        }
-                        if let Some(g_ref) = self.api.g_object_ref {
-                            let _ = g_ref(ecm);
-                        }
-                    }
-                    let ectx = (self.api.webkit_web_context_new_with_website_data_manager)(dm);
-                    if !ectx.is_null() {
-                        let _ = harden_webkit_context(&self.api, dm, ectx, &self.downloads_dir);
-                    }
-                    (self.api.g_object_unref)(dm);
-                    if !ectx.is_null() {
-                        (self.api.webkit_web_context_set_cache_model)(
-                            ectx,
-                            WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER,
-                        );
-                        if let Some(set_fav) =
-                            self.api.webkit_web_context_set_favicon_database_directory
-                        {
-                            set_fav(ectx, ptr::null());
-                        }
-                        let sig_dl = WebKitApi::cstring("download-started");
-                        (self.api.g_signal_connect_data)(
-                            ectx,
-                            sig_dl.as_ptr(),
-                            on_download_started as *const c_void,
-                            ptr::null_mut(),
-                            ptr::null(),
-                            0,
-                        );
-                        let h_filter = match self.gui {
-                            true => ptr::null_mut(),
-                            false => self.headless_asset_filter,
-                        };
-                        let active_shield = match self.block_trackers {
-                            true => Some(self.shield_script_js.as_str()),
-                            false => None,
-                        };
-                        let eucm = create_bridge_ucm(
-                            &self.api,
-                            self.compiled_filter,
-                            h_filter,
-                            active_shield,
-                            &self.theme,
-                        );
-                        (ectx, eucm, ectx, eucm, ecm, true)
-                    } else {
-                        if !ecm.is_null() {
-                            (self.api.g_object_unref)(ecm);
-                        }
-                        (
-                            self.web_context,
-                            self.user_content,
-                            ptr::null_mut(),
-                            ptr::null_mut(),
-                            ptr::null_mut(),
-                            false,
-                        )
-                    }
-                } else {
-                    (
-                        self.web_context,
-                        self.user_content,
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        false,
-                    )
-                }
-            }
-        } else {
-            (
-                self.web_context,
-                self.user_content,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-            )
-        };
-
         let view = unsafe {
             let vtype = (self.api.webkit_web_view_get_type)();
             (self.api.g_object_new)(
@@ -7759,31 +8075,14 @@ impl EngineState {
                 ptr::null::<c_void>(),
             )
         };
-        let lbl_c = WebKitApi::cstring("New Tab");
-        let label = unsafe { (self.api.gtk_label_new)(lbl_c.as_ptr()) };
-        let (slot_box, page_idx) = unsafe {
-            if let Some(set_req) = self.api.gtk_widget_set_size_request {
+        if let Some(set_req) = self.api.gtk_widget_set_size_request {
+            unsafe {
                 match self.gui {
                     true => set_req(view, 120, 120),
                     false => set_req(view, self.viewport_width, self.viewport_height),
                 }
             }
-            let (slot, page_widget) = match (self.api.gtk_box_new, self.api.gtk_box_pack_start) {
-                (Some(bnew), Some(bpack)) => {
-                    let s = bnew(GTK_ORIENTATION_VERTICAL, 0);
-                    bpack(s, view, 1, 1, 0);
-                    (self.api.gtk_widget_show_all)(s);
-                    (s, s)
-                }
-                _ => {
-                    (self.api.gtk_widget_show)(view);
-                    (ptr::null_mut(), view)
-                }
-            };
-            let idx = (self.api.gtk_notebook_append_page)(self.notebook, page_widget, label);
-            (self.api.gtk_notebook_set_current_page)(self.notebook, idx);
-            (slot, idx.max(0) as usize)
-        };
+        }
         apply_webview_background(&self.api, view, &self.theme);
         // Never mute via `webkit_web_view_set_is_muted(view, 1)` (WebKit2GTK 2.52 GStreamer clock bug).
         if let Some(set_muted) = self.api.webkit_web_view_set_is_muted {
@@ -7904,6 +8203,162 @@ impl EngineState {
                 0,
             );
         }
+        view
+    }
+
+    fn create_tab(&mut self, initial_url: Option<&str>, isolated: bool) -> usize {
+        let cid = match isolated {
+            true => "ephemeral",
+            false => "default",
+        };
+        self.create_tab_in_container(initial_url, cid)
+    }
+
+    fn create_tab_in_container(&mut self, initial_url: Option<&str>, container_id: &str) -> usize {
+        self.next_tab_seq += 1;
+        let id = format!("wk-tab-{}", self.next_tab_seq);
+        let preset = find_container_preset(container_id);
+        let isolated = preset.ephemeral;
+        let resolved_container = preset.id.to_string();
+
+        let (
+            ctx_for_view,
+            ucm_for_view,
+            ephemeral_context,
+            ephemeral_ucm,
+            ephemeral_cookie_manager,
+            is_isolated,
+        ) = if !isolated && resolved_container != "default" {
+            match self.ensure_container_runtime(&resolved_container) {
+                Some((cctx, cucm, _ccm)) => (
+                    cctx,
+                    cucm,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    false,
+                ),
+                None => (
+                    self.web_context,
+                    self.user_content,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    false,
+                ),
+            }
+        } else if isolated
+            && let Some(new_ephem_dm) = self.api.webkit_website_data_manager_new_ephemeral
+        {
+            unsafe {
+                let dm = new_ephem_dm();
+                if !dm.is_null() {
+                    let ecm = (self.api.webkit_website_data_manager_get_cookie_manager)(dm);
+                    if !ecm.is_null() {
+                        if let Some(set_pol) = self.api.webkit_cookie_manager_set_accept_policy {
+                            set_pol(ecm, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
+                        }
+                        if let Some(g_ref) = self.api.g_object_ref {
+                            let _ = g_ref(ecm);
+                        }
+                    }
+                    let ectx = (self.api.webkit_web_context_new_with_website_data_manager)(dm);
+                    if !ectx.is_null() {
+                        let _ = harden_webkit_context(&self.api, dm, ectx, &self.downloads_dir);
+                        let _ = register_zenko_uri_scheme(&self.api, ectx);
+                    }
+                    (self.api.g_object_unref)(dm);
+                    if !ectx.is_null() {
+                        (self.api.webkit_web_context_set_cache_model)(
+                            ectx,
+                            WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER,
+                        );
+                        if let Some(set_fav) =
+                            self.api.webkit_web_context_set_favicon_database_directory
+                        {
+                            set_fav(ectx, ptr::null());
+                        }
+                        let sig_dl = WebKitApi::cstring("download-started");
+                        (self.api.g_signal_connect_data)(
+                            ectx,
+                            sig_dl.as_ptr(),
+                            on_download_started as *const c_void,
+                            ptr::null_mut(),
+                            ptr::null(),
+                            0,
+                        );
+                        let h_filter = match self.gui {
+                            true => ptr::null_mut(),
+                            false => self.headless_asset_filter,
+                        };
+                        let active_shield = match self.block_trackers {
+                            true => Some(self.shield_script_js.as_str()),
+                            false => None,
+                        };
+                        let eucm = create_bridge_ucm(
+                            &self.api,
+                            self.compiled_filter,
+                            h_filter,
+                            self.bridge_mode,
+                            active_shield,
+                            &self.theme,
+                        );
+                        (ectx, eucm, ectx, eucm, ecm, true)
+                    } else {
+                        if !ecm.is_null() {
+                            (self.api.g_object_unref)(ecm);
+                        }
+                        (
+                            self.web_context,
+                            self.user_content,
+                            ptr::null_mut(),
+                            ptr::null_mut(),
+                            ptr::null_mut(),
+                            false,
+                        )
+                    }
+                } else {
+                    (
+                        self.web_context,
+                        self.user_content,
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                        ptr::null_mut(),
+                        false,
+                    )
+                }
+            }
+        } else {
+            (
+                self.web_context,
+                self.user_content,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                false,
+            )
+        };
+
+        let view = self.create_and_wire_webview(ctx_for_view, ucm_for_view);
+        let lbl_c = WebKitApi::cstring("New Tab");
+        let label = unsafe { (self.api.gtk_label_new)(lbl_c.as_ptr()) };
+        let (slot_box, page_idx) = unsafe {
+            let (slot, page_widget) = match (self.api.gtk_box_new, self.api.gtk_box_pack_start) {
+                (Some(bnew), Some(bpack)) => {
+                    let s = bnew(GTK_ORIENTATION_VERTICAL, 0);
+                    bpack(s, view, 1, 1, 0);
+                    (self.api.gtk_widget_show_all)(s);
+                    (s, s)
+                }
+                _ => {
+                    (self.api.gtk_widget_show)(view);
+                    (ptr::null_mut(), view)
+                }
+            };
+            let idx = (self.api.gtk_notebook_append_page)(self.notebook, page_widget, label);
+            (self.api.gtk_notebook_set_current_page)(self.notebook, idx);
+            (slot, idx.max(0) as usize)
+        };
         let initial_origin = initial_url
             .and_then(extract_http_origin)
             .unwrap_or_default();
@@ -7929,6 +8384,9 @@ impl EngineState {
             last_origin: initial_origin,
             last_tab_label: String::new(),
             last_active_at: Instant::now(),
+            crash_count: 0,
+            last_crash_url: String::new(),
+            last_crash_reason: String::new(),
         });
         self.active_idx = page_idx.min(self.tabs.len().saturating_sub(1));
         self.sync_tab_bar_visibility();
@@ -7937,10 +8395,47 @@ impl EngineState {
         self.active_idx
     }
 
-    /// Creates a lazy-restored deferred background tab (`0 MB` WebProcess until clicked):
-    /// registers the sidebar entry with its saved URL & title while leaving the underlying
-    /// `WebKitWebView` unloaded (`sleeping_url = Some(url)`) and keeping `active_idx` unchanged.
+    /// Creates a true zero-WebView lazy-restored background tab (`0 KB` WebKitWebView & `0 MB`
+    /// WebProcess until clicked): appends only an empty `GtkBox` slot to `GtkNotebook` and sets
+    /// `view = ptr::null_mut()`. Clicking or switching to the tab materializes the `WebKitWebView`
+    /// lazily via `wake_tab_if_sleeping`.
     fn create_deferred_tab(&mut self, url: &str, title: &str) -> usize {
+        if let Some(bnew) = self.api.gtk_box_new {
+            self.next_tab_seq += 1;
+            let id = format!("wk-tab-{}", self.next_tab_seq);
+            let clean_title = make_clean_tab_title(title, url);
+            let lbl_c = WebKitApi::cstring(&clean_title);
+            let slot_box = unsafe {
+                let s = bnew(GTK_ORIENTATION_VERTICAL, 0);
+                (self.api.gtk_widget_show)(s);
+                let label = (self.api.gtk_label_new)(lbl_c.as_ptr());
+                let _ = (self.api.gtk_notebook_append_page)(self.notebook, s, label);
+                s
+            };
+            self.tabs.push(TabEntry {
+                id,
+                slot_box,
+                view: ptr::null_mut(),
+                isolated: false,
+                container_id: "default".to_string(),
+                muted: false,
+                sleeping_url: Some(url.to_string()),
+                saved_title: clean_title.clone(),
+                saved_session_state: ptr::null_mut(),
+                reader_origin_url: None,
+                last_sanitized_uri: String::new(),
+                ephemeral_context: ptr::null_mut(),
+                ephemeral_ucm: ptr::null_mut(),
+                ephemeral_cookie_manager: ptr::null_mut(),
+                last_origin: String::new(),
+                last_tab_label: clean_title,
+                last_active_at: Instant::now(),
+                crash_count: 0,
+                last_crash_url: String::new(),
+                last_crash_reason: String::new(),
+            });
+            return self.tabs.len().saturating_sub(1);
+        }
         let prev_active = self.active_idx;
         let idx = self.create_tab_in_container(None, "default");
         if let Some(tab) = self.tabs.get_mut(idx) {
@@ -7962,6 +8457,7 @@ impl EngineState {
             .get(self.active_idx)
             .or_else(|| self.tabs.first())
             .map(|t| t.view)
+            .filter(|v| !v.is_null())
     }
 
     fn active_cookie_manager(&self) -> *mut c_void {
@@ -7985,6 +8481,9 @@ impl EngineState {
     }
 
     fn tab_url_and_title(&self, view: *mut c_void) -> (String, String) {
+        if view.is_null() {
+            return ("about:blank".into(), String::new());
+        }
         let url = unsafe { WebKitApi::cstr_to_string((self.api.webkit_web_view_get_uri)(view)) };
         let title =
             unsafe { WebKitApi::cstr_to_string((self.api.webkit_web_view_get_title)(view)) };
@@ -7997,17 +8496,32 @@ impl EngineState {
         )
     }
 
+    /// Returns the effective `(url, title)` for both live tabs and widget-destroyed sleeping tabs.
+    fn tab_effective_url_and_title(&self, tab: &TabEntry) -> (String, String) {
+        if let Some(ref sleeping) = tab.sleeping_url {
+            let title = match tab.saved_title.trim().is_empty() {
+                true => make_clean_tab_title("", sleeping),
+                false => tab.saved_title.clone(),
+            };
+            return (sleeping.clone(), title);
+        }
+        self.tab_url_and_title(tab.view)
+    }
+
     fn list_tabs(&self) -> Vec<SidecarTab> {
         self.tabs
             .iter()
             .enumerate()
             .map(|(idx, tab)| {
-                let (url, title) = self.tab_url_and_title(tab.view);
-                let playing_audio = self
-                    .api
-                    .webkit_web_view_is_playing_audio
-                    .map(|f| unsafe { f(tab.view) != 0 })
-                    .unwrap_or(false);
+                let (url, title) = self.tab_effective_url_and_title(tab);
+                let playing_audio = match tab.view.is_null() {
+                    true => false,
+                    false => self
+                        .api
+                        .webkit_web_view_is_playing_audio
+                        .map(|f| unsafe { f(tab.view) != 0 })
+                        .unwrap_or(false),
+                };
                 SidecarTab {
                     id: tab.id.clone(),
                     index: idx,
@@ -8468,15 +8982,21 @@ extern "C" fn on_eval_finished(
             .and_then(Value::as_bool)
             == Some(true)
     {
-        eval_async_js_inner(ctx.api, ctx.req_id, source_obj, &ctx.expr, true);
+        eval_async_js_inner(ctx.api, ctx.req_id, source_obj, &ctx.expr, true, true);
         return;
     }
 
     send_response(RpcResponse::ok(ctx.req_id, out_val));
 }
 
-fn eval_async_js(api: WebKitApi, req_id: u64, view: *mut c_void, expr: &str) {
-    eval_async_js_inner(api, req_id, view, expr, false);
+fn eval_async_js(
+    api: WebKitApi,
+    req_id: u64,
+    view: *mut c_void,
+    expr: &str,
+    require_bridge: bool,
+) {
+    eval_async_js_inner(api, req_id, view, expr, require_bridge, false);
 }
 
 fn eval_async_js_inner(
@@ -8484,13 +9004,15 @@ fn eval_async_js_inner(
     req_id: u64,
     view: *mut c_void,
     expr: &str,
+    require_bridge: bool,
     embed_bridge: bool,
 ) {
-    let wrapped = match embed_bridge {
-        false => format!(
+    let wrapped = match (require_bridge, embed_bridge) {
+        (false, _) => format!("return await (\n{expr}\n);"),
+        (true, false) => format!(
             "if (!window.__zbrowser || window.__zbrowser.__v !== {ZBROWSER_BRIDGE_VERSION}) return {{ __zb_need_bridge: true }};\nreturn await (\n{expr}\n);"
         ),
-        true => format!(
+        (true, true) => format!(
             "if (!window.__zbrowser || window.__zbrowser.__v !== {ZBROWSER_BRIDGE_VERSION}) {{\n{ZBROWSER_BRIDGE_JS}\n}}\nreturn await (\n{expr}\n);"
         ),
     };
@@ -8499,7 +9021,7 @@ fn eval_async_js_inner(
         api,
         req_id,
         expr: expr.to_string(),
-        injected_bridge: embed_bridge,
+        injected_bridge: embed_bridge || !require_bridge,
     });
     unsafe {
         (api.webkit_web_view_call_async_javascript_function)(
@@ -8748,7 +9270,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 (idx < state.tabs.len()).then_some(idx)
             } else {
                 state.tabs.iter().enumerate().find_map(|(i, t)| {
-                    let (u, _) = state.tab_url_and_title(t.view);
+                    let (u, _) = state.tab_effective_url_and_title(t);
                     (t.id == tab_ref || u.contains(tab_ref)).then_some(i)
                 })
             };
@@ -8758,6 +9280,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                     unsafe {
                         (state.api.gtk_notebook_set_current_page)(state.notebook, idx as c_int);
                     }
+                    state.wake_tab_if_sleeping(idx);
                     state.sync_active_header();
                     if let Some(view) = state.active_view() {
                         apply_webkit_focus_state(&state.api, state.window, view, true);
@@ -8793,10 +9316,12 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 return;
             };
             if state.tabs.len() <= 1 {
-                let view = state.tabs[0].view;
-                state.tabs[0].last_origin.clear();
-                let blank = WebKitApi::cstring("about:blank");
-                unsafe { (state.api.webkit_web_view_load_uri)(view, blank.as_ptr()) };
+                state.wake_tab_if_sleeping(0);
+                if let Some(view) = state.active_view() {
+                    state.tabs[0].last_origin.clear();
+                    let blank = WebKitApi::cstring("about:blank");
+                    unsafe { (state.api.webkit_web_view_load_uri)(view, blank.as_ptr()) };
+                }
                 state.clear_web_caches();
                 state.sync_active_header();
                 send_response(RpcResponse::ok(id, json!({ "tabs": state.list_tabs() })));
@@ -8951,11 +9476,15 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                     set_req(state.window, -1, -1);
                     set_req(state.notebook, -1, -1);
                     for tab in &state.tabs {
-                        set_req(tab.view, -1, -1);
+                        if !tab.view.is_null() {
+                            set_req(tab.view, -1, -1);
+                        }
                     }
                     set_req(state.notebook, state.viewport_width, state.viewport_height);
                     for tab in &state.tabs {
-                        set_req(tab.view, state.viewport_width, state.viewport_height);
+                        if !tab.view.is_null() {
+                            set_req(tab.view, state.viewport_width, state.viewport_height);
+                        }
                     }
                     if !state.gui {
                         set_req(state.window, state.viewport_width, state.viewport_height);
@@ -9050,6 +9579,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
         }
         "set_overlay" => {
             if let Ok(cfg_json) = serde_json::to_string(&params) {
+                state.ensure_full_agent_bridge();
                 state.overlay_config_json = Some(cfg_json.clone());
                 if state.gui
                     && let Some(view) = state.active_view()
@@ -9057,7 +9587,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                     let expr = format!(
                         "window.__zbrowser && window.__zbrowser.configureOverlay && window.__zbrowser.configureOverlay({cfg_json})"
                     );
-                    fire_and_forget_js(state.api, view, &expr);
+                    fire_and_forget_agent_js(state.api, view, &expr, true);
                 }
                 send_response(RpcResponse::ok(id, json!({ "ok": true })));
             } else {
@@ -9085,7 +9615,11 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 send_response(RpcResponse::err(id, "no active WebKit view"));
                 return;
             };
-            eval_async_js(state.api, id, view, expr);
+            let needs_agent_bridge = expr_requires_full_agent_bridge(expr);
+            if needs_agent_bridge {
+                state.ensure_full_agent_bridge();
+            }
+            eval_async_js(state.api, id, view, expr, needs_agent_bridge);
         }
         "mouse_move" => {
             let x = params.get("x").and_then(Value::as_f64).unwrap_or(0.0);
@@ -9191,7 +9725,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                             ));
                         } else {
                             let js = build_key_dispatch_js("Enter", ctx.modifiers);
-                            eval_async_js(ctx.api, ctx.req_id, ctx.view, &js);
+                            eval_async_js(ctx.api, ctx.req_id, ctx.view, &js, false);
                         }
                         G_SOURCE_REMOVE
                     }
@@ -9225,7 +9759,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 }
             } else {
                 let js = build_key_dispatch_js(key, modifiers);
-                eval_async_js(state.api, id, view, &js);
+                eval_async_js(state.api, id, view, &js, false);
             }
         }
         "pending_dialog" => {
@@ -9251,12 +9785,13 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                         Some(s) => serde_json::to_string(s).unwrap_or_else(|_| "null".into()),
                         None => "null".into(),
                     };
-                    fire_and_forget_js(
+                    fire_and_forget_agent_js(
                         state.api,
                         view,
                         &format!(
                             "window.__zbrowser && window.__zbrowser.configureDialog && window.__zbrowser.configureDialog({accept}, {pt})"
                         ),
+                        false,
                     );
                 }
                 send_response(RpcResponse::ok(
@@ -9430,19 +9965,26 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
             };
             let suspended = match target_idx {
                 Some(idx) if idx != state.active_idx => {
-                    let view = state.tabs[idx].view;
-                    state.tabs[idx].last_origin.clear();
-                    let blank = WebKitApi::cstring("about:blank");
-                    unsafe {
-                        (state.api.webkit_web_view_load_uri)(view, blank.as_ptr());
-                        // Terminate the suspended background tab's `WebKitWebProcess` immediately so
-                        // 100% of its JS/DOM/image RAM returns to the OS (`reason == 2` skips auto-reload).
-                        if let Some(term_fn) = state.api.webkit_web_view_terminate_web_process {
-                            term_fn(view);
+                    if state.sleep_tab_at_index(idx) {
+                        state.clear_web_caches();
+                        state.last_sidebar_key.clear();
+                        state.sync_sidebar_tabs_ui();
+                        true
+                    } else if !state.tabs[idx].view.is_null() {
+                        let view = state.tabs[idx].view;
+                        state.tabs[idx].last_origin.clear();
+                        let blank = WebKitApi::cstring("about:blank");
+                        unsafe {
+                            (state.api.webkit_web_view_load_uri)(view, blank.as_ptr());
+                            if let Some(term_fn) = state.api.webkit_web_view_terminate_web_process {
+                                term_fn(view);
+                            }
                         }
+                        state.clear_web_caches();
+                        true
+                    } else {
+                        true
                     }
-                    state.clear_web_caches();
-                    true
                 }
                 _ => false,
             };
@@ -9451,10 +9993,13 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
         "trim_memory" => {
             let before = measure_self_tree_pss_mb();
             for tab in &state.tabs {
+                if tab.view.is_null() {
+                    continue;
+                }
                 fire_and_forget_js(
                     state.api,
                     tab.view,
-                    "window.__zbrowser && window.__zbrowser.trimMediaAndCaches && window.__zbrowser.trimMediaAndCaches()",
+                    "((zb) => zb && zb.trimMediaAndCaches && zb.trimMediaAndCaches())(window.__zbrowser || window.__zbrowser_core)",
                 );
             }
             state.clear_web_caches();
@@ -9526,10 +10071,11 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
         "detach" => {
             state.overlay_config_json = None;
             if let Some(view) = state.active_view() {
-                fire_and_forget_js(
+                fire_and_forget_agent_js(
                     state.api,
                     view,
                     "if (window.__zbrowser) { window.__zbrowser.configureOverlay && window.__zbrowser.configureOverlay({active:false}); window.__zbrowser.hideBanner && window.__zbrowser.hideBanner(); }",
+                    false,
                 );
             }
             send_response(RpcResponse::ok(id, json!({ "detached": true })));
@@ -9539,10 +10085,11 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
             if state.standalone && crate::ipc::is_socket_request_id(id) && !force {
                 state.overlay_config_json = None;
                 if let Some(view) = state.active_view() {
-                    fire_and_forget_js(
+                    fire_and_forget_agent_js(
                         state.api,
                         view,
                         "if (window.__zbrowser) { window.__zbrowser.configureOverlay && window.__zbrowser.configureOverlay({active:false}); window.__zbrowser.hideBanner && window.__zbrowser.hideBanner(); }",
+                        false,
                     );
                 }
                 send_response(RpcResponse::ok(
@@ -9578,13 +10125,14 @@ fn apply_webkit_memory_pressure_diet(api: &WebKitApi, gui: bool, memory_saver_mo
         unsafe {
             let mps = new_fn();
             if !mps.is_null() {
-                let (limit_mb, conservative, strict, poll_secs) = match gui {
+                let (limit_mb, conservative, strict, kill, poll_secs) = match gui {
                     true => {
                         let preset = find_memory_saver_preset(memory_saver_mode);
                         (
                             preset.webkit_ram_limit_mb,
                             preset.conservative_threshold,
                             preset.strict_threshold,
+                            preset.kill_threshold,
                             preset.poll_secs,
                         )
                     }
@@ -9592,11 +10140,13 @@ fn apply_webkit_memory_pressure_diet(api: &WebKitApi, gui: bool, memory_saver_mo
                         ZBROWSER_WEBKIT_RAM_LIMIT_MB,
                         ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
                         ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
+                        0.0,
                         ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
                     ),
                 };
                 set_limit(mps, limit_mb);
-                // WebKit asserts `conservative < strict` (default strict is 0.50), so raise strict FIRST!
+                // WebKit asserts `conservative < strict` and `kill == 0.0 || kill > strict`,
+                // so configure strict -> conservative -> kill in order.
                 if let Some(set_strict) = api.webkit_memory_pressure_settings_set_strict_threshold {
                     set_strict(mps, strict);
                 }
@@ -9606,7 +10156,7 @@ fn apply_webkit_memory_pressure_diet(api: &WebKitApi, gui: bool, memory_saver_mo
                     set_cons(mps, conservative);
                 }
                 if let Some(set_kill) = api.webkit_memory_pressure_settings_set_kill_threshold {
-                    set_kill(mps, 0.0);
+                    set_kill(mps, kill);
                 }
                 if let Some(set_poll) = api.webkit_memory_pressure_settings_set_poll_interval {
                     set_poll(mps, poll_secs);
@@ -9843,6 +10393,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         farble_seed,
         initial_shield,
         webkit_sandbox_active,
+        initial_bridge_mode,
+        native_zenko_scheme,
     ) = unsafe {
         apply_webkit_memory_pressure_diet(&api, cfg.gui, &cfg.memory_saver_mode);
         let wdm = (api.webkit_website_data_manager_new)(
@@ -9876,6 +10428,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         }
         let web_context = (api.webkit_web_context_new_with_website_data_manager)(wdm);
         let webkit_sandbox_active = harden_webkit_context(&api, wdm, web_context, &cfg.downloads_dir);
+        let native_zenko_scheme = register_zenko_uri_scheme(&api, web_context);
         // Use full `WEB_BROWSER` cache model in GUI mode so MSE/media subresources stay stable
         // during long playback; keep zero-BFCache `DOCUMENT_VIEWER` in headless mode for low RAM.
         let initial_cache_model = match cfg.gui {
@@ -9916,8 +10469,18 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             true => Some(initial_shield.shield_script_js.as_str()),
             false => None,
         };
-        let user_content =
-            create_bridge_ucm(&api, ptr::null_mut(), ptr::null_mut(), initial_script, &cfg.theme);
+        let initial_bridge_mode = match cfg.gui && cfg.standalone {
+            true => BridgeInjectionMode::HumanLightweight,
+            false => BridgeInjectionMode::FullAgent,
+        };
+        let user_content = create_bridge_ucm(
+            &api,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            initial_bridge_mode,
+            initial_script,
+            &cfg.theme,
+        );
         let (filter_store, filter_store_dir, filter_store_ephemeral) =
             create_filter_store(&api, &cfg.profile_dir);
 
@@ -9998,6 +10561,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             farble_seed,
             initial_shield,
             webkit_sandbox_active,
+            initial_bridge_mode,
+            native_zenko_scheme,
         )
     };
 
@@ -10062,7 +10627,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         no_focus_steal: cfg.no_focus_steal,
         viewport_width: cfg.width.max(320),
         viewport_height: cfg.height.max(320),
-        web_process_crash_count: 0,
+        bridge_mode: initial_bridge_mode,
+        native_zenko_scheme,
         profile_dir: cfg.profile_dir.clone(),
         data_dir: cfg.data_dir,
         downloads_dir: cfg.downloads_dir,
@@ -10310,6 +10876,11 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
                     }
                 }
                 for tab in st.tabs.drain(..) {
+                    if !tab.saved_session_state.is_null()
+                        && let Some(unref_ss) = st.api.webkit_web_view_session_state_unref
+                    {
+                        unref_ss(tab.saved_session_state);
+                    }
                     if !tab.ephemeral_ucm.is_null() {
                         (st.api.g_object_unref)(tab.ephemeral_ucm);
                     }
@@ -10320,6 +10891,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
                         (st.api.g_object_unref)(tab.ephemeral_context);
                     }
                 }
+                crate::cairo_icons::clear_cairo_icon_cache();
                 if !st.glance_ephemeral_ucm.is_null() {
                     (st.api.g_object_unref)(st.glance_ephemeral_ucm);
                 }
@@ -10374,6 +10946,24 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         }
     });
     Ok(())
+}
+
+/// Returns `true` when an `eval_bridge` expression references the full AI agent runtime
+/// (`__zbrowser`) rather than only the lightweight human core (`__zbrowser_core`).
+fn expr_requires_full_agent_bridge(expr: &str) -> bool {
+    let bytes = expr.as_bytes();
+    let needle = b"__zbrowser";
+    let mut i = 0usize;
+    while i + needle.len() <= bytes.len() {
+        if &bytes[i..i + needle.len()] == needle {
+            let next = bytes.get(i + needle.len()).copied();
+            if next != Some(b'_') {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Validates that a hover-intent speculative preconnect host is a safe public DNS hostname
@@ -10582,10 +11172,30 @@ mod tests {
         assert!(is_trusted_internal_uri("zenko://home"));
         assert!(is_trusted_internal_uri("zenko://bookmarks"));
         assert!(is_trusted_internal_uri("zenko://settings"));
+        assert!(is_trusted_internal_uri("zenko://crash"));
+        assert!(is_trusted_internal_uri("zenko://crash?tab=wk-tab-2"));
         assert!(is_trusted_internal_uri("zenko://devtools"));
         assert!(!is_trusted_internal_uri("https://example.com/zenko://settings"));
         assert!(!is_trusted_internal_uri("http://localhost:3000/"));
         assert!(!is_trusted_internal_uri("about:blank"));
+
+        assert_eq!(parse_zenko_scheme_host("zenko://settings"), "settings");
+        assert_eq!(parse_zenko_scheme_host("zenko://crash?tab=wk-tab-3"), "crash");
+        assert_eq!(parse_zenko_scheme_host("zenko://home/#top"), "home");
+        assert_eq!(
+            parse_zenko_query_param("zenko://crash?tab=wk-tab-3&x=1", "tab"),
+            Some("wk-tab-3")
+        );
+        assert_eq!(parse_zenko_query_param("zenko://crash", "tab"), None);
+        assert_eq!(
+            BridgeInjectionMode::HumanLightweight.as_str(),
+            "human_lightweight"
+        );
+        assert_eq!(BridgeInjectionMode::FullAgent.as_str(), "full_agent");
+        assert!(expr_requires_full_agent_bridge("window.__zbrowser.info()"));
+        assert!(expr_requires_full_agent_bridge("window.__zbrowser"));
+        assert!(!expr_requires_full_agent_bridge("window.__zbrowser_core.setTabMuted(true)"));
+        assert!(!expr_requires_full_agent_bridge("document.title"));
     }
 
     #[test]

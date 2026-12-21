@@ -756,6 +756,8 @@ pub struct MemorySaverPreset {
     pub conservative_threshold: f64,
     /// Strict WebKit GC/cache purge threshold (`> conservative_threshold`).
     pub strict_threshold: f64,
+    /// Runaway-tab OOM kill threshold multiplier (`0.0` disables; `> 1.0` terminates only the leaking tab).
+    pub kill_threshold: f64,
     /// WebKit memory pressure poll cadence in seconds.
     pub poll_secs: f64,
     /// Whether desktop GUI Back/Forward Cache (BFCache) is enabled under this preset.
@@ -766,24 +768,26 @@ pub const ZBROWSER_MEMORY_SAVER_PRESETS: &[MemorySaverPreset] = &[
     MemorySaverPreset {
         id: "balanced",
         label: "Balanced (Recommended)",
-        note: "Sleeps idle background tabs after 10 min (>2 tabs), 1 GB WebKit pressure cap, instant BFCache",
+        note: "Sleeps idle background tabs after 10 min (>2 tabs), 1 GB WebKit pressure cap, 2 GB runaway-tab guard, instant BFCache",
         idle_hibernate_secs: 600,
         idle_min_tabs: 2,
         webkit_ram_limit_mb: 1024,
         conservative_threshold: 0.72,
         strict_threshold: 0.88,
+        kill_threshold: 2.0,
         poll_secs: 8.0,
         enable_bfcache: true,
     },
     MemorySaverPreset {
         id: "maximum",
         label: "Maximum RAM Saver",
-        note: "Sleeps idle background tabs after 3 min (>1 tab), tight 512 MB WebKit pressure cap, minimal cache",
+        note: "Sleeps idle background tabs after 3 min (>1 tab), tight 512 MB cap, 900 MB runaway-tab guard, minimal cache",
         idle_hibernate_secs: 180,
         idle_min_tabs: 1,
         webkit_ram_limit_mb: 512,
         conservative_threshold: 0.60,
         strict_threshold: 0.80,
+        kill_threshold: 1.75,
         poll_secs: 4.0,
         enable_bfcache: false,
     },
@@ -796,6 +800,7 @@ pub const ZBROWSER_MEMORY_SAVER_PRESETS: &[MemorySaverPreset] = &[
         webkit_ram_limit_mb: 2560,
         conservative_threshold: 0.82,
         strict_threshold: 0.94,
+        kill_threshold: 0.0,
         poll_secs: 15.0,
         enable_bfcache: true,
     },
@@ -820,6 +825,7 @@ mod tests {
             assert!(preset.conservative_threshold > 0.0 && preset.conservative_threshold < 1.0);
             assert!(preset.strict_threshold > preset.conservative_threshold);
             assert!(preset.strict_threshold < 1.0);
+            assert!(preset.kill_threshold == 0.0 || preset.kill_threshold > preset.strict_threshold);
             assert!(preset.poll_secs >= 1.0);
         }
         assert_eq!(find_memory_saver_preset("balanced").id, "balanced");

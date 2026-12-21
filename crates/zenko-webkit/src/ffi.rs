@@ -64,6 +64,7 @@ pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER: c_int = 2;
 pub const WEBKIT_LOAD_COMMITTED: c_int = 2;
 pub const WEBKIT_LOAD_FINISHED: c_int = 3;
 pub const WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES: c_int = 0;
+pub const WEBKIT_USER_CONTENT_INJECT_TOP_FRAME: c_int = 1;
 pub const WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START: c_int = 0;
 pub const WEBKIT_USER_STYLE_LEVEL_USER: c_int = 0;
 pub const WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE: c_int = 1;
@@ -254,9 +255,11 @@ pub struct WebKitApi {
     pub g_list_free: Option<unsafe extern "C" fn(*mut GList)>,
     pub g_list_free_full: Option<unsafe extern "C" fn(*mut GList, *const c_void)>,
 
-    // GIO (GSimpleAction for unified WebKit context-menu Inspect Element)
+    // GIO (GSimpleAction + GMemoryInputStream for native custom `zenko://` URI scheme)
     pub g_simple_action_new:
         Option<unsafe extern "C" fn(*const c_char, *const c_void) -> *mut c_void>,
+    pub g_memory_input_stream_new_from_bytes:
+        Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
 
     // GObject
     pub g_object_ref: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
@@ -484,6 +487,7 @@ pub struct WebKitApi {
     // Cairo (PNG snapshots + in-memory PDF export)
     pub cairo_surface_write_to_png_stream:
         unsafe extern "C" fn(*mut c_void, CairoWriteFunc, *mut c_void) -> c_int,
+    pub cairo_surface_reference: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub cairo_surface_destroy: unsafe extern "C" fn(*mut c_void),
     pub cairo_surface_finish: Option<unsafe extern "C" fn(*mut c_void)>,
     pub cairo_surface_flush: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -828,6 +832,27 @@ pub struct WebKitApi {
     pub webkit_web_view_restore_session_state:
         Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub webkit_web_view_session_state_unref: Option<unsafe extern "C" fn(*mut c_void)>,
+
+    // Optional WebKit2GTK native custom URI scheme (`zenko://`) + SecurityManager isolation
+    pub webkit_web_context_register_uri_scheme: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            *const c_char,
+            *const c_void,
+            *mut c_void,
+            *const c_void,
+        ),
+    >,
+    pub webkit_web_context_get_security_manager:
+        Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub webkit_security_manager_register_uri_scheme_as_secure:
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub webkit_security_manager_register_uri_scheme_as_local:
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub webkit_uri_scheme_request_get_uri:
+        Option<unsafe extern "C" fn(*mut c_void) -> *const c_char>,
+    pub webkit_uri_scheme_request_finish:
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void, i64, *const c_char)>,
 }
 
 unsafe fn load_opt_sym<T: Copy>(handle: *mut c_void, sym: &str) -> Option<T> {
@@ -895,6 +920,8 @@ impl WebKitApi {
                 g_list_free_full: load_opt_sym(glib, "g_list_free_full"),
 
                 g_simple_action_new: gio.and_then(|h| load_opt_sym(h, "g_simple_action_new")),
+                g_memory_input_stream_new_from_bytes: gio
+                    .and_then(|h| load_opt_sym(h, "g_memory_input_stream_new_from_bytes")),
 
                 g_object_ref: load_opt_sym(gobj, "g_object_ref"),
                 g_object_ref_sink: load_sym(gobj, "g_object_ref_sink")?,
@@ -1142,6 +1169,7 @@ impl WebKitApi {
                     cairo,
                     "cairo_surface_write_to_png_stream",
                 )?,
+                cairo_surface_reference: load_opt_sym(cairo, "cairo_surface_reference"),
                 cairo_surface_destroy: load_sym(cairo, "cairo_surface_destroy")?,
                 cairo_surface_finish: load_opt_sym(cairo, "cairo_surface_finish"),
                 cairo_surface_flush: load_opt_sym(cairo, "cairo_surface_flush"),
@@ -1622,6 +1650,30 @@ impl WebKitApi {
                 webkit_web_view_session_state_unref: load_opt_sym(
                     wk,
                     "webkit_web_view_session_state_unref",
+                ),
+                webkit_web_context_register_uri_scheme: load_opt_sym(
+                    wk,
+                    "webkit_web_context_register_uri_scheme",
+                ),
+                webkit_web_context_get_security_manager: load_opt_sym(
+                    wk,
+                    "webkit_web_context_get_security_manager",
+                ),
+                webkit_security_manager_register_uri_scheme_as_secure: load_opt_sym(
+                    wk,
+                    "webkit_security_manager_register_uri_scheme_as_secure",
+                ),
+                webkit_security_manager_register_uri_scheme_as_local: load_opt_sym(
+                    wk,
+                    "webkit_security_manager_register_uri_scheme_as_local",
+                ),
+                webkit_uri_scheme_request_get_uri: load_opt_sym(
+                    wk,
+                    "webkit_uri_scheme_request_get_uri",
+                ),
+                webkit_uri_scheme_request_finish: load_opt_sym(
+                    wk,
+                    "webkit_uri_scheme_request_finish",
                 ),
             })
         }
