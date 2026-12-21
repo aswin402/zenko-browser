@@ -2,6 +2,13 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.10] - 2026-12-21
+
+### Fixed
+- **Unified Themed Inspect Element & DevTools (`F12`, `Ctrl+Shift+I`, Right-Click → Inspect Element) ([ffi.rs](crates/zenko-webkit/src/ffi.rs), [devtools.rs](crates/zenko-webkit/src/devtools.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):** Disabled WebKit2GTK's legacy unthemed Safari C++ Inspector (`enable_developer_extras = false`), removed the duplicate raw-inspector button inside DevTools, intercepted WebKit's `context-menu` signal to replace stock Inspect Element with our unified 60/30/10 **Zenko DevTools** jumped directly to the exact clicked DOM element (`document.elementFromPoint` → auto-expand ancestors, highlight, scroll into view, and display Box Model & Computed Styles), and filtered `__zbrowser_frame_corners` out of the DOM tree.
+- **Smooth DevTools Pane Resizing ([chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):** Enabled `shrink = 1` on both `GtkPaned` children (`notebook` and `devtools_pane_box`) and lowered GUI-mode `WebKitWebView` minimum size requests (`120×120` on tabs, `140×110` on DevTools) so the DevTools split handle drags freely across the full viewport height (Dock Bottom) and width (Dock Right).
+- **Hairline 1px DevTools Separator with 6px Wide-Handle Grab Target ([ffi.rs](crates/zenko-webkit/src/ffi.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs)):** Enabled `gtk_paned_set_wide_handle(paned, 1)` and replaced the heavy stacked `3px + 1px` DevTools top border with a subtle `1px` centered `linear-gradient` hairline (`alpha(border, 0.65)` idle, `alpha(accent, 0.72)` on hover/drag) inside a `6px` drag handle so it looks whisper-thin while resizing effortlessly.
+
 ## [0.1.9] - 2026-12-21
 
 ### Fixed

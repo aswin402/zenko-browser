@@ -433,6 +433,7 @@ pub const ZBROWSER_APP_ID: &str = "zenko-browser";
 pub const ZBROWSER_APP_NAME: &str = "Zenko Browser";
 pub const ZBROWSER_GLIB_SO_CANDIDATES: &[&str] = &["libglib-2.0.so.0", "libglib-2.0.so"];
 pub const ZBROWSER_GOBJECT_SO_CANDIDATES: &[&str] = &["libgobject-2.0.so.0", "libgobject-2.0.so"];
+pub const ZBROWSER_GIO_SO_CANDIDATES: &[&str] = &["libgio-2.0.so.0", "libgio-2.0.so"];
 pub const ZBROWSER_CAIRO_SO_CANDIDATES: &[&str] = &["libcairo.so.2", "libcairo.so"];
 pub const ZBROWSER_DEFAULT_PROFILE: &str = "default";
 pub const ZBROWSER_PROFILES_DIR_NAME: &str = "browser_profiles";

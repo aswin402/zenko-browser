@@ -1339,17 +1339,53 @@ box#zenko-glance-view-host {{
     margin-top: 6px;
 }}
 paned#zenko-paned > separator {{
-    min-width: 3px;
-    min-height: 3px;
-    background-color: {border};
+    background-color: {bg};
+    border: none;
+    box-shadow: none;
 }}
-paned#zenko-paned > separator:hover {{
-    background-color: {accent};
+paned#zenko-paned.vertical > separator {{
+    min-height: 6px;
+    background-image: linear-gradient(
+        to bottom,
+        transparent 2px,
+        alpha({border}, 0.65) 2px,
+        alpha({border}, 0.65) 3px,
+        transparent 3px
+    );
+}}
+paned#zenko-paned.vertical > separator:hover,
+paned#zenko-paned.vertical > separator:active {{
+    background-image: linear-gradient(
+        to bottom,
+        transparent 2px,
+        alpha({accent}, 0.72) 2px,
+        alpha({accent}, 0.72) 3px,
+        transparent 3px
+    );
+}}
+paned#zenko-paned.horizontal > separator {{
+    min-width: 6px;
+    background-image: linear-gradient(
+        to right,
+        transparent 2px,
+        alpha({border}, 0.65) 2px,
+        alpha({border}, 0.65) 3px,
+        transparent 3px
+    );
+}}
+paned#zenko-paned.horizontal > separator:hover,
+paned#zenko-paned.horizontal > separator:active {{
+    background-image: linear-gradient(
+        to right,
+        transparent 2px,
+        alpha({accent}, 0.72) 2px,
+        alpha({accent}, 0.72) 3px,
+        transparent 3px
+    );
 }}
 box#zenko-devtools-pane {{
     background-color: {bg};
-    border-top: 1px solid {border};
-    border-left: 1px solid {border};
+    border: none;
 }}
 eventbox#zenko-sidebar-hotedge {{
     background-color: {bg};
@@ -4063,7 +4099,7 @@ pub fn attach_minimal_chrome(
         let dt_lbl = WebKitApi::cstring("</>");
         let devtools_btn = btn_new(dt_lbl.as_ptr());
         set_widget_name(api, devtools_btn, "zenko-devtools");
-        set_tooltip(api, devtools_btn, "Toggle Zenko DevTools (F12)");
+        set_tooltip(api, devtools_btn, "Toggle Zenko DevTools (F12 / Ctrl+Shift+I)");
         let dt_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "devtools",
@@ -5093,6 +5129,9 @@ pub fn attach_minimal_chrome(
         if let (Some(paned_new), Some(paned_pack2)) = (api.gtk_paned_new, api.gtk_paned_pack2) {
             let paned = paned_new(GTK_ORIENTATION_VERTICAL);
             set_widget_name(api, paned, "zenko-paned");
+            if let Some(set_wide) = api.gtk_paned_set_wide_handle {
+                set_wide(paned, 1);
+            }
             if let Some(set_hexp) = api.gtk_widget_set_hexpand {
                 set_hexp(paned, 1);
             }
@@ -5114,7 +5153,7 @@ pub fn attach_minimal_chrome(
             if let Some(no_show) = api.gtk_widget_set_no_show_all {
                 no_show(dt_box, 1);
             }
-            paned_pack2(paned, dt_box, 1, 0);
+            paned_pack2(paned, dt_box, 1, 1);
             box_pack_start(content_box, paned, 1, 1, 0);
 
             viewport_paned = paned;

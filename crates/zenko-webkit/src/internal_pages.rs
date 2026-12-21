@@ -2382,7 +2382,7 @@ kbd {{
               <div class="kv-row"><span class="kv-name">Capture Screenshot</span><kbd>Ctrl+Shift+S</kbd></div>
               <div class="kv-row"><span class="kv-name">Zenko Shield Panel</span><kbd>Ctrl+Shift+E</kbd></div>
               <div class="kv-row"><span class="kv-name">Mute / Unmute Tab</span><kbd>Ctrl+M</kbd></div>
-              <div class="kv-row"><span class="kv-name">Toggle Zenko DevTools</span><kbd>F12</kbd></div>
+              <div class="kv-row"><span class="kv-name">Toggle Zenko DevTools / Inspect</span><kbd>F12 / Ctrl+Shift+I</kbd></div>
             </div>
           </div>
         </div>
@@ -2794,7 +2794,7 @@ function hydrateControls() {{
   applyActiveIconPackDom(activeIconPackId());
   renderNav();
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.9');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.10');
 
   renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);

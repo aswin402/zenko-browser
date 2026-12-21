@@ -10,8 +10,8 @@ use libc::{
 use std::ffi::{CStr, CString};
 use zenko_browser_core::{
     ZBROWSER_CAIRO_SO_CANDIDATES, ZBROWSER_GDK_PIXBUF_SO_CANDIDATES, ZBROWSER_GDK_SO_CANDIDATES,
-    ZBROWSER_GLIB_SO_CANDIDATES, ZBROWSER_GOBJECT_SO_CANDIDATES, ZBROWSER_GTK_SO_CANDIDATES,
-    ZBROWSER_JSC_SO_CANDIDATES, ZBROWSER_WEBKIT_SO_CANDIDATES,
+    ZBROWSER_GIO_SO_CANDIDATES, ZBROWSER_GLIB_SO_CANDIDATES, ZBROWSER_GOBJECT_SO_CANDIDATES,
+    ZBROWSER_GTK_SO_CANDIDATES, ZBROWSER_JSC_SO_CANDIDATES, ZBROWSER_WEBKIT_SO_CANDIDATES,
 };
 
 pub type GBoolean = c_int;
@@ -79,6 +79,7 @@ pub const WEBKIT_FIND_OPTIONS_WRAP_AROUND: u32 = 1 << 4;
 pub const WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION: c_int = 0;
 pub const WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION: c_int = 1;
 pub const WEBKIT_NAVIGATION_TYPE_LINK_CLICKED: c_int = 0;
+pub const WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT: c_int = 31;
 pub const GTK_POS_BOTTOM: c_int = 3;
 pub const GDK_GRAVITY_NORTH_WEST: c_int = 1;
 pub const GDK_GRAVITY_SOUTH_WEST: c_int = 7;
@@ -240,6 +241,10 @@ pub struct WebKitApi {
     pub g_list_free: Option<unsafe extern "C" fn(*mut GList)>,
     pub g_list_free_full: Option<unsafe extern "C" fn(*mut GList, *const c_void)>,
 
+    // GIO (GSimpleAction for unified WebKit context-menu Inspect Element)
+    pub g_simple_action_new:
+        Option<unsafe extern "C" fn(*const c_char, *const c_void) -> *mut c_void>,
+
     // GObject
     pub g_object_ref: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub g_object_ref_sink: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
@@ -325,6 +330,7 @@ pub struct WebKitApi {
     pub gtk_paned_pack2: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, GBoolean, GBoolean)>,
     pub gtk_paned_set_position: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_paned_get_position: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    pub gtk_paned_set_wide_handle: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub gtk_paned_get_child1: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub gtk_paned_get_child2: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub gtk_orientable_set_orientation: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
@@ -649,6 +655,17 @@ pub struct WebKitApi {
     pub webkit_web_view_get_inspector: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub webkit_web_inspector_show: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_web_inspector_close: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub webkit_context_menu_get_n_items: Option<unsafe extern "C" fn(*mut c_void) -> c_uint>,
+    pub webkit_context_menu_get_item_at_position:
+        Option<unsafe extern "C" fn(*mut c_void, c_uint) -> *mut c_void>,
+    pub webkit_context_menu_remove: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    pub webkit_context_menu_append: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    pub webkit_context_menu_item_get_stock_action:
+        Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    pub webkit_context_menu_item_new_separator: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub webkit_context_menu_item_new_from_gaction: Option<
+        unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_void) -> *mut c_void,
+    >,
     pub webkit_script_dialog_ref: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub webkit_script_dialog_unref: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_script_dialog_close: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -777,6 +794,7 @@ impl WebKitApi {
         unsafe {
             let glib = open_lib(ZBROWSER_GLIB_SO_CANDIDATES, "GLib")?;
             let gobj = open_lib(ZBROWSER_GOBJECT_SO_CANDIDATES, "GObject")?;
+            let gio = open_lib(ZBROWSER_GIO_SO_CANDIDATES, "GIO").ok();
             let gdk = open_lib(ZBROWSER_GDK_SO_CANDIDATES, "GDK3")?;
             let pixbuf = open_lib(ZBROWSER_GDK_PIXBUF_SO_CANDIDATES, "GdkPixbuf").ok();
             let gtk = open_lib(ZBROWSER_GTK_SO_CANDIDATES, "GTK3")?;
@@ -796,6 +814,8 @@ impl WebKitApi {
                 g_bytes_unref: load_opt_sym(glib, "g_bytes_unref"),
                 g_list_free: load_opt_sym(glib, "g_list_free"),
                 g_list_free_full: load_opt_sym(glib, "g_list_free_full"),
+
+                g_simple_action_new: gio.and_then(|h| load_opt_sym(h, "g_simple_action_new")),
 
                 g_object_ref: load_opt_sym(gobj, "g_object_ref"),
                 g_object_ref_sink: load_sym(gobj, "g_object_ref_sink")?,
@@ -885,6 +905,7 @@ impl WebKitApi {
                 gtk_paned_pack2: load_opt_sym(gtk, "gtk_paned_pack2"),
                 gtk_paned_set_position: load_opt_sym(gtk, "gtk_paned_set_position"),
                 gtk_paned_get_position: load_opt_sym(gtk, "gtk_paned_get_position"),
+                gtk_paned_set_wide_handle: load_opt_sym(gtk, "gtk_paned_set_wide_handle"),
                 gtk_paned_get_child1: load_opt_sym(gtk, "gtk_paned_get_child1"),
                 gtk_paned_get_child2: load_opt_sym(gtk, "gtk_paned_get_child2"),
                 gtk_orientable_set_orientation: load_opt_sym(gtk, "gtk_orientable_set_orientation"),
@@ -1279,6 +1300,28 @@ impl WebKitApi {
                 webkit_web_view_get_inspector: load_opt_sym(wk, "webkit_web_view_get_inspector"),
                 webkit_web_inspector_show: load_opt_sym(wk, "webkit_web_inspector_show"),
                 webkit_web_inspector_close: load_opt_sym(wk, "webkit_web_inspector_close"),
+                webkit_context_menu_get_n_items: load_opt_sym(
+                    wk,
+                    "webkit_context_menu_get_n_items",
+                ),
+                webkit_context_menu_get_item_at_position: load_opt_sym(
+                    wk,
+                    "webkit_context_menu_get_item_at_position",
+                ),
+                webkit_context_menu_remove: load_opt_sym(wk, "webkit_context_menu_remove"),
+                webkit_context_menu_append: load_opt_sym(wk, "webkit_context_menu_append"),
+                webkit_context_menu_item_get_stock_action: load_opt_sym(
+                    wk,
+                    "webkit_context_menu_item_get_stock_action",
+                ),
+                webkit_context_menu_item_new_separator: load_opt_sym(
+                    wk,
+                    "webkit_context_menu_item_new_separator",
+                ),
+                webkit_context_menu_item_new_from_gaction: load_opt_sym(
+                    wk,
+                    "webkit_context_menu_item_new_from_gaction",
+                ),
                 webkit_script_dialog_ref: load_opt_sym(wk, "webkit_script_dialog_ref"),
                 webkit_script_dialog_unref: load_opt_sym(wk, "webkit_script_dialog_unref"),
                 webkit_script_dialog_close: load_opt_sym(wk, "webkit_script_dialog_close"),

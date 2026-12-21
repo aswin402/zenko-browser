@@ -39,7 +39,7 @@ pub const ZENKO_DEVTOOLS_SNAPSHOT_JS: &str = r#"(function(){
 
   function serializeNode(el, path, depth) {
     if (!el || el.nodeType !== 1 || count >= MAX_NODES || depth > 11) return null;
-    if (el.id === '__zbrowser_overlay_host' || el.id === '__zdt_hl_host') return null;
+    if (el.id === '__zbrowser_overlay_host' || el.id === '__zbrowser_frame_corners' || el.id === '__zdt_hl_host') return null;
     if (SKIP_TAGS[el.tagName]) return null;
     count++;
     var tag = el.tagName.toLowerCase();
@@ -295,6 +295,42 @@ pub fn build_set_node_style_js(path: &str, css_text: &str) -> String {
     )
 }
 
+/// Resolves viewport coordinates `(x, y)` (from right-click -> Inspect Element) to the exact
+/// integer child path (`"r.1.0.2"`) of the clicked DOM element.
+pub fn build_element_at_point_path_js(x: f64, y: f64) -> String {
+    let sx = match x.is_finite() {
+        true => x,
+        false => -1.0,
+    };
+    let sy = match y.is_finite() {
+        true => y,
+        false => -1.0,
+    };
+    format!(
+        r#"(function(){{
+  var x = {sx}, y = {sy};
+  var el = (x >= 0 && y >= 0) ? document.elementFromPoint(x, y) : (document.body || document.documentElement);
+  while (el && (el.id === '__zbrowser_overlay_host' || el.id === '__zbrowser_frame_corners' || el.id === '__zdt_hl_host')) {{
+    el = el.parentElement;
+  }}
+  if (!el || el.nodeType !== 1) el = document.body || document.documentElement;
+  if (!el) return 'r';
+  var segs = [];
+  var cur = el;
+  while (cur && cur !== document.documentElement && cur.parentElement) {{
+    var p = cur.parentElement;
+    var kids = p.children;
+    var idx = 0;
+    for (var i = 0; i < kids.length; i++) {{ if (kids[i] === cur) {{ idx = i; break; }} }}
+    segs.push(String(idx));
+    cur = p;
+  }}
+  segs.reverse();
+  return segs.length ? ('r.' + segs.join('.')) : 'r';
+}})()"#
+    )
+}
+
 /// Builds a Promise-based interactive Element Picker script executed on the target page
 /// via `webkit_web_view_call_async_javascript_function` (returns picked DOM path cleanly without
 /// exposing `zenkoInternal` to untrusted pages).
@@ -399,7 +435,6 @@ pub fn render_devtools_page_html(
         "ico",
     );
     let ico_close = render_web_icon_svg(icon_pack_id, ChromeIcon::WinClose, "ico");
-    let ico_raw = render_web_icon_svg(icon_pack_id, ChromeIcon::DevTools, "ico");
 
     let init_json = safe_json_for_script(&json!({
         "shield_blocked": shield_blocked,
@@ -794,7 +829,6 @@ button, input {{ font-family: inherit; }}
       <span class="dt-host" id="hostLbl">Ready</span>
       <button class="ibtn" id="btnRefresh" title="Refresh snapshot">{ico_reload}</button>
       <button class="ibtn" id="btnDock" title="Switch Dock Bottom / Right">{ico_dock}</button>
-      <button class="ibtn" id="btnRaw" title="Open native WebKit Inspector">{ico_raw}</button>
       <button class="ibtn" id="btnClose" title="Close DevTools (F12)">{ico_close}</button>
     </div>
   </header>
@@ -1153,8 +1187,19 @@ button, input {{ font-family: inherit; }}
 
   window.__zenkoDevtoolsNode = function(detail) {{
     if (detail && detail.path) {{
+      switchTab('elements');
       SELECTED_PATH = detail.path;
+      var parts = String(detail.path).split('.');
+      var accPath = '';
+      for (var i = 0; i < parts.length; i++) {{
+        accPath = i === 0 ? parts[i] : (accPath + '.' + parts[i]);
+        delete COLLAPSED[accPath];
+      }}
       renderDom();
+      var selRow = document.querySelector('.dom-row.sel');
+      if (selRow && typeof selRow.scrollIntoView === 'function') {{
+        selRow.scrollIntoView({{ block: 'nearest' }});
+      }}
     }}
     document.getElementById('btnPick').classList.remove('on');
     renderInspector(detail);
@@ -1216,7 +1261,6 @@ button, input {{ font-family: inherit; }}
   }});
   document.getElementById('btnRefresh').addEventListener('click', function() {{ send({{ op: 'devtools_refresh' }}); }});
   document.getElementById('btnDock').addEventListener('click', function() {{ send({{ op: 'devtools_dock_flip' }}); }});
-  document.getElementById('btnRaw').addEventListener('click', function() {{ send({{ op: 'devtools_native_webkit' }}); }});
   document.getElementById('btnClose').addEventListener('click', function() {{ send({{ op: 'devtools_close' }}); }});
 
   var repl = document.getElementById('replIn');
@@ -1264,6 +1308,7 @@ mod tests {
         assert!(html.contains("__zenkoDevtoolsSync"));
         assert!(html.contains("__zenkoApplyAppearance"));
         assert!(html.contains("devtools_pick_start"));
-        assert!(html.contains("devtools_native_webkit"));
+        assert!(!html.contains("devtools_native_webkit"));
+        assert!(build_element_at_point_path_js(120.0, 240.0).contains("elementFromPoint"));
     }
 }

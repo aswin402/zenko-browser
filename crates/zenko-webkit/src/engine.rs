@@ -32,8 +32,9 @@ use crate::content_filter::{
     load_or_compile_filter_async, update_community_filter_lists,
 };
 use crate::devtools::{
-    ZENKO_DEVTOOLS_SNAPSHOT_JS, build_element_picker_promise_js, build_highlight_node_js,
-    build_inspect_node_js, build_set_node_style_js, render_devtools_page_html,
+    ZENKO_DEVTOOLS_SNAPSHOT_JS, build_element_at_point_path_js, build_element_picker_promise_js,
+    build_highlight_node_js, build_inspect_node_js, build_set_node_style_js,
+    render_devtools_page_html,
 };
 use crate::features::{
     OpenTabSnapshot, PaletteItem, PaletteItemKind, copy_cairo_surface_to_clipboard,
@@ -41,9 +42,11 @@ use crate::features::{
 };
 use crate::ffi::{
     CAIRO_FORMAT_ARGB32, CAIRO_STATUS_SUCCESS, G_PRIORITY_DEFAULT, G_SOURCE_CONTINUE,
-    G_SOURCE_REMOVE, GBoolean, GDK_BUTTON1_MASK, GDK_BUTTON2_MASK, GDK_BUTTON3_MASK,
-    GDK_CONTROL_MASK, GDK_MOD1_MASK, GDK_SHIFT_MASK, GError, GTK_ORIENTATION_HORIZONTAL,
-    GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL, GdkEventKey, GdkRGBA, GtkAllocation, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER, WEBKIT_CACHE_MODEL_WEB_BROWSER,
+    G_SOURCE_REMOVE, GBoolean, GDK_BUTTON_PRESS, GDK_BUTTON1_MASK, GDK_BUTTON2_MASK,
+    GDK_BUTTON3_MASK, GDK_CONTROL_MASK, GDK_MOD1_MASK, GDK_SHIFT_MASK, GError,
+    GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL, GdkEventButton,
+    GdkEventKey, GdkRGBA, GtkAllocation, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER,
+    WEBKIT_CACHE_MODEL_WEB_BROWSER, WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT,
     WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE, WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS,
     WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE, WEBKIT_FIND_OPTIONS_WRAP_AROUND,
     WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
@@ -231,6 +234,7 @@ struct EngineState {
     devtools_view: *mut c_void,
     devtools_ucm: *mut c_void,
     devtools_dock_bottom: bool,
+    pending_inspect_path: Option<String>,
     mute_audio: bool,
     no_focus_steal: bool,
     viewport_width: i32,
@@ -1517,7 +1521,7 @@ extern "C" fn on_window_key_press(
         (true, false, _, 0x002d | 0xffad) => Some("zoom_out"),
         (true, false, false, 0x0030 | 0xffb0) => Some("zoom_reset"),
         (false, false, false, 0xffc6) => Some("reader_toggle"),
-        (false, false, false, 0xffc9) => Some("devtools"),
+        (false, false, false, 0xffc9) | (true, false, true, 0x0049 | 0x0069) => Some("devtools"),
         (false, false, false, 0xff1b) => Some("escape"),
         _ => None,
     };
@@ -2071,7 +2075,9 @@ fn apply_webkit_settings(
             set_smooth(settings, i32::from(gui));
         }
         if let Some(set_dev) = api.webkit_settings_set_enable_developer_extras {
-            set_dev(settings, i32::from(gui));
+            // Keep WebKit's legacy unthemed C++ Inspector disabled so F12, Ctrl+Shift+I,
+            // and right-click -> Inspect Element all route to unified themed Zenko DevTools.
+            set_dev(settings, 0);
         }
         if let Some(set_dns) = api.webkit_settings_set_enable_dns_prefetching {
             set_dns(settings, 0);
@@ -2473,9 +2479,158 @@ enum DevToolsProbeKind {
     Snapshot,
     InspectNode,
     ElementPicker,
+    ResolvePointAndInspect,
     ConsoleEval(String),
     RefreshAfterMutate,
     InspectAfterStyle(String),
+}
+
+struct InspectPointCtx {
+    x: f64,
+    y: f64,
+}
+
+extern "C" fn on_context_menu_inspect_activate(
+    _action: *mut c_void,
+    _param: *mut c_void,
+    user_data: *mut c_void,
+) {
+    if user_data.is_null() {
+        return;
+    }
+    let ctx = unsafe { &*(user_data as *const InspectPointCtx) };
+    let (x, y) = (ctx.x, ctx.y);
+    ENGINE.with(|cell| {
+        let Ok(borrow) = cell.try_borrow() else {
+            return;
+        };
+        let Some(state) = borrow.as_ref() else {
+            return;
+        };
+        if let Some(av) = state.active_view() {
+            let body = format!("return ({});", build_element_at_point_path_js(x, y));
+            run_devtools_probe_async(
+                state.api,
+                av,
+                &body,
+                DevToolsProbeKind::ResolvePointAndInspect,
+            );
+        }
+    });
+}
+
+extern "C" fn drop_inspect_point_ctx(data: *mut c_void, _closure: *mut c_void) {
+    if !data.is_null() {
+        let _ = unsafe { Box::from_raw(data as *mut InspectPointCtx) };
+    }
+}
+
+/// Unified right-click context menu hook: strips WebKit's legacy unthemed Inspector action and
+/// appends our themed Zenko DevTools "Inspect Element" action targeted at the clicked coordinates.
+extern "C" fn on_view_context_menu(
+    _view: *mut c_void,
+    context_menu: *mut c_void,
+    event_ptr: *mut c_void,
+    _hit_test: *mut c_void,
+    _user_data: *mut c_void,
+) -> GBoolean {
+    if context_menu.is_null() {
+        return 0;
+    }
+    ENGINE.with(|cell| {
+        let Ok(borrow) = cell.try_borrow() else {
+            return;
+        };
+        let Some(state) = borrow.as_ref() else {
+            return;
+        };
+        if !state.gui {
+            return;
+        }
+        unsafe {
+            // Strip any legacy stock Inspect Element action so unthemed WebKit Inspector never appears.
+            if let (
+                Some(get_n),
+                Some(get_at),
+                Some(get_act),
+                Some(rem_item),
+            ) = (
+                state.api.webkit_context_menu_get_n_items,
+                state.api.webkit_context_menu_get_item_at_position,
+                state.api.webkit_context_menu_item_get_stock_action,
+                state.api.webkit_context_menu_remove,
+            ) {
+                let n = get_n(context_menu);
+                for idx in (0..n).rev() {
+                    let item = get_at(context_menu, idx);
+                    if !item.is_null()
+                        && get_act(item) == WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT
+                    {
+                        rem_item(context_menu, item);
+                    }
+                }
+            }
+
+            let (
+                Some(action_new),
+                Some(item_from_gaction),
+                Some(menu_append),
+            ) = (
+                state.api.g_simple_action_new,
+                state.api.webkit_context_menu_item_new_from_gaction,
+                state.api.webkit_context_menu_append,
+            ) else {
+                return;
+            };
+
+            let (click_x, click_y) = if !event_ptr.is_null() {
+                let ev = &*(event_ptr as *const GdkEventButton);
+                match ev.event_type == GDK_BUTTON_PRESS {
+                    true => (ev.x, ev.y),
+                    false => (-1.0, -1.0),
+                }
+            } else {
+                (-1.0, -1.0)
+            };
+
+            if let (Some(get_n), Some(sep_new)) = (
+                state.api.webkit_context_menu_get_n_items,
+                state.api.webkit_context_menu_item_new_separator,
+            ) && get_n(context_menu) > 0
+            {
+                let sep = sep_new();
+                if !sep.is_null() {
+                    menu_append(context_menu, sep);
+                }
+            }
+
+            let act_name = WebKitApi::cstring("zenko-inspect-element");
+            let gact = action_new(act_name.as_ptr(), ptr::null());
+            if gact.is_null() {
+                return;
+            }
+            let sig_act = WebKitApi::cstring("activate");
+            let ictx = Box::new(InspectPointCtx {
+                x: click_x,
+                y: click_y,
+            });
+            (state.api.g_signal_connect_data)(
+                gact,
+                sig_act.as_ptr(),
+                on_context_menu_inspect_activate as *const c_void,
+                Box::into_raw(ictx) as *mut c_void,
+                drop_inspect_point_ctx as *const c_void,
+                0,
+            );
+            let lbl = WebKitApi::cstring("Inspect Element");
+            let item = item_from_gaction(gact, lbl.as_ptr(), ptr::null_mut());
+            if !item.is_null() {
+                menu_append(context_menu, item);
+            }
+            (state.api.g_object_unref)(gact);
+        }
+    });
+    0
 }
 
 struct DevToolsProbeCtx {
@@ -2546,12 +2701,27 @@ extern "C" fn on_devtools_probe_done(
     };
 
     ENGINE.with(|cell| {
-        let Ok(borrow) = cell.try_borrow() else {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
             return;
         };
-        let Some(state) = borrow.as_ref() else {
+        let Some(state) = borrow.as_mut() else {
             return;
         };
+        if matches!(ctx.kind, DevToolsProbeKind::ResolvePointAndInspect) {
+            let path = raw_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .and_then(|v| v.as_str().map(String::from))
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| "r".to_string());
+            state.pending_inspect_path = Some(path);
+            if state.devtools_open {
+                state.refresh_devtools_snapshot();
+            } else {
+                state.toggle_devtools(Some(true));
+            }
+            return;
+        }
         if !state.devtools_open || state.devtools_view.is_null() {
             return;
         }
@@ -2567,7 +2737,14 @@ extern "C" fn on_devtools_probe_done(
                     state.shield_blocked_count
                 );
                 push_js_to_devtools_view(state.api, state.devtools_view, &js);
+                if let Some(pending_path) = state.pending_inspect_path.take()
+                    && let Some(av) = state.active_view()
+                {
+                    let body = format!("return ({});", build_inspect_node_js(&pending_path));
+                    run_devtools_probe_async(state.api, av, &body, DevToolsProbeKind::InspectNode);
+                }
             }
+            DevToolsProbeKind::ResolvePointAndInspect => {}
             DevToolsProbeKind::InspectNode => {
                 let det_val: Value = raw_json
                     .as_deref()
@@ -2785,9 +2962,6 @@ extern "C" fn on_devtools_script_message(
             }
             "devtools_dock_flip" => {
                 state.flip_devtools_dock();
-            }
-            "devtools_native_webkit" => {
-                state.open_native_webkit_inspector();
             }
             "devtools_close" => {
                 state.toggle_devtools(Some(false));
@@ -5237,7 +5411,7 @@ impl EngineState {
             }
             apply_webview_background(&self.api, dt_view, &self.theme);
             if let Some(set_req) = self.api.gtk_widget_set_size_request {
-                set_req(dt_view, 260, 200);
+                set_req(dt_view, 140, 110);
             }
             if let Some(pack) = self.api.gtk_box_pack_start {
                 pack(self.chrome.devtools_pane_box, dt_view, 1, 1, 0);
@@ -5286,15 +5460,21 @@ impl EngineState {
             }
             let pos = match self.devtools_dock_bottom {
                 true => {
-                    let h = alloc.height.max(self.viewport_height).max(420);
+                    let h = match alloc.height > 120 {
+                        true => alloc.height,
+                        false => self.viewport_height.max(420),
+                    };
                     ((h as f64) * 0.58) as c_int
                 }
                 false => {
-                    let w = alloc.width.max(self.viewport_width).max(600);
+                    let w = match alloc.width > 200 {
+                        true => alloc.width,
+                        false => self.viewport_width.max(600),
+                    };
                     ((w as f64) * 0.60) as c_int
                 }
             };
-            unsafe { set_pos(self.chrome.viewport_paned, pos.max(220)) };
+            unsafe { set_pos(self.chrome.viewport_paned, pos.max(160)) };
         }
     }
 
@@ -5329,45 +5509,9 @@ impl EngineState {
         }
     }
 
-    fn open_native_webkit_inspector(&self) {
-        let Some(view) = self.active_view() else {
-            return;
-        };
-        if let (Some(get_insp), Some(show_fn)) = (
-            self.api.webkit_web_view_get_inspector,
-            self.api.webkit_web_inspector_show,
-        ) {
-            unsafe {
-                let insp = get_insp(view);
-                if !insp.is_null() {
-                    show_fn(insp);
-                }
-            }
-        }
-    }
-
     fn toggle_devtools(&mut self, desired: Option<bool>) -> bool {
         let next = desired.unwrap_or(!self.devtools_open);
         if !self.gui || self.chrome.devtools_pane_box.is_null() {
-            let Some(view) = self.active_view() else {
-                return self.devtools_open;
-            };
-            if let (Some(get_insp), Some(show_fn), Some(close_fn)) = (
-                self.api.webkit_web_view_get_inspector,
-                self.api.webkit_web_inspector_show,
-                self.api.webkit_web_inspector_close,
-            ) {
-                unsafe {
-                    let insp = get_insp(view);
-                    if !insp.is_null() {
-                        match next {
-                            true => show_fn(insp),
-                            false => close_fn(insp),
-                        }
-                        self.devtools_open = next;
-                    }
-                }
-            }
             return self.devtools_open;
         }
 
@@ -5387,11 +5531,11 @@ impl EngineState {
                 let c_base = WebKitApi::cstring(ZBROWSER_DEVTOOLS_PAGE_URI);
                 unsafe { load_html(self.devtools_view, c_html.as_ptr(), c_base.as_ptr()) };
             }
-            self.apply_devtools_paned_layout();
             unsafe {
                 (self.api.gtk_widget_show)(self.chrome.devtools_pane_box);
                 (self.api.gtk_widget_show)(self.devtools_view);
             }
+            self.apply_devtools_paned_layout();
             self.devtools_open = true;
         } else {
             if let Some(av) = self.active_view() {
@@ -5493,12 +5637,21 @@ impl EngineState {
             );
 
             if let Some(set_req) = self.api.gtk_widget_set_size_request {
-                set_req(self.notebook, self.viewport_width, self.viewport_height);
+                match target_gui {
+                    true => set_req(self.notebook, 240, 160),
+                    false => set_req(self.notebook, self.viewport_width, self.viewport_height),
+                }
+                for tab in &self.tabs {
+                    match target_gui {
+                        true => set_req(tab.view, 120, 120),
+                        false => set_req(tab.view, self.viewport_width, self.viewport_height),
+                    }
+                }
             }
             if !new_chrome.viewport_paned.is_null()
                 && let Some(pack1) = self.api.gtk_paned_pack1
             {
-                pack1(new_chrome.viewport_paned, self.notebook, 1, 0);
+                pack1(new_chrome.viewport_paned, self.notebook, 1, 1);
             } else if !new_chrome.content_box.is_null()
                 && let Some(pack) = self.api.gtk_box_pack_start
             {
@@ -5759,7 +5912,10 @@ impl EngineState {
         let label = unsafe { (self.api.gtk_label_new)(lbl_c.as_ptr()) };
         let (slot_box, page_idx) = unsafe {
             if let Some(set_req) = self.api.gtk_widget_set_size_request {
-                set_req(view, self.viewport_width, self.viewport_height);
+                match self.gui {
+                    true => set_req(view, 120, 120),
+                    false => set_req(view, self.viewport_width, self.viewport_height),
+                }
             }
             let (slot, page_widget) = match (self.api.gtk_box_new, self.api.gtk_box_pack_start) {
                 (Some(bnew), Some(bpack)) => {
@@ -5793,6 +5949,7 @@ impl EngineState {
         let sig_prog = WebKitApi::cstring("notify::estimated-load-progress");
         let sig_audio = WebKitApi::cstring("notify::is-playing-audio");
         let sig_policy = WebKitApi::cstring("decide-policy");
+        let sig_ctx_menu = WebKitApi::cstring("context-menu");
         let sig_dialog = WebKitApi::cstring("script-dialog");
         let sig_load = WebKitApi::cstring("load-changed");
         let sig_term = WebKitApi::cstring("web-process-terminated");
@@ -5841,6 +5998,14 @@ impl EngineState {
                 view,
                 sig_policy.as_ptr(),
                 on_view_decide_policy as *const c_void,
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+            );
+            (self.api.g_signal_connect_data)(
+                view,
+                sig_ctx_menu.as_ptr(),
+                on_view_context_menu as *const c_void,
                 ptr::null_mut(),
                 ptr::null(),
                 0,
@@ -7895,7 +8060,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         if !chrome.viewport_paned.is_null()
             && let Some(pack1) = api.gtk_paned_pack1
         {
-            pack1(chrome.viewport_paned, notebook, 1, 0);
+            pack1(chrome.viewport_paned, notebook, 1, 1);
         } else if !chrome.content_box.is_null()
             && let Some(pack) = api.gtk_box_pack_start
         {
@@ -7966,6 +8131,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         devtools_view: ptr::null_mut(),
         devtools_ucm: ptr::null_mut(),
         devtools_dock_bottom: true,
+        pending_inspect_path: None,
         mute_audio: cfg.mute_audio,
         no_focus_steal: cfg.no_focus_steal,
         viewport_width: cfg.width.max(320),

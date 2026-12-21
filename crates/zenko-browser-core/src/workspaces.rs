@@ -756,10 +756,10 @@ pub const ZBROWSER_PALETTE_COMMANDS: &[PaletteCommandDescriptor] = &[
     },
     PaletteCommandDescriptor {
         id: "devtools",
-        label: "Toggle WebKit DevTools Inspector",
+        label: "Toggle Zenko DevTools & Inspect Element",
         category: "Developer",
         shortcut: "F12",
-        keywords: "console inspect network elements",
+        keywords: "console inspect element network elements devtools",
     },
     PaletteCommandDescriptor {
         id: "zoom_in",
