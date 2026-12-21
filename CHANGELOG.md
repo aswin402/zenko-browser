@@ -2,6 +2,14 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.14] - 2026-12-21
+
+### Added
+- **Pure-Cairo Vector Toolbar & Window Icon Renderer ([cairo_icons.rs](crates/zenko-webkit/src/cairo_icons.rs), [ffi.rs](crates/zenko-webkit/src/ffi.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs)):** Added a zero-regex SVG-primitive-to-Cairo rasterizer (`<path>` including W3C elliptical arc-to-cubic conversion, `<circle>`, `<rect>`, `<polygon>`) for all 10 vector icon packs plus a pure-Cairo 64×64 Obsidian-Vermilion window emblem, eliminating runtime `gdk_pixbuf_loader` calls so `glycin-svg` and `glycin-image-rs` worker processes never spawn (`5 → 3` OS processes and `-10 MB` PSS / `-10.4 MB` USS at cold boot).
+- **Lazy On-Demand Session Restore ([engine.rs](crates/zenko-webkit/src/engine.rs), [constants.rs](crates/zenko-browser-core/src/constants.rs)):** Upgraded session persistence to structured `[{url, title}]` entries (backward-compatible with legacy `["https://..."]` files, including sleeping tabs) and deferred background restored tabs (`create_deferred_tab`, `0 MB` `WebKitWebProcess` until clicked — cutting 6-tab startup RAM by ~58% down to `224.8 MB` PSS across 3 processes).
+- **Tiered Memory Saver Presets & SessionState-Preserving Sleeping Tabs ([registry.rs](crates/zenko-browser-core/src/registry.rs), [config.rs](crates/zenko-browser-core/src/config.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [internal_pages.rs](crates/zenko-webkit/src/internal_pages.rs)):** Added declarative `ZBROWSER_MEMORY_SAVER_PRESETS` (`balanced`: 10m / >2 tabs / 1 GB WebKit pressure cap; `maximum`: 3m / >1 tab / 512 MB cap; `off`: manual only) driving both idle hibernation and `WebKitMemoryPressureSettings`, capturing/restoring `WebKitWebViewSessionState` across sleep/wake while exempting active and audio-playing tabs, with a new **Performance & Memory Saver** control band in `zenko://settings` → **Engine**.
+- **Smart GUI BFCache, Privacy-Safe Hover-Intent Preconnect & Background Media Diet ([engine.rs](crates/zenko-webkit/src/engine.rs), [bridge.js](crates/zenko-browser/src/bridge.js)):** Enabled WebKit Back/Forward Cache in desktop GUI mode (`Off`/`Balanced`), added `85ms` steady-hover speculative DNS prefetch (`zenkoPreconnect` → public-host guard → `AdblockEngine` filter so trackers/ads never preconnect → `webkit_web_context_prefetch_dns`), and added hidden-tab muted autoplay `<video>` pausing.
+
 ## [0.1.13] - 2026-12-21
 
 ### Added

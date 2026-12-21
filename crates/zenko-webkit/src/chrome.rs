@@ -471,8 +471,9 @@ fn decode_embedded_icon_pixbuf(api: &WebKitApi) -> *mut c_void {
     decode_bytes_pixbuf(api, ZENKO_BROWSER_ICON_PNG)
 }
 
-/// Renders an icon from the active vector pack onto a GTK3 button via `librsvg`/`GdkPixbuf`,
-/// falling back cleanly to `fallback_glyph` if SVG pixbuf decoding is unavailable.
+/// Renders an icon from the active vector pack onto a GTK3 button using pure in-process
+/// Cairo vector drawing (`build_cairo_icon_image` — zero `gdk_pixbuf_loader` / `glycin-svg`),
+/// falling back cleanly to `decode_bytes_pixbuf` or `fallback_glyph` only if Cairo is unavailable.
 #[allow(clippy::too_many_arguments)]
 fn set_button_svg_icon(
     api: &WebKitApi,
@@ -487,6 +488,25 @@ fn set_button_svg_icon(
 ) {
     if btn.is_null() {
         return;
+    }
+    if let Some(set_img) = api.gtk_button_set_image {
+        let cairo_img = crate::cairo_icons::build_cairo_icon_image(
+            api, pack_id, icon, color_hex, bg_hex, size_px,
+        );
+        if !cairo_img.is_null() {
+            unsafe {
+                set_img(btn, cairo_img);
+                if let Some(always) = api.gtk_button_set_always_show_image {
+                    always(btn, 1);
+                }
+                if let Some(set_lbl) = api.gtk_button_set_label {
+                    let lbl = text_label.unwrap_or("");
+                    let c = WebKitApi::cstring(lbl);
+                    set_lbl(btn, c.as_ptr());
+                }
+            }
+            return;
+        }
     }
     let svg = render_gtk_icon_svg(pack_id, icon, color_hex, bg_hex, size_px);
     let pb = decode_bytes_pixbuf(api, svg.as_bytes());
@@ -743,13 +763,17 @@ pub fn set_devtools_button_active(
     );
 }
 
-/// Applies the embedded Zenko Fox-Z icon to the GTK window & default icon list (taskbar / dock).
+/// Applies the Zenko Obsidian-Vermilion emblem to the GTK window & default icon list
+/// using pure in-process Cairo rendering (avoids spawning `glycin-image-rs` at startup).
 fn apply_window_app_icon(api: &WebKitApi, window: *mut c_void) {
     if let Some(set_name) = api.gtk_window_set_icon_name {
         let c = WebKitApi::cstring(ZBROWSER_APP_ID);
         unsafe { set_name(window, c.as_ptr()) };
     }
-    let pixbuf = decode_embedded_icon_pixbuf(api);
+    let mut pixbuf = crate::cairo_icons::render_zenko_window_icon_pixbuf(api);
+    if pixbuf.is_null() {
+        pixbuf = decode_embedded_icon_pixbuf(api);
+    }
     if pixbuf.is_null() {
         return;
     }
@@ -2573,6 +2597,18 @@ fn build_favicon_image_widget(
     };
     let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
     let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
+    let cairo_img = crate::cairo_icons::build_cairo_icon_image(
+        api,
+        icon_pack_id,
+        fallback_icon,
+        &muted,
+        &bg,
+        ZBROWSER_FAVICON_SIZE_PX as u32,
+    );
+    if !cairo_img.is_null() {
+        set_widget_name(api, cairo_img, "zenko-tab-favicon");
+        return cairo_img;
+    }
     let svg = render_gtk_icon_svg(
         icon_pack_id,
         fallback_icon,

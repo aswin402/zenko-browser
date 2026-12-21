@@ -5164,4 +5164,87 @@
       configureOverlay(window.__zbrowser_pending_overlay);
     } catch (_) {}
   }
+
+  // Privacy-safe Hover-Intent Speculative Preconnect (Safari / Chrome Speculation-Rules inspired):
+  // Only fires on top-level HTTPS documents after an 85ms steady hover on a cross-host HTTPS link;
+  // native Rust filters every host through AdblockEngine before calling webkit_web_context_prefetch_dns.
+  try {
+    const preconnectHandler = window.webkit
+      && window.webkit.messageHandlers
+      && window.webkit.messageHandlers.zenkoPreconnect;
+    if (preconnectHandler && window === window.top) {
+      const seenHosts = new Set();
+      let hoverTimer = 0;
+      let pendingHost = '';
+      const clearHover = () => {
+        if (hoverTimer) {
+          clearTimeout(hoverTimer);
+          hoverTimer = 0;
+        }
+        pendingHost = '';
+      };
+      document.addEventListener('pointerover', (ev) => {
+        try {
+          const target = ev && ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+          if (!target) { clearHover(); return; }
+          const href = target.getAttribute('href') || '';
+          if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+          const parsed = new URL(href, location.href);
+          if (parsed.protocol !== 'https:') return;
+          const host = (parsed.hostname || '').toLowerCase();
+          if (!host || host === (location.hostname || '').toLowerCase()) return;
+          if (seenHosts.has(host) || host === pendingHost) return;
+          clearHover();
+          pendingHost = host;
+          hoverTimer = setTimeout(() => {
+            hoverTimer = 0;
+            if (!pendingHost) return;
+            if (seenHosts.size >= 64) {
+              const first = seenHosts.values().next().value;
+              if (first) seenHosts.delete(first);
+            }
+            seenHosts.add(pendingHost);
+            try { preconnectHandler.postMessage({ host: pendingHost }); } catch (_) {}
+            pendingHost = '';
+          }, 85);
+        } catch (_) {}
+      }, { passive: true, capture: true });
+      document.addEventListener('pointerout', (ev) => {
+        if (pendingHost && ev && ev.target && ev.target.closest && ev.target.closest('a[href]')) {
+          clearHover();
+        }
+      }, { passive: true, capture: true });
+      window.addEventListener('pagehide', clearHover, { passive: true });
+    }
+  } catch (_) {}
+
+  // Background-tab muted autoplay video pause (Helium/Safari CPU & battery diet):
+  // Pauses decorative muted looping videos while hidden without touching audible media.
+  try {
+    const pausedBgVideos = new WeakSet();
+    document.addEventListener('visibilitychange', () => {
+      if (agentVisibilityActive) return;
+      try {
+        const vids = document.querySelectorAll('video');
+        if (document.hidden) {
+          for (let i = 0; i < vids.length; i++) {
+            const v = vids[i];
+            if (v && !v.paused && (v.muted || v.volume === 0)) {
+              v.pause();
+              pausedBgVideos.add(v);
+            }
+          }
+        } else {
+          for (let i = 0; i < vids.length; i++) {
+            const v = vids[i];
+            if (v && pausedBgVideos.has(v)) {
+              pausedBgVideos.delete(v);
+              const p = v.play();
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            }
+          }
+        }
+      } catch (_) {}
+    }, { passive: true });
+  } catch (_) {}
 })();

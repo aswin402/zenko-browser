@@ -11,6 +11,8 @@
 //!    to `0 MB` RAM when idle.
 
 #[cfg(target_os = "linux")]
+pub mod cairo_icons;
+#[cfg(target_os = "linux")]
 pub mod chrome;
 #[cfg(target_os = "linux")]
 mod content_filter;
@@ -473,6 +475,10 @@ pub fn run_cli(default_standalone: bool) {
         let compact_mode = zcfg.browser.compact_mode;
         let forgetful_domains = zcfg.browser.forgetful_domains.clone();
         let https_http_allowlist = zcfg.browser.https_http_allowlist.clone();
+        let lazy_session_restore = zcfg.browser.lazy_session_restore;
+        let memory_saver_mode = zcfg.browser.memory_saver_mode.clone();
+        let bfcache_enabled = zcfg.browser.bfcache_enabled;
+        let hover_preconnect = zcfg.browser.hover_preconnect;
 
         let res = engine::run_sidecar(engine::SidecarLaunchConfig {
             gui,
@@ -504,6 +510,10 @@ pub fn run_cli(default_standalone: bool) {
             remember_sessions,
             save_history,
             restore_session,
+            lazy_session_restore,
+            memory_saver_mode,
+            bfcache_enabled,
+            hover_preconnect,
             debug_logging,
             font_preset,
             icon_pack,

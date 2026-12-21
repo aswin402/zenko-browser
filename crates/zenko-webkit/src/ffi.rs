@@ -88,6 +88,12 @@ pub const WEBKIT_NAVIGATION_TYPE_LINK_CLICKED: c_int = 0;
 pub const WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT: c_int = 31;
 pub const GTK_POS_BOTTOM: c_int = 3;
 pub const GDK_GRAVITY_NORTH_WEST: c_int = 1;
+pub const CAIRO_LINE_CAP_BUTT: c_int = 0;
+pub const CAIRO_LINE_CAP_ROUND: c_int = 1;
+pub const CAIRO_LINE_CAP_SQUARE: c_int = 2;
+pub const CAIRO_LINE_JOIN_MITER: c_int = 0;
+pub const CAIRO_LINE_JOIN_ROUND: c_int = 1;
+pub const CAIRO_LINE_JOIN_BEVEL: c_int = 2;
 pub const GDK_GRAVITY_SOUTH_WEST: c_int = 7;
 pub const CAIRO_FORMAT_ARGB32: c_int = 0;
 pub const CAIRO_FORMAT_A1: c_int = 3;
@@ -336,6 +342,7 @@ pub struct WebKitApi {
     pub gtk_window_set_default_icon: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_window_set_icon_name: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub gtk_image_new_from_pixbuf: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gtk_image_new_from_surface: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub gtk_window_iconify: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_window_maximize: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_window_unmaximize: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -487,10 +494,24 @@ pub struct WebKitApi {
     pub cairo_pdf_surface_create_for_stream:
         Option<unsafe extern "C" fn(CairoWriteFunc, *mut c_void, f64, f64) -> *mut c_void>,
     pub cairo_create: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub cairo_save: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cairo_restore: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cairo_scale: Option<unsafe extern "C" fn(*mut c_void, f64, f64)>,
+    pub cairo_set_source_rgba: Option<unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64)>,
+    pub cairo_set_line_width: Option<unsafe extern "C" fn(*mut c_void, f64)>,
+    pub cairo_set_line_cap: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub cairo_set_line_join: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub cairo_new_path: Option<unsafe extern "C" fn(*mut c_void)>,
     pub cairo_new_sub_path: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cairo_move_to: Option<unsafe extern "C" fn(*mut c_void, f64, f64)>,
+    pub cairo_line_to: Option<unsafe extern "C" fn(*mut c_void, f64, f64)>,
+    pub cairo_curve_to: Option<unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64, f64, f64)>,
+    pub cairo_rectangle: Option<unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64)>,
     pub cairo_arc: Option<unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64, f64)>,
     pub cairo_close_path: Option<unsafe extern "C" fn(*mut c_void)>,
     pub cairo_fill: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cairo_fill_preserve: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cairo_stroke: Option<unsafe extern "C" fn(*mut c_void)>,
     pub cairo_region_destroy: Option<unsafe extern "C" fn(*mut c_void)>,
     pub cairo_set_source_surface: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, f64, f64)>,
     pub cairo_paint: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -800,6 +821,13 @@ pub struct WebKitApi {
     pub webkit_memory_pressure_settings_free: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_website_data_manager_set_memory_pressure_settings:
         Option<unsafe extern "C" fn(*mut c_void)>,
+
+    // Optional WebKit2GTK speculative DNS prefetch & sleeping-tab session state preservation
+    pub webkit_web_context_prefetch_dns: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub webkit_web_view_get_session_state: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub webkit_web_view_restore_session_state:
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    pub webkit_web_view_session_state_unref: Option<unsafe extern "C" fn(*mut c_void)>,
 }
 
 unsafe fn load_opt_sym<T: Copy>(handle: *mut c_void, sym: &str) -> Option<T> {
@@ -954,6 +982,7 @@ impl WebKitApi {
                 gtk_window_set_default_icon: load_opt_sym(gtk, "gtk_window_set_default_icon"),
                 gtk_window_set_icon_name: load_opt_sym(gtk, "gtk_window_set_icon_name"),
                 gtk_image_new_from_pixbuf: load_opt_sym(gtk, "gtk_image_new_from_pixbuf"),
+                gtk_image_new_from_surface: load_opt_sym(gtk, "gtk_image_new_from_surface"),
                 gtk_window_iconify: load_opt_sym(gtk, "gtk_window_iconify"),
                 gtk_window_maximize: load_opt_sym(gtk, "gtk_window_maximize"),
                 gtk_window_unmaximize: load_opt_sym(gtk, "gtk_window_unmaximize"),
@@ -1127,10 +1156,24 @@ impl WebKitApi {
                     "cairo_pdf_surface_create_for_stream",
                 ),
                 cairo_create: load_opt_sym(cairo, "cairo_create"),
+                cairo_save: load_opt_sym(cairo, "cairo_save"),
+                cairo_restore: load_opt_sym(cairo, "cairo_restore"),
+                cairo_scale: load_opt_sym(cairo, "cairo_scale"),
+                cairo_set_source_rgba: load_opt_sym(cairo, "cairo_set_source_rgba"),
+                cairo_set_line_width: load_opt_sym(cairo, "cairo_set_line_width"),
+                cairo_set_line_cap: load_opt_sym(cairo, "cairo_set_line_cap"),
+                cairo_set_line_join: load_opt_sym(cairo, "cairo_set_line_join"),
+                cairo_new_path: load_opt_sym(cairo, "cairo_new_path"),
                 cairo_new_sub_path: load_opt_sym(cairo, "cairo_new_sub_path"),
+                cairo_move_to: load_opt_sym(cairo, "cairo_move_to"),
+                cairo_line_to: load_opt_sym(cairo, "cairo_line_to"),
+                cairo_curve_to: load_opt_sym(cairo, "cairo_curve_to"),
+                cairo_rectangle: load_opt_sym(cairo, "cairo_rectangle"),
                 cairo_arc: load_opt_sym(cairo, "cairo_arc"),
                 cairo_close_path: load_opt_sym(cairo, "cairo_close_path"),
                 cairo_fill: load_opt_sym(cairo, "cairo_fill"),
+                cairo_fill_preserve: load_opt_sym(cairo, "cairo_fill_preserve"),
+                cairo_stroke: load_opt_sym(cairo, "cairo_stroke"),
                 cairo_region_destroy: load_opt_sym(cairo, "cairo_region_destroy"),
                 cairo_set_source_surface: load_opt_sym(cairo, "cairo_set_source_surface"),
                 cairo_paint: load_opt_sym(cairo, "cairo_paint"),
@@ -1563,6 +1606,22 @@ impl WebKitApi {
                 webkit_website_data_manager_set_memory_pressure_settings: load_opt_sym(
                     wk,
                     "webkit_website_data_manager_set_memory_pressure_settings",
+                ),
+                webkit_web_context_prefetch_dns: load_opt_sym(
+                    wk,
+                    "webkit_web_context_prefetch_dns",
+                ),
+                webkit_web_view_get_session_state: load_opt_sym(
+                    wk,
+                    "webkit_web_view_get_session_state",
+                ),
+                webkit_web_view_restore_session_state: load_opt_sym(
+                    wk,
+                    "webkit_web_view_restore_session_state",
+                ),
+                webkit_web_view_session_state_unref: load_opt_sym(
+                    wk,
+                    "webkit_web_view_session_state_unref",
                 ),
             })
         }

@@ -89,42 +89,40 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Instant;
 use zenko_browser_core::{
-    AdblockLevel, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY, BROWSER_FILE_MODE_OWNER_ONLY,
-    BrowserBookmark, BrowserThemeColors, BrowserVault, CustomBang, DownloadRisk,
-    NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings, VaultCredentialPolicy,
-    ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME,
+    AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY,
+    BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserThemeColors, BrowserVault, CustomBang,
+    DownloadRisk, NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings,
+    VaultCredentialPolicy, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME,
     ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
     ZBROWSER_CONTAINERS_DIR_NAME, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS, ZBROWSER_DEVTOOLS_ANIM_OPEN_MS,
-    ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_HISTORY_FILENAME, ZBROWSER_IDLE_TAB_HIBERNATE_SECS,
-    ZBROWSER_IDLE_TAB_MIN_COUNT, ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER,
-    ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
-    ZBROWSER_PALETTE_PAGE_URI, ZBROWSER_READER_PAGE_URI, ZBROWSER_SAVED_LOGINS_FILENAME,
-    ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER, ZBROWSER_SIDEBAR_CLOSE_MS,
-    ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_HIDE_MS, ZBROWSER_SIDEBAR_TRANSITION_MS,
-    ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI, ZBROWSER_VAULT_ENC_FILENAME,
-    ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX, ZBROWSER_VAULT_MSG_HANDLER,
-    ZBROWSER_VAULT_PROMPT_TTL_SECS, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
+    ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_HISTORY_FILENAME, ZBROWSER_HOVER_PRECONNECT_MAX_CACHE,
+    ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_LAST_SESSION_FILENAME,
+    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_PALETTE_FLOAT_WIDTH_PX, ZBROWSER_PALETTE_PAGE_URI,
+    ZBROWSER_PRECONNECT_MSG_HANDLER, ZBROWSER_READER_PAGE_URI, ZBROWSER_SAVED_LOGINS_FILENAME,
+    ZBROWSER_SESSION_RESTORE_MAX_TABS, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER,
+    ZBROWSER_SIDEBAR_CLOSE_MS, ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_HIDE_MS,
+    ZBROWSER_SIDEBAR_TRANSITION_MS, ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI,
+    ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
+    ZBROWSER_VAULT_MSG_HANDLER, ZBROWSER_VAULT_PROMPT_TTL_SECS, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
     ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB, ZBROWSER_WEBKIT_DEFAULT_DPI,
     ZBROWSER_WEBKIT_DEFAULT_USER_AGENT, ZBROWSER_WEBKIT_DISABLE_GPU_ENV,
     ZBROWSER_WEBKIT_DPI_PANGO_SCALE, ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV,
-    ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB, ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH,
-    ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS, ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES,
-    ZBROWSER_WEBKIT_NAV_SETTLE_MS, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI,
+    ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH, ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS,
+    ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES, ZBROWSER_WEBKIT_NAV_SETTLE_MS,
     ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS, ZBROWSER_WEBKIT_RAM_LIMIT_MB,
-    ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
-    ZBROWSER_WEBKIT_RAM_STRICT_GUI, ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
+    ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS, ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
     ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, ZBROWSER_WEBKIT_SANDBOX_ENV, ZoomMemoryStore,
     canonical_origin, classify_download_filename, create_bookmark_category, current_utc_rfc3339,
     delete_bookmark_category, delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut,
-    detect_idn_spoof, extract_url_host, find_container_preset, generate_default_strong_password,
-    generate_session_farble_seed, is_credential_origin_match, is_domain_in_list,
-    load_bookmark_categories, load_bookmarks_store, load_custom_bangs, load_pinned_shortcuts,
-    load_vault_credential_policy, load_zoom_memory, parse_hex_rgb,
-    record_history_visit_with_timestamp, remove_vault_credential_policy, rename_bookmark_category,
-    sanitize_credential_meta_url, sanitize_navigation_url, save_custom_adblock_rules,
-    save_standalone_browser_settings, save_vault_credential_policy, save_zoom_memory,
-    step_zoom_level, strip_tracking_params, update_bookmark_item, upsert_bookmark_item,
-    upsert_custom_bang, upsert_pinned_shortcut, write_owner_only_atomic,
+    detect_idn_spoof, extract_url_host, find_container_preset, find_memory_saver_preset,
+    generate_default_strong_password, generate_session_farble_seed, is_credential_origin_match,
+    is_domain_in_list, is_local_or_private_host, load_bookmark_categories, load_bookmarks_store,
+    load_custom_bangs, load_pinned_shortcuts, load_vault_credential_policy, load_zoom_memory,
+    parse_hex_rgb, record_history_visit_with_timestamp, remove_vault_credential_policy,
+    rename_bookmark_category, sanitize_credential_meta_url, sanitize_navigation_url,
+    save_custom_adblock_rules, save_standalone_browser_settings, save_vault_credential_policy,
+    save_zoom_memory, step_zoom_level, strip_tracking_params, update_bookmark_item,
+    upsert_bookmark_item, upsert_custom_bang, upsert_pinned_shortcut, write_owner_only_atomic,
 };
 use zeroize::Zeroizing;
 
@@ -160,6 +158,10 @@ pub struct SidecarLaunchConfig {
     pub remember_sessions: bool,
     pub save_history: bool,
     pub restore_session: bool,
+    pub lazy_session_restore: bool,
+    pub memory_saver_mode: String,
+    pub bfcache_enabled: bool,
+    pub hover_preconnect: bool,
     pub debug_logging: bool,
     pub font_preset: String,
     pub icon_pack: String,
@@ -181,6 +183,8 @@ struct TabEntry {
     container_id: String,
     muted: bool,
     sleeping_url: Option<String>,
+    saved_title: String,
+    saved_session_state: *mut c_void,
     reader_origin_url: Option<String>,
     last_sanitized_uri: String,
     ephemeral_context: *mut c_void,
@@ -189,6 +193,13 @@ struct TabEntry {
     last_origin: String,
     last_tab_label: String,
     last_active_at: Instant,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+struct SavedSessionTab {
+    url: String,
+    #[serde(default)]
+    title: String,
 }
 
 struct PendingScriptDialog {
@@ -302,6 +313,12 @@ struct EngineState {
     remember_sessions: bool,
     save_history: bool,
     restore_session: bool,
+    lazy_session_restore: bool,
+    memory_saver_mode: String,
+    bfcache_enabled: bool,
+    hover_preconnect: bool,
+    prefetched_dns_hosts: Vec<String>,
+    preconnect_adblock: AdblockEngine,
     debug_logging: bool,
     window: *mut c_void,
     window_destroy_hid: c_ulong,
@@ -2455,11 +2472,12 @@ fn apply_webkit_settings(
     webgl: bool,
     disable_gpu: bool,
     block_images: bool,
+    enable_bfcache: bool,
 ) {
     let gpu_accel = (gui && !disable_gpu) || webgl;
     unsafe {
         if let Some(set_pc) = api.webkit_settings_set_enable_page_cache {
-            set_pc(settings, 0);
+            set_pc(settings, i32::from(gui && enable_bfcache));
         }
         if let Some(set_hw) = api.webkit_settings_set_hardware_acceleration_policy {
             let policy = match (gui && !disable_gpu, webgl) {
@@ -3520,6 +3538,79 @@ extern "C" fn on_shield_script_message(
     });
 }
 
+/// Privacy-safe Hover-Intent Speculative DNS Preconnect handler (`zenkoPreconnect`):
+/// validates host is a public domain, checks against `AdblockEngine` so trackers/ads are NEVER
+/// preconnected, deduplicates in a bounded 64-entry ring, and calls `webkit_web_context_prefetch_dns`.
+extern "C" fn on_preconnect_script_message(
+    _ucm: *mut c_void,
+    js_result: *mut c_void,
+    _user_data: *mut c_void,
+) {
+    if js_result.is_null() {
+        return;
+    }
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if !state.gui || !state.hover_preconnect || state.web_context.is_null() {
+            return;
+        }
+        let Some(prefetch_fn) = state.api.webkit_web_context_prefetch_dns else {
+            return;
+        };
+        let Some(get_val) = state.api.webkit_javascript_result_get_js_value else {
+            return;
+        };
+        let raw_host: Option<String> = unsafe {
+            let jsc_val = get_val(js_result);
+            if jsc_val.is_null() || (state.api.jsc_value_is_undefined)(jsc_val) != 0 {
+                None
+            } else {
+                let raw_ptr = (state.api.jsc_value_to_json)(jsc_val, 0);
+                if raw_ptr.is_null() {
+                    None
+                } else {
+                    let s = WebKitApi::cstr_to_string(raw_ptr);
+                    (state.api.g_free)(raw_ptr as *mut c_void);
+                    serde_json::from_str::<Value>(&s)
+                        .ok()
+                        .and_then(|v| v.get("host").and_then(Value::as_str).map(str::to_string))
+                }
+            }
+        };
+        let Some(host) = raw_host.map(|h| h.trim().to_ascii_lowercase()) else {
+            return;
+        };
+        if !is_safe_preconnect_host(&host) {
+            return;
+        }
+        if state.prefetched_dns_hosts.iter().any(|h| h == &host) {
+            return;
+        }
+        let cur_host = state.active_site_host();
+        if state.block_trackers {
+            let probe_url = format!("https://{host}/");
+            if state
+                .preconnect_adblock
+                .check_network_request(&probe_url, &cur_host, "document")
+                .is_blocked()
+            {
+                return;
+            }
+        }
+        if state.prefetched_dns_hosts.len() >= ZBROWSER_HOVER_PRECONNECT_MAX_CACHE {
+            state.prefetched_dns_hosts.remove(0);
+        }
+        state.prefetched_dns_hosts.push(host.clone());
+        let c_host = WebKitApi::cstring(&host);
+        unsafe { prefetch_fn(state.web_context, c_host.as_ptr()) };
+    });
+}
+
 struct AdblockListUpdateResult {
     outcome: Result<(usize, usize), String>,
 }
@@ -3769,6 +3860,47 @@ extern "C" fn on_internal_script_message(
                 if let Some(v) = patch.get("restore_last_session").and_then(Value::as_bool) {
                     bcfg.restore_last_session = v;
                     state.restore_session = v;
+                }
+                if let Some(v) = patch.get("lazy_session_restore").and_then(Value::as_bool) {
+                    bcfg.lazy_session_restore = v;
+                    state.lazy_session_restore = v;
+                }
+                let mut perf_changed = false;
+                if let Some(ms) = patch.get("memory_saver_mode").and_then(Value::as_str) {
+                    let norm = find_memory_saver_preset(ms).id.to_string();
+                    bcfg.memory_saver_mode = norm.clone();
+                    if state.memory_saver_mode != norm {
+                        state.memory_saver_mode = norm;
+                        perf_changed = true;
+                    }
+                }
+                if let Some(v) = patch.get("bfcache_enabled").and_then(Value::as_bool) {
+                    bcfg.bfcache_enabled = v;
+                    if state.bfcache_enabled != v {
+                        state.bfcache_enabled = v;
+                        perf_changed = true;
+                    }
+                }
+                if let Some(v) = patch.get("hover_preconnect").and_then(Value::as_bool) {
+                    bcfg.hover_preconnect = v;
+                    state.hover_preconnect = v;
+                }
+                if perf_changed {
+                    let preset = find_memory_saver_preset(&state.memory_saver_mode);
+                    apply_webkit_memory_pressure_diet(
+                        &state.api,
+                        state.gui,
+                        &state.memory_saver_mode,
+                    );
+                    apply_webkit_settings(
+                        &state.api,
+                        state.settings,
+                        state.gui,
+                        state.webgl,
+                        state.disable_gpu,
+                        state.block_images,
+                        state.bfcache_enabled && preset.enable_bfcache,
+                    );
                 }
                 if let Some(w) = patch.get("viewport_width").and_then(Value::as_u64) {
                     bcfg.viewport_width = (w as u32).clamp(320, 3840);
@@ -4298,6 +4430,20 @@ unsafe fn create_bridge_ucm(
                     ucm,
                     sig.as_ptr(),
                     on_shield_script_message as *const c_void,
+                    ptr::null_mut(),
+                    ptr::null(),
+                    0,
+                );
+            }
+            let pre_name = WebKitApi::cstring(ZBROWSER_PRECONNECT_MSG_HANDLER);
+            if reg_fn(ucm, pre_name.as_ptr()) != 0 {
+                let sig = WebKitApi::cstring(&format!(
+                    "script-message-received::{ZBROWSER_PRECONNECT_MSG_HANDLER}"
+                ));
+                (api.g_signal_connect_data)(
+                    ucm,
+                    sig.as_ptr(),
+                    on_preconnect_script_message as *const c_void,
                     ptr::null_mut(),
                     ptr::null(),
                     0,
@@ -4851,6 +4997,11 @@ impl EngineState {
             if !removed.ephemeral_context.is_null() {
                 (self.api.g_object_unref)(removed.ephemeral_context);
             }
+            if !removed.saved_session_state.is_null()
+                && let Some(unref_ss) = self.api.webkit_web_view_session_state_unref
+            {
+                unref_ss(removed.saved_session_state);
+            }
         }
         self.clear_web_caches();
         if self.active_idx >= self.tabs.len() {
@@ -4870,27 +5021,28 @@ impl EngineState {
         if self.private_mode {
             return;
         }
-        let mut urls: Vec<String> = Vec::new();
+        let mut entries: Vec<SavedSessionTab> = Vec::new();
         for tab in &self.tabs {
-            let (u, _) = self.tab_url_and_title(tab.view);
-            if u.starts_with("http://") || u.starts_with("https://") {
-                urls.push(u);
+            let (raw_url, raw_title) = self.tab_url_and_title(tab.view);
+            let url = tab.sleeping_url.clone().unwrap_or(raw_url);
+            if url.starts_with("http://") || url.starts_with("https://") {
+                let title = if tab.sleeping_url.is_some() && !tab.saved_title.trim().is_empty() {
+                    tab.saved_title.clone()
+                } else {
+                    make_clean_tab_title(&raw_title, &url)
+                };
+                entries.push(SavedSessionTab { url, title });
             }
         }
-        persist_session_urls_if_allowed(&self.data_dir, &urls, self.private_mode);
+        persist_session_tabs_if_allowed(&self.data_dir, &entries, self.private_mode);
     }
 
-    fn load_saved_session_urls(&self) -> Vec<String> {
+    fn load_saved_session_tabs(&self) -> Vec<SavedSessionTab> {
         let path = self.data_dir.join(ZBROWSER_LAST_SESSION_FILENAME);
         let Ok(raw) = std::fs::read_to_string(&path) else {
             return Vec::new();
         };
-        serde_json::from_str::<Vec<String>>(&raw)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
-            .take(8)
-            .collect()
+        parse_saved_session_tabs(&raw)
     }
 
     fn is_vault_never_domain(&self, domain: &str) -> bool {
@@ -5536,20 +5688,31 @@ impl EngineState {
         let mut items: Vec<SidebarTabRenderItem> = Vec::with_capacity(self.tabs.len());
         let mut key = format!("{}|{}|", self.active_idx, self.icon_pack);
         for (idx, tab) in self.tabs.iter().enumerate() {
-            let (raw_url, title) = self.tab_url_and_title(tab.view);
-            let url = tab.sleeping_url.clone().unwrap_or(raw_url);
-            let clean = make_clean_tab_title(&title, &url);
-            let favicon_surface = self
-                .api
-                .webkit_web_view_get_favicon
-                .map(|f| unsafe { f(tab.view) })
-                .unwrap_or(ptr::null_mut());
-            let is_playing_audio = self
-                .api
-                .webkit_web_view_is_playing_audio
-                .map(|f| unsafe { f(tab.view) != 0 })
-                .unwrap_or(false);
+            let (raw_url, raw_title) = self.tab_url_and_title(tab.view);
             let is_sleeping = tab.sleeping_url.is_some();
+            let url = tab.sleeping_url.clone().unwrap_or(raw_url);
+            let title = if is_sleeping && !tab.saved_title.trim().is_empty() {
+                tab.saved_title.clone()
+            } else {
+                raw_title
+            };
+            let clean = make_clean_tab_title(&title, &url);
+            let favicon_surface = match is_sleeping {
+                true => ptr::null_mut(),
+                false => self
+                    .api
+                    .webkit_web_view_get_favicon
+                    .map(|f| unsafe { f(tab.view) })
+                    .unwrap_or(ptr::null_mut()),
+            };
+            let is_playing_audio = match is_sleeping {
+                true => false,
+                false => self
+                    .api
+                    .webkit_web_view_is_playing_audio
+                    .map(|f| unsafe { f(tab.view) != 0 })
+                    .unwrap_or(false),
+            };
             key.push_str(&tab.id);
             key.push(':');
             key.push_str(&clean);
@@ -6139,6 +6302,45 @@ impl EngineState {
         self.sync_sidebar_tabs_ui();
     }
 
+    fn sleep_tab_at_index(&mut self, idx: usize) -> bool {
+        let Some(tab) = self.tabs.get(idx) else {
+            return false;
+        };
+        if tab.sleeping_url.is_some() {
+            return false;
+        }
+        let view = tab.view;
+        let (url, raw_title) = self.tab_url_and_title(view);
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return false;
+        }
+        let clean_title = make_clean_tab_title(&raw_title, &url);
+        let new_ss = self
+            .api
+            .webkit_web_view_get_session_state
+            .map(|f| unsafe { f(view) })
+            .unwrap_or(ptr::null_mut());
+        if let Some(tab_mut) = self.tabs.get_mut(idx) {
+            if !tab_mut.saved_session_state.is_null()
+                && let Some(unref_ss) = self.api.webkit_web_view_session_state_unref
+            {
+                unsafe { unref_ss(tab_mut.saved_session_state) };
+            }
+            tab_mut.saved_session_state = new_ss;
+            tab_mut.saved_title = clean_title;
+            tab_mut.sleeping_url = Some(url);
+            tab_mut.last_origin.clear();
+        }
+        let blank = WebKitApi::cstring("about:blank");
+        unsafe {
+            (self.api.webkit_web_view_load_uri)(view, blank.as_ptr());
+            if let Some(term) = self.api.webkit_web_view_terminate_web_process {
+                term(view);
+            }
+        }
+        true
+    }
+
     fn toggle_tab_sleep(&mut self, tab_id: &str) {
         let Some(idx) = self.tabs.iter().position(|t| t.id == tab_id) else {
             return;
@@ -6147,18 +6349,8 @@ impl EngineState {
             self.wake_tab_if_sleeping(idx);
             return;
         }
-        let (url, _) = self.tab_url_and_title(self.tabs[idx].view);
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
+        if !self.sleep_tab_at_index(idx) {
             return;
-        }
-        self.tabs[idx].sleeping_url = Some(url);
-        let view = self.tabs[idx].view;
-        let blank = WebKitApi::cstring("about:blank");
-        unsafe {
-            (self.api.webkit_web_view_load_uri)(view, blank.as_ptr());
-            if let Some(term) = self.api.webkit_web_view_terminate_web_process {
-                term(view);
-            }
         }
         self.clear_web_caches();
         self.last_sidebar_key.clear();
@@ -6174,16 +6366,30 @@ impl EngineState {
         let Some(url) = tab.sleeping_url.take() else {
             return;
         };
-        let c = WebKitApi::cstring(&url);
-        unsafe { (self.api.webkit_web_view_load_uri)(tab.view, c.as_ptr()) };
+        let saved_ss = tab.saved_session_state;
+        tab.saved_session_state = ptr::null_mut();
+        unsafe {
+            if !saved_ss.is_null() {
+                if let Some(restore) = self.api.webkit_web_view_restore_session_state {
+                    restore(tab.view, saved_ss);
+                }
+                if let Some(unref_ss) = self.api.webkit_web_view_session_state_unref {
+                    unref_ss(saved_ss);
+                }
+            }
+            let c = WebKitApi::cstring(&url);
+            (self.api.webkit_web_view_load_uri)(tab.view, c.as_ptr());
+        }
         self.last_sidebar_key.clear();
         self.sync_sidebar_tabs_ui();
     }
 
-    /// Automatically hibernates idle background tabs (non-active, non-audio, idle > 15m when
-    /// > 4 tabs are open) to keep multi-tab RAM minimal for both humans and AI agents.
+    /// Automatically hibernates idle background tabs according to the active `MemorySaverPreset`
+    /// (`balanced` = 10m / >2 tabs, `maximum` = 3m / >1 tab, `off` = disabled), skipping active
+    /// tabs, audio-playing tabs, and internal `zenko://` pages while preserving session state.
     fn hibernate_idle_background_tabs(&mut self) -> usize {
-        if self.tabs.len() <= ZBROWSER_IDLE_TAB_MIN_COUNT {
+        let preset = find_memory_saver_preset(&self.memory_saver_mode);
+        if preset.idle_hibernate_secs == 0 || self.tabs.len() <= preset.idle_min_tabs {
             return 0;
         }
         let mut to_sleep: Vec<usize> = Vec::new();
@@ -6191,7 +6397,7 @@ impl EngineState {
             if idx == self.active_idx || tab.sleeping_url.is_some() {
                 continue;
             }
-            if tab.last_active_at.elapsed().as_secs() < ZBROWSER_IDLE_TAB_HIBERNATE_SECS {
+            if tab.last_active_at.elapsed().as_secs() < preset.idle_hibernate_secs {
                 continue;
             }
             let playing_audio = self
@@ -6207,21 +6413,14 @@ impl EngineState {
                 to_sleep.push(idx);
             }
         }
-        let count = to_sleep.len();
+        let mut count = 0usize;
+        for idx in to_sleep {
+            if self.sleep_tab_at_index(idx) {
+                count += 1;
+            }
+        }
         if count == 0 {
             return 0;
-        }
-        let blank = WebKitApi::cstring("about:blank");
-        for idx in to_sleep {
-            let (url, _) = self.tab_url_and_title(self.tabs[idx].view);
-            self.tabs[idx].sleeping_url = Some(url);
-            let view = self.tabs[idx].view;
-            unsafe {
-                (self.api.webkit_web_view_load_uri)(view, blank.as_ptr());
-                if let Some(term) = self.api.webkit_web_view_terminate_web_process {
-                    term(view);
-                }
-            }
         }
         self.clear_web_caches();
         self.last_sidebar_key.clear();
@@ -6249,6 +6448,7 @@ impl EngineState {
             })
             .count();
         let hibernated_tabs = self.tabs.iter().filter(|t| t.sleeping_url.is_some()).count();
+        let preset = find_memory_saver_preset(&self.memory_saver_mode);
         json!({
             "sandbox_enabled": self.webkit_sandbox_active,
             "tls_strict": true,
@@ -6267,8 +6467,13 @@ impl EngineState {
             "vault_health": health,
             "saved_logins_count": metas.len(),
             "agent_allowed_logins_count": agent_allowed_count,
-            "idle_hibernation_enabled": true,
+            "idle_hibernation_enabled": preset.idle_hibernate_secs > 0,
             "hibernated_tabs_count": hibernated_tabs,
+            "memory_saver_mode": preset.id,
+            "lazy_session_restore": self.lazy_session_restore,
+            "bfcache_enabled": self.gui && self.bfcache_enabled && preset.enable_bfcache,
+            "hover_preconnect": self.hover_preconnect,
+            "prefetched_dns_count": self.prefetched_dns_hosts.len(),
         })
     }
 
@@ -7325,6 +7530,7 @@ impl EngineState {
                 }
             }
 
+            let preset = find_memory_saver_preset(&self.memory_saver_mode);
             apply_webkit_settings(
                 &self.api,
                 self.settings,
@@ -7332,8 +7538,9 @@ impl EngineState {
                 self.webgl,
                 self.disable_gpu,
                 self.block_images,
+                self.bfcache_enabled && preset.enable_bfcache,
             );
-            apply_webkit_memory_pressure_diet(&self.api, self.gui);
+            apply_webkit_memory_pressure_diet(&self.api, self.gui, &self.memory_saver_mode);
             let cache_model = match self.gui {
                 true => WEBKIT_CACHE_MODEL_WEB_BROWSER,
                 false => WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER,
@@ -7712,6 +7919,8 @@ impl EngineState {
             container_id: resolved_container,
             muted: false,
             sleeping_url: None,
+            saved_title: String::new(),
+            saved_session_state: ptr::null_mut(),
             reader_origin_url: None,
             last_sanitized_uri: String::new(),
             ephemeral_context,
@@ -7726,6 +7935,26 @@ impl EngineState {
         self.sync_active_header();
         apply_webkit_focus_state(&self.api, self.window, view, true);
         self.active_idx
+    }
+
+    /// Creates a lazy-restored deferred background tab (`0 MB` WebProcess until clicked):
+    /// registers the sidebar entry with its saved URL & title while leaving the underlying
+    /// `WebKitWebView` unloaded (`sleeping_url = Some(url)`) and keeping `active_idx` unchanged.
+    fn create_deferred_tab(&mut self, url: &str, title: &str) -> usize {
+        let prev_active = self.active_idx;
+        let idx = self.create_tab_in_container(None, "default");
+        if let Some(tab) = self.tabs.get_mut(idx) {
+            tab.sleeping_url = Some(url.to_string());
+            tab.saved_title = make_clean_tab_title(title, url);
+            tab.last_origin.clear();
+        }
+        if prev_active < self.tabs.len() {
+            self.active_idx = prev_active;
+            unsafe {
+                (self.api.gtk_notebook_set_current_page)(self.notebook, prev_active as c_int);
+            }
+        }
+        idx
     }
 
     fn active_view(&self) -> Option<*mut c_void> {
@@ -8772,6 +9001,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
             };
             state.full_render_override = full_override;
             let effective_rich = state.gui || state.full_render_override;
+            let preset = find_memory_saver_preset(&state.memory_saver_mode);
             apply_webkit_settings(
                 &state.api,
                 state.settings,
@@ -8779,6 +9009,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 state.webgl,
                 state.disable_gpu,
                 block_imgs,
+                state.bfcache_enabled && preset.enable_bfcache,
             );
             unsafe {
                 let cm = match effective_rich {
@@ -9337,7 +9568,7 @@ extern "C" fn on_window_destroy(_widget: *mut c_void, user_data: *mut c_void) {
     unsafe { quit_fn() };
 }
 
-fn apply_webkit_memory_pressure_diet(api: &WebKitApi, gui: bool) {
+fn apply_webkit_memory_pressure_diet(api: &WebKitApi, gui: bool, memory_saver_mode: &str) {
     if let (Some(new_fn), Some(set_limit), Some(set_mgr), Some(free_fn)) = (
         api.webkit_memory_pressure_settings_new,
         api.webkit_memory_pressure_settings_set_memory_limit,
@@ -9348,12 +9579,15 @@ fn apply_webkit_memory_pressure_diet(api: &WebKitApi, gui: bool) {
             let mps = new_fn();
             if !mps.is_null() {
                 let (limit_mb, conservative, strict, poll_secs) = match gui {
-                    true => (
-                        ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB,
-                        ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI,
-                        ZBROWSER_WEBKIT_RAM_STRICT_GUI,
-                        ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI,
-                    ),
+                    true => {
+                        let preset = find_memory_saver_preset(memory_saver_mode);
+                        (
+                            preset.webkit_ram_limit_mb,
+                            preset.conservative_threshold,
+                            preset.strict_threshold,
+                            preset.poll_secs,
+                        )
+                    }
                     false => (
                         ZBROWSER_WEBKIT_RAM_LIMIT_MB,
                         ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
@@ -9610,7 +9844,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         initial_shield,
         webkit_sandbox_active,
     ) = unsafe {
-        apply_webkit_memory_pressure_diet(&api, cfg.gui);
+        apply_webkit_memory_pressure_diet(&api, cfg.gui, &cfg.memory_saver_mode);
         let wdm = (api.webkit_website_data_manager_new)(
             k_data.as_ptr(),
             v_data.as_ptr(),
@@ -9689,7 +9923,16 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
 
         let settings = (api.webkit_settings_new)();
         (api.g_object_ref_sink)(settings);
-        apply_webkit_settings(&api, settings, cfg.gui, webgl, disable_gpu, cfg.block_images);
+        let startup_preset = find_memory_saver_preset(&cfg.memory_saver_mode);
+        apply_webkit_settings(
+            &api,
+            settings,
+            cfg.gui,
+            webgl,
+            disable_gpu,
+            cfg.block_images,
+            cfg.bfcache_enabled && startup_preset.enable_bfcache,
+        );
 
         let (window, chrome, window_destroy_hid) = create_container_window(
             &api,
@@ -9776,7 +10019,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         block_trackers: cfg.block_trackers,
         adblock_level: initial_adblock_level,
         youtube_ad_shield: cfg.youtube_ad_shield,
-        adblock_allowlist: cfg.adblock_allowlist,
+        adblock_allowlist: cfg.adblock_allowlist.clone(),
         cookie_banner_block: cfg.cookie_banner_block,
         strip_tracking_params: cfg.strip_tracking_params,
         debounce_redirects: cfg.debounce_redirects,
@@ -9827,6 +10070,17 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         remember_sessions: cfg.remember_sessions,
         save_history: cfg.save_history,
         restore_session: cfg.restore_session,
+        lazy_session_restore: cfg.lazy_session_restore,
+        memory_saver_mode: find_memory_saver_preset(&cfg.memory_saver_mode)
+            .id
+            .to_string(),
+        bfcache_enabled: cfg.bfcache_enabled,
+        hover_preconnect: cfg.hover_preconnect,
+        prefetched_dns_hosts: Vec::new(),
+        preconnect_adblock: AdblockEngine::from_ruleset(
+            &AdblockRuleSet::with_builtins(initial_adblock_level),
+            &cfg.adblock_allowlist,
+        ),
         debug_logging: cfg.debug_logging,
         window,
         window_destroy_hid,
@@ -9889,13 +10143,23 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             }
         }
     } else if state.gui && state.restore_session {
-        let restored = state.load_saved_session_urls();
+        let restored = state.load_saved_session_tabs();
         if restored.is_empty() {
             state.create_tab(None, false);
             state.load_start_page_on_active();
         } else {
-            for u in restored {
-                state.create_tab(Some(&u), false);
+            for (idx, entry) in restored.into_iter().enumerate() {
+                if idx == 0 || !state.lazy_session_restore {
+                    state.create_tab(Some(&entry.url), false);
+                } else {
+                    state.create_deferred_tab(&entry.url, &entry.title);
+                }
+            }
+            if state.lazy_session_restore && !state.tabs.is_empty() {
+                state.active_idx = 0;
+                unsafe {
+                    (state.api.gtk_notebook_set_current_page)(state.notebook, 0);
+                }
             }
         }
     } else {
@@ -10112,7 +10376,63 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates that a hover-intent speculative preconnect host is a safe public DNS hostname
+/// (never an IP literal, loopback, RFC1918 private LAN, or malformed label).
+fn is_safe_preconnect_host(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    if h.len() < 3 || h.len() > 253 || !h.contains('.') || is_local_or_private_host(&h) {
+        return false;
+    }
+    if h.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    h.bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
+        && !h.starts_with('.')
+        && !h.ends_with('.')
+        && !h.contains("..")
+}
+
+/// Persists structured HTTP(S) tab entries (URL + title) for lazy session restore unless `--private`.
+fn persist_session_tabs_if_allowed(
+    data_dir: &Path,
+    tabs: &[SavedSessionTab],
+    private_mode: bool,
+) -> bool {
+    if private_mode {
+        return false;
+    }
+    let path = data_dir.join(ZBROWSER_LAST_SESSION_FILENAME);
+    if let Ok(bytes) = serde_json::to_vec_pretty(tabs) {
+        write_owner_only_atomic(&path, &bytes).is_ok()
+    } else {
+        false
+    }
+}
+
+/// Parses both modern structured `[{url, title}]` and legacy `["https://..."]` session restore files.
+fn parse_saved_session_tabs(raw: &str) -> Vec<SavedSessionTab> {
+    if let Ok(structured) = serde_json::from_str::<Vec<SavedSessionTab>>(raw) {
+        return structured
+            .into_iter()
+            .filter(|e| e.url.starts_with("http://") || e.url.starts_with("https://"))
+            .take(ZBROWSER_SESSION_RESTORE_MAX_TABS)
+            .collect();
+    }
+    serde_json::from_str::<Vec<String>>(raw)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+        .take(ZBROWSER_SESSION_RESTORE_MAX_TABS)
+        .map(|url| SavedSessionTab {
+            title: String::new(),
+            url,
+        })
+        .collect()
+}
+
 /// Persists open HTTP(S) tab URLs to `browser_last_session.json` unless running in `--private` mode.
+#[cfg(test)]
 fn persist_session_urls_if_allowed(data_dir: &Path, urls: &[String], private_mode: bool) -> bool {
     if private_mode {
         return false;
@@ -10168,6 +10488,29 @@ mod tests {
         assert!(!after.contains("secret.example.com"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_session_parser_handles_structured_and_legacy_formats_and_preconnect_guard() {
+        let structured = r#"[{"url":"https://github.com/rust-lang","title":"Rust"},{"url":"javascript:alert(1)","title":"Bad"}]"#;
+        let parsed = parse_saved_session_tabs(structured);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].url, "https://github.com/rust-lang");
+        assert_eq!(parsed[0].title, "Rust");
+
+        let legacy = r#"["https://example.com/a","file:///etc/passwd","http://localhost:3000"]"#;
+        let parsed_legacy = parse_saved_session_tabs(legacy);
+        assert_eq!(parsed_legacy.len(), 2);
+        assert_eq!(parsed_legacy[0].url, "https://example.com/a");
+        assert_eq!(parsed_legacy[1].url, "http://localhost:3000");
+
+        assert!(is_safe_preconnect_host("github.com"));
+        assert!(is_safe_preconnect_host("docs.rs"));
+        assert!(!is_safe_preconnect_host("localhost"));
+        assert!(!is_safe_preconnect_host("127.0.0.1"));
+        assert!(!is_safe_preconnect_host("192.168.1.1"));
+        assert!(!is_safe_preconnect_host("internal.local"));
+        assert!(!is_safe_preconnect_host("bad..host"));
     }
 
     #[test]

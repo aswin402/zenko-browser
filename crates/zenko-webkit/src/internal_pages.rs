@@ -16,7 +16,8 @@ use zenko_browser_core::{
     ZBROWSER_ADBLOCK_LIST_SOURCES, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
     ZBROWSER_CHROME_STYLES, ZBROWSER_CONTAINER_PRESETS, ZBROWSER_ENGINE_DESCRIPTORS,
     ZBROWSER_FONT_PRESETS, ZBROWSER_ICON_PACKS, ZBROWSER_IPC_SOCKET_NAME,
-    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS,
+    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_MEMORY_SAVER_PRESETS, ZBROWSER_SAVED_LOGINS_FILENAME,
+    ZBROWSER_SEARCH_BANGS,
     ZBROWSER_SEARCH_ENGINES, ZBROWSER_THEME_PRESETS, ZBROWSER_VAULT_ENC_FILENAME,
     ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_WINDOW_CONTROL_STYLES, find_font_preset,
     load_bookmark_categories, load_bookmarks_store, load_custom_adblock_rules, load_custom_bangs,
@@ -187,6 +188,7 @@ pub fn build_settings_state_payload_with_shield(
         "shield_blocked_count": shield_blocked_count,
         "custom_adblock_rules": custom_adblock_rules,
         "engines": ZBROWSER_ENGINE_DESCRIPTORS,
+        "memory_saver_presets": ZBROWSER_MEMORY_SAVER_PRESETS,
         "bangs": bangs,
         "saved_logins": saved_logins,
         "never_save_domains": never_save_domains,
@@ -2347,6 +2349,51 @@ kbd {{
     <section class="sec" id="sec-ai">
       <div class="band">
         <div class="band-meta">
+          <h2 class="band-title">Performance &amp; Memory Saver</h2>
+          <p class="band-desc">Control automatic tab hibernation, WebKit RAM pressure limits, lazy session restore, Back/Forward Cache, and hover-intent preconnect.</p>
+          <p class="band-summary" id="sumPerf"></p>
+        </div>
+        <div class="panel">
+          <div class="row" data-search="memory saver balanced maximum off ram sleep hibernate pressure">
+            <div class="row-copy">
+              <div class="row-label">Memory Saver mode</div>
+              <div class="row-hint" id="memSaverNote">Sleeps idle background tabs and tunes WebKit memory pressure limits automatically.</div>
+            </div>
+            <div class="dd" data-dd="cfgMemorySaver">
+              <input type="hidden" id="cfgMemorySaver" value="" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Memory Saver mode">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Memory Saver mode"></div>
+            </div>
+          </div>
+          <div class="row row-toggle" data-search="lazy session restore on demand startup ram deferred tabs">
+            <div class="row-copy">
+              <div class="row-label">Lazy on-demand session restore</div>
+              <div class="row-hint">Keep restored background tabs asleep (0 MB WebProcess) until you click them.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgLazyRestore" aria-label="Lazy on-demand session restore" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="bfcache back forward cache instant history navigation">
+            <div class="row-copy">
+              <div class="row-label">Instant Back/Forward Cache (BFCache)</div>
+              <div class="row-hint">Keep recent page snapshots ready for instant Back/Forward navigation (auto-disabled in Maximum RAM Saver).</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgBfcache" aria-label="Instant Back/Forward Cache" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="hover preconnect speculative dns prefetch faster links privacy">
+            <div class="row-copy">
+              <div class="row-label">Privacy-safe hover preconnect</div>
+              <div class="row-hint">Pre-resolve hovered public HTTPS link hosts after 85ms (strictly filtered through Zenko Shield so trackers never preconnect).</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHoverPreconnect" aria-label="Privacy-safe hover preconnect" /><span class="slider"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
           <h2 class="band-title">Engine routing</h2>
           <p class="band-desc">Select the primary engine and how Zenko routes DRM sites or headless automation tasks.</p>
           <p class="band-summary" id="sumEngine"></p>
@@ -2872,7 +2919,7 @@ function hydrateControls() {{
   applyActiveIconPackDom(activeIconPackId());
   renderNav();
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.13');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.14');
 
   renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);
@@ -3028,6 +3075,25 @@ function hydrateControls() {{
     `).join('') + `</div>` : '<div class="empty-slot">No excluded domains.</div>';
   }}
 
+  const memPresets = (STATE.memory_saver_presets || [
+    {{ id: 'balanced', label: 'Balanced (Recommended)', note: '10 min idle sleep, 1 GB cap, BFCache on' }},
+    {{ id: 'maximum', label: 'Maximum RAM Saver', note: '3 min idle sleep, 512 MB cap' }},
+    {{ id: 'off', label: 'Off (Manual Sleep Only)', note: 'Manual sleep only, 2.5 GB cap' }},
+  ]);
+  const curMem = cfg.memory_saver_mode || 'balanced';
+  renderDropdown('cfgMemorySaver', memPresets, curMem);
+  const activeMem = memPresets.find((m) => m.id === curMem) || memPresets[0];
+  const memNoteEl = document.getElementById('memSaverNote');
+  if (memNoteEl && activeMem && activeMem.note) memNoteEl.textContent = activeMem.note;
+  document.getElementById('cfgLazyRestore').checked = cfg.lazy_session_restore !== false;
+  document.getElementById('cfgBfcache').checked = cfg.bfcache_enabled !== false;
+  document.getElementById('cfgHoverPreconnect').checked = cfg.hover_preconnect !== false;
+  const sumPerfEl = document.getElementById('sumPerf');
+  if (sumPerfEl) {{
+    sumPerfEl.textContent =
+      `Memory Saver: ${{curMem}} · Lazy restore ${{cfg.lazy_session_restore !== false ? 'on' : 'off'}} · BFCache ${{cfg.bfcache_enabled !== false && curMem !== 'maximum' ? 'on' : 'off'}}`;
+  }}
+
   const engines = [{{ id: 'auto', label: 'Auto (Recommended)' }}, ...(STATE.engines || [])];
   renderDropdown('cfgBackend', engines, cfg.backend || 'auto');
   document.getElementById('cfgDomainRouting').checked = Boolean(cfg.auto_domain_routing);
@@ -3089,6 +3155,10 @@ function saveCurrentSettings(themePatch) {{
   const patch = {{
     search_engine: document.getElementById('cfgSearch').value,
     restore_last_session: document.getElementById('cfgRestore').checked,
+    lazy_session_restore: document.getElementById('cfgLazyRestore').checked,
+    memory_saver_mode: document.getElementById('cfgMemorySaver').value || 'balanced',
+    bfcache_enabled: document.getElementById('cfgBfcache').checked,
+    hover_preconnect: document.getElementById('cfgHoverPreconnect').checked,
     viewport_width: Number(document.getElementById('cfgWidth').value) || 1280,
     viewport_height: Number(document.getElementById('cfgHeight').value) || 840,
     block_trackers: document.getElementById('cfgTrackers').checked,
@@ -3224,7 +3294,8 @@ document.getElementById('searchClear').addEventListener('click', () => {{
 }});
 
 [
-  'cfgRestore', 'cfgWidth', 'cfgHeight', 'cfgCompactMode',
+  'cfgRestore', 'cfgLazyRestore', 'cfgBfcache', 'cfgHoverPreconnect',
+  'cfgWidth', 'cfgHeight', 'cfgCompactMode',
   'cfgTrackers', 'cfgYoutubeShield', 'cfgCookieBanners', 'cfgStripTracking',
   'cfgDebounce', 'cfgHttpsFirst', 'cfgFarbling', 'cfgForgetful', 'cfgAllowlist',
   'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
@@ -3499,6 +3570,10 @@ mod tests {
         assert!(set_html.contains("Apple SF Pro"));
         assert!(set_html.contains("Samsung One UI"));
         assert!(set_html.contains("Zenko Shield"));
+        assert!(set_html.contains("cfgMemorySaver"));
+        assert!(set_html.contains("cfgLazyRestore"));
+        assert!(set_html.contains("cfgBfcache"));
+        assert!(set_html.contains("cfgHoverPreconnect"));
         assert!(set_html.contains("cfgYoutubeShield"));
         assert!(set_html.contains("cfgAdblockLevel"));
         assert!(set_html.contains("cfgCustomRules"));

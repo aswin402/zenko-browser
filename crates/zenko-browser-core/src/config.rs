@@ -279,6 +279,18 @@ pub struct BrowserConfig {
     /// Restore previously open HTTP(S) tabs automatically when opening Zenko Browser in GUI mode.
     #[serde(default)]
     pub restore_last_session: bool,
+    /// Defer loading background restored tabs until clicked (`0 MB` until activated, Firefox/Brave-style).
+    #[serde(default = "default_true")]
+    pub lazy_session_restore: bool,
+    /// Memory Saver tier (`balanced` | `maximum` | `off`) controlling idle tab sleep & WebKit RAM pressure.
+    #[serde(default = "default_memory_saver_mode")]
+    pub memory_saver_mode: String,
+    /// Enable instant Back/Forward Cache (BFCache) in desktop GUI mode when Memory Saver allows it.
+    #[serde(default = "default_true")]
+    pub bfcache_enabled: bool,
+    /// Pre-resolve non-tracker HTTPS link hosts after an 85ms hover (privacy-safe speculative preconnect).
+    #[serde(default = "default_true")]
+    pub hover_preconnect: bool,
     /// Active UI typography preset ID (`apple_sf`, `samsung_one`, `google_sans`, `openmono`, ...).
     #[serde(default = "default_browser_font_preset")]
     pub font_preset: String,
@@ -333,6 +345,10 @@ impl Default for BrowserConfig {
             auto_domain_routing: true,
             domain_backends: std::collections::BTreeMap::new(),
             restore_last_session: false,
+            lazy_session_restore: true,
+            memory_saver_mode: default_memory_saver_mode(),
+            bfcache_enabled: true,
+            hover_preconnect: true,
             font_preset: default_browser_font_preset(),
             icon_pack: default_browser_icon_pack(),
             overlay: BrowserOverlayConfig::default(),
@@ -379,6 +395,9 @@ fn default_browser_icon_pack() -> String {
 }
 fn default_adblock_level() -> String {
     ZBROWSER_DEFAULT_ADBLOCK_LEVEL.to_string()
+}
+fn default_memory_saver_mode() -> String {
+    ZBROWSER_DEFAULT_MEMORY_SAVER_MODE.to_string()
 }
 
 /// Atomically updates `[browser]` and `[browser_theme]` sections inside `zenko.toml` while

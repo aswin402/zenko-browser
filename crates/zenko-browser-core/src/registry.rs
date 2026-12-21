@@ -739,3 +739,92 @@ pub fn find_icon_pack(id: &str) -> &'static BrowserIconPack {
         .find(|p| p.id == needle)
         .unwrap_or(&ZBROWSER_ICON_PACKS[0])
 }
+
+/// Declarative Memory Saver & WebKit RAM pressure preset (inspired by Helium/Brave/Zen).
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct MemorySaverPreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    /// Idle seconds before background non-audio tabs are hibernated (`0` disables auto-sleep).
+    pub idle_hibernate_secs: u64,
+    /// Minimum open tabs before automatic background hibernation engages.
+    pub idle_min_tabs: usize,
+    /// Target per-process `WebKitMemoryPressureSettings` ceiling in MiB for desktop GUI mode.
+    pub webkit_ram_limit_mb: u32,
+    /// Conservative WebKit GC/cache purge threshold (`0.0..1.0`).
+    pub conservative_threshold: f64,
+    /// Strict WebKit GC/cache purge threshold (`> conservative_threshold`).
+    pub strict_threshold: f64,
+    /// WebKit memory pressure poll cadence in seconds.
+    pub poll_secs: f64,
+    /// Whether desktop GUI Back/Forward Cache (BFCache) is enabled under this preset.
+    pub enable_bfcache: bool,
+}
+
+pub const ZBROWSER_MEMORY_SAVER_PRESETS: &[MemorySaverPreset] = &[
+    MemorySaverPreset {
+        id: "balanced",
+        label: "Balanced (Recommended)",
+        note: "Sleeps idle background tabs after 10 min (>2 tabs), 1 GB WebKit pressure cap, instant BFCache",
+        idle_hibernate_secs: 600,
+        idle_min_tabs: 2,
+        webkit_ram_limit_mb: 1024,
+        conservative_threshold: 0.72,
+        strict_threshold: 0.88,
+        poll_secs: 8.0,
+        enable_bfcache: true,
+    },
+    MemorySaverPreset {
+        id: "maximum",
+        label: "Maximum RAM Saver",
+        note: "Sleeps idle background tabs after 3 min (>1 tab), tight 512 MB WebKit pressure cap, minimal cache",
+        idle_hibernate_secs: 180,
+        idle_min_tabs: 1,
+        webkit_ram_limit_mb: 512,
+        conservative_threshold: 0.60,
+        strict_threshold: 0.80,
+        poll_secs: 4.0,
+        enable_bfcache: false,
+    },
+    MemorySaverPreset {
+        id: "off",
+        label: "Off (Manual Sleep Only)",
+        note: "Never auto-hibernates background tabs; generous 2.5 GB cap and full BFCache",
+        idle_hibernate_secs: 0,
+        idle_min_tabs: usize::MAX,
+        webkit_ram_limit_mb: 2560,
+        conservative_threshold: 0.82,
+        strict_threshold: 0.94,
+        poll_secs: 15.0,
+        enable_bfcache: true,
+    },
+];
+
+pub fn find_memory_saver_preset(id: &str) -> &'static MemorySaverPreset {
+    let needle = id.trim().to_ascii_lowercase();
+    ZBROWSER_MEMORY_SAVER_PRESETS
+        .iter()
+        .find(|p| p.id == needle)
+        .unwrap_or(&ZBROWSER_MEMORY_SAVER_PRESETS[0])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_saver_presets_satisfy_webkit_pressure_invariants() {
+        for preset in ZBROWSER_MEMORY_SAVER_PRESETS {
+            assert!(preset.webkit_ram_limit_mb >= 256);
+            assert!(preset.conservative_threshold > 0.0 && preset.conservative_threshold < 1.0);
+            assert!(preset.strict_threshold > preset.conservative_threshold);
+            assert!(preset.strict_threshold < 1.0);
+            assert!(preset.poll_secs >= 1.0);
+        }
+        assert_eq!(find_memory_saver_preset("balanced").id, "balanced");
+        assert_eq!(find_memory_saver_preset("maximum").id, "maximum");
+        assert_eq!(find_memory_saver_preset("off").id, "off");
+        assert_eq!(find_memory_saver_preset("unknown").id, "balanced");
+    }
+}
