@@ -2,6 +2,14 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.12] - 2026-12-21
+
+### Fixed
+- **Wayland Command Palette Visibility & First-Open Focus Reliability ([ffi.rs](crates/zenko-webkit/src/ffi.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs), [palette.rs](crates/zenko-webkit/src/palette.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):**
+  - Gated X11-only `gdk_window_ensure_native` and `gdk_window_shape_combine_region` strictly behind `is_x11_gdk_backend()` so native Wayland sessions never detach `palette_view` into an unmapped subsurface.
+  - Enabled a 32-bit RGBA visual (`gdk_screen_get_rgba_visual` + `gtk_widget_set_visual`) on GUI windows and gave `palette_view` its own lightweight Cairo-backed `WebKitSettings` (`WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER`) with transparent `webkitwebview#zenko-palette-view` styling for clean Wayland alpha compositing and lower RAM usage.
+  - Replaced the racy `focus-out-event` / `field.blur` auto-close handlers (which could dismiss the palette before `palette_ready` on first open or when clicking `⌘` in the sidebar) with non-focusing sidebar top action buttons, a `220ms` open guard on tab `button-press-event`, and transparent-surround click dismissal.
+
 ## [0.1.11] - 2026-12-21
 
 ### Changed

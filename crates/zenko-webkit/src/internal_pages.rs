@@ -2794,7 +2794,7 @@ function hydrateControls() {{
   applyActiveIconPackDom(activeIconPackId());
   renderNav();
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.11');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.12');
 
   renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);

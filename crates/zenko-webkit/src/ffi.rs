@@ -378,6 +378,7 @@ pub struct WebKitApi {
     pub gtk_box_new: Option<unsafe extern "C" fn(c_int, c_int) -> *mut c_void>,
     pub gtk_box_pack_start: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, GBoolean, GBoolean, c_uint)>,
     pub gtk_widget_set_name: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub gtk_widget_set_visual: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub gtk_widget_set_tooltip_text: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub gtk_widget_get_window: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub gtk_widget_get_has_window: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
@@ -433,6 +434,7 @@ pub struct WebKitApi {
 
     // GDK3 (Theme CSS Screen + DPI Floor + Native Pointer/Keyboard Synthesis)
     pub gdk_screen_get_default: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub gdk_screen_get_rgba_visual: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub gdk_screen_set_resolution: Option<unsafe extern "C" fn(*mut c_void, f64)>,
     pub gdk_display_get_default: Option<unsafe extern "C" fn() -> *mut c_void>,
     pub gdk_display_get_default_seat: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
@@ -983,6 +985,7 @@ impl WebKitApi {
                 gtk_box_new: load_opt_sym(gtk, "gtk_box_new"),
                 gtk_box_pack_start: load_opt_sym(gtk, "gtk_box_pack_start"),
                 gtk_widget_set_name: load_opt_sym(gtk, "gtk_widget_set_name"),
+                gtk_widget_set_visual: load_opt_sym(gtk, "gtk_widget_set_visual"),
                 gtk_widget_set_tooltip_text: load_opt_sym(gtk, "gtk_widget_set_tooltip_text"),
                 gtk_widget_get_window: load_opt_sym(gtk, "gtk_widget_get_window"),
                 gtk_widget_get_has_window: load_opt_sym(gtk, "gtk_widget_get_has_window"),
@@ -1058,6 +1061,7 @@ impl WebKitApi {
                 gtk_main_do_event: load_opt_sym(gtk, "gtk_main_do_event"),
 
                 gdk_screen_get_default: load_opt_sym(gdk, "gdk_screen_get_default"),
+                gdk_screen_get_rgba_visual: load_opt_sym(gdk, "gdk_screen_get_rgba_visual"),
                 gdk_screen_set_resolution: load_opt_sym(gdk, "gdk_screen_set_resolution"),
                 gdk_display_get_default: load_opt_sym(gdk, "gdk_display_get_default"),
                 gdk_display_get_default_seat: load_opt_sym(gdk, "gdk_display_get_default_seat"),

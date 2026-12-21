@@ -1337,7 +1337,8 @@ box#zenko-glance-bar {{
     padding: 6px 12px;
 }}
 overlay#zenko-viewport-overlay,
-box#zenko-palette-bar {{
+box#zenko-palette-bar,
+webkitwebview#zenko-palette-view {{
     background-color: transparent;
     background-image: none;
     border: none;
@@ -4114,6 +4115,9 @@ pub fn attach_minimal_chrome(
             let b = btn_new(lbl.as_ptr());
             set_widget_name(api, b, "zenko-sidebar-nav");
             set_tooltip(api, b, tip);
+            if let Some(set_cf) = api.gtk_widget_set_can_focus {
+                set_cf(b, 0);
+            }
             let nctx = Box::new(NavActionCtx {
                 on_action: on_nav_action,
                 action: act,

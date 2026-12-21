@@ -952,18 +952,10 @@ html, body {{
     }}
   }});
 
-  /* Away with nothing typed and it goes back. Away with
-     something typed and it stays: the value IS the reason the
-     field exists, and closing over it would either hide it or
-     throw it away. */
-  field.addEventListener('blur', () => {{
-    if (!field.value.trim() && open) {{
-      collapse(true);
-    }}
-  }});
-
+  /* Clicking anywhere in the transparent surround or the gap between the
+     floating search pill and the results card dismisses cleanly. */
   root.addEventListener('mousedown', (e) => {{
-    if ((e.target === root || e.target === sek) && open && !field.value.trim()) {{
+    if ((e.target === root || e.target === sek) && open) {{
       collapse(true);
     }}
   }});

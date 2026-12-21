@@ -262,6 +262,7 @@ struct EngineState {
     palette_ready: bool,
     palette_pending_query: Option<String>,
     palette_close_fallback_timer: c_uint,
+    palette_opened_at: Option<Instant>,
     palette_last_height: c_int,
     palette_last_shape: Option<PaletteShapeSpec>,
     sidebar_pinned: bool,
@@ -1021,7 +1022,7 @@ extern "C" fn on_palette_size_allocate(
     });
 }
 
-extern "C" fn on_palette_focus_out(
+extern "C" fn on_tab_view_button_press(
     _widget: *mut c_void,
     _event: *mut c_void,
     _user_data: *mut c_void,
@@ -1033,7 +1034,12 @@ extern "C" fn on_palette_focus_out(
         let Some(state) = borrow.as_mut() else {
             return;
         };
-        if is_palette_bar_visible(&state.api, &state.chrome) {
+        if is_palette_bar_visible(&state.api, &state.chrome)
+            && state
+                .palette_opened_at
+                .map(|t| t.elapsed().as_millis() >= 220)
+                .unwrap_or(true)
+        {
             state.close_palette(false);
         }
     });
@@ -4054,6 +4060,21 @@ fn create_container_window(
             (false, Some(offscreen_new)) => offscreen_new(),
             _ => (api.gtk_window_new)(GTK_WINDOW_TOPLEVEL),
         };
+        if gui
+            && let (Some(get_scr), Some(get_rgba), Some(set_vis)) = (
+                api.gdk_screen_get_default,
+                api.gdk_screen_get_rgba_visual,
+                api.gtk_widget_set_visual,
+            )
+        {
+            let scr = get_scr();
+            if !scr.is_null() {
+                let vis = get_rgba(scr);
+                if !vis.is_null() {
+                    set_vis(window, vis);
+                }
+            }
+        }
         let title_c = WebKitApi::cstring("Zenko Browser");
         (api.gtk_window_set_title)(window, title_c.as_ptr());
         (api.gtk_window_set_default_size)(window, width.max(320), height.max(320));
@@ -5318,6 +5339,19 @@ impl EngineState {
             let p_ctx = WebKitApi::cstring("web-context");
             let p_ucm_key = WebKitApi::cstring("user-content-manager");
             let p_set = WebKitApi::cstring("settings");
+            let p_settings = (self.api.webkit_settings_new)();
+            let use_settings = if !p_settings.is_null() {
+                (self.api.webkit_settings_set_auto_load_images)(p_settings, 1);
+                if let Some(set_hw) = self.api.webkit_settings_set_hardware_acceleration_policy {
+                    set_hw(p_settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
+                }
+                if let Some(set_pc) = self.api.webkit_settings_set_enable_page_cache {
+                    set_pc(p_settings, 0);
+                }
+                p_settings
+            } else {
+                self.settings
+            };
             let vtype = (self.api.webkit_web_view_get_type)();
             let p_view = (self.api.g_object_new)(
                 vtype,
@@ -5326,13 +5360,17 @@ impl EngineState {
                 p_ucm_key.as_ptr(),
                 p_ucm,
                 p_set.as_ptr(),
-                self.settings,
+                use_settings,
                 ptr::null::<c_void>(),
             );
+            if !p_settings.is_null() {
+                (self.api.g_object_unref)(p_settings);
+            }
             if p_view.is_null() {
                 (self.api.g_object_unref)(p_ucm);
                 return false;
             }
+            set_widget_name(&self.api, p_view, "zenko-palette-view");
             apply_transparent_webview_background(&self.api, p_view);
             if let Some(set_req) = self.api.gtk_widget_set_size_request {
                 set_req(p_view, ZBROWSER_PALETTE_FLOAT_WIDTH_PX, 72);
@@ -5342,15 +5380,6 @@ impl EngineState {
                 p_view,
                 sig_alloc.as_ptr(),
                 on_palette_size_allocate as *const c_void,
-                ptr::null_mut(),
-                ptr::null(),
-                0,
-            );
-            let sig_fout = WebKitApi::cstring("focus-out-event");
-            (self.api.g_signal_connect_data)(
-                p_view,
-                sig_fout.as_ptr(),
-                on_palette_focus_out as *const c_void,
                 ptr::null_mut(),
                 ptr::null(),
                 0,
@@ -5380,12 +5409,18 @@ impl EngineState {
         self.reapply_palette_shape();
     }
 
-    /// Clips `palette_bar` and `palette_view`'s child `GdkWindow`s to exact rounded-rect
-    /// silhouettes (standalone Bencho search pill + optional results card below) via
-    /// `gdk_window_shape_combine_region` so surrounding pixels and the gap between pill
-    /// and card are 100% see-through & click-through even over bright webpages during
-    /// live `requestAnimationFrame` spring animation.
+    /// On X11/XWayland, clips `palette_bar` and `palette_view`'s child `GdkWindow`s to exact
+    /// rounded-rect silhouettes (standalone Bencho search pill + optional results card below) via
+    /// `gdk_window_ensure_native` + `gdk_window_shape_combine_region` so surrounding pixels and
+    /// the air gap stay 100% see-through & click-through over hardware-accelerated tabs.
+    ///
+    /// On Wayland, calling `gdk_window_ensure_native` on child widgets inside `GtkOverlay`
+    /// detaches them into broken/invisible subsurfaces; instead Wayland relies on the window's
+    /// 32-bit RGBA visual + `palette_view`'s Cairo `HARDWARE_ACCELERATION_POLICY_NEVER` surface.
     fn reapply_palette_shape(&self) {
+        if !is_x11_gdk_backend() {
+            return;
+        }
         let Some(ref spec) = self.palette_last_shape else {
             return;
         };
@@ -5549,6 +5584,7 @@ impl EngineState {
             0 => 72,
             n => (78 + (n as i32) * 36 + 14).min(352),
         };
+        self.palette_opened_at = Some(Instant::now());
         self.palette_last_height = initial_h;
         if let Some(set_req) = self.api.gtk_widget_set_size_request {
             unsafe {
@@ -5563,6 +5599,22 @@ impl EngineState {
             }
         }
         show_palette_bar(&self.api, &self.chrome);
+        unsafe { (self.api.gtk_widget_show)(self.palette_view) };
+        if let Some(qres) = self.api.gtk_widget_queue_resize {
+            unsafe {
+                qres(self.chrome.palette_bar);
+                qres(self.palette_view);
+            }
+        }
+        if let Some(qdraw) = self.api.gtk_widget_queue_draw {
+            unsafe {
+                qdraw(self.chrome.palette_bar);
+                qdraw(self.palette_view);
+            }
+        }
+        if !self.sidebar_pinned {
+            self.set_sidebar_animated(false);
+        }
         let initial_pill_x = f64::from(ZBROWSER_PALETTE_FLOAT_WIDTH_PX - 48) * 0.5;
         self.apply_palette_window_shape(PaletteShapeSpec {
             width: ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
@@ -5614,6 +5666,7 @@ impl EngineState {
     fn finish_palette_close(&mut self) {
         self.cancel_palette_close_timer();
         self.palette_pending_query = None;
+        self.palette_opened_at = None;
         hide_palette_bar(&self.api, &self.chrome);
         if let Some(view) = self.active_view()
             && let Some(grab) = self.api.gtk_widget_grab_focus
@@ -6994,7 +7047,16 @@ impl EngineState {
         let sig_dialog = WebKitApi::cstring("script-dialog");
         let sig_load = WebKitApi::cstring("load-changed");
         let sig_term = WebKitApi::cstring("web-process-terminated");
+        let sig_btn = WebKitApi::cstring("button-press-event");
         unsafe {
+            (self.api.g_signal_connect_data)(
+                view,
+                sig_btn.as_ptr(),
+                on_tab_view_button_press as *const c_void,
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+            );
             (self.api.g_signal_connect_data)(
                 view,
                 sig_title.as_ptr(),
@@ -9170,6 +9232,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         palette_ready: false,
         palette_pending_query: None,
         palette_close_fallback_timer: 0,
+        palette_opened_at: None,
         palette_last_height: 0,
         palette_last_shape: None,
         sidebar_pinned: false,
