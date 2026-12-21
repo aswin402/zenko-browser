@@ -911,16 +911,28 @@
   function isVisible(el, viewportOnly, styleCache) {
     if (!el || el.nodeType !== 1) return false;
     if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
-    const style = getCachedStyle(el, styleCache);
-    if (!style || style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') === 0) {
-      return false;
-    }
+    // Fast-path geometry check before computing CSS styles (faster + rejects 0x0 / 1x1 hidden prompt-injection traps).
     const rect = el.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return false;
     if (viewportOnly) {
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 840;
       if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) return false;
+    }
+    const style = getCachedStyle(el, styleCache);
+    if (!style || style.display === 'none' || style.visibility === 'hidden') {
+      return false;
+    }
+    const opacity = parseFloat(style.opacity || '1');
+    if (Number.isFinite(opacity) && opacity < 0.05) return false;
+    const clipPath = String(style.clipPath || '').trim();
+    if (clipPath === 'inset(100%)' || clipPath === 'inset(50%)') return false;
+    const clip = String(style.clip || '').replace(/\s+/g, '');
+    if (clip === 'rect(0px,0px,0px,0px)' || clip === 'rect(1px,1px,1px,1px)') return false;
+    const tag = (el.tagName || '').toUpperCase();
+    if (!INTERACTIVE_TAGS.has(tag)) {
+      const fontSize = parseFloat(style.fontSize || '12');
+      if (Number.isFinite(fontSize) && fontSize < 1) return false;
     }
     return true;
   }
@@ -4810,9 +4822,30 @@
     };
   }
 
+  function isSecureCredentialContext() {
+    try {
+      if (window !== window.top || activeFrameId !== 'main') return false;
+      const proto = String(location.protocol || '').toLowerCase();
+      if (proto === 'https:') return true;
+      if (proto === 'http:') {
+        const h = String(location.hostname || '').toLowerCase();
+        return h === 'localhost' || h.endsWith('.localhost') || h === '127.0.0.1' || h === '[::1]' || h === '::1';
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function autofillCredentials(opts = {}) {
     const blocked = checkHumanPaused('autofill_credentials');
     if (blocked) return blocked;
+    if (!isSecureCredentialContext()) {
+      return {
+        ok: false,
+        error: 'Refused credential autofill: requires top-level HTTPS (or localhost) frame',
+      };
+    }
     const doc = currentDoc();
     const { userInput, passInput } = findLoginInputs(doc);
     if (!userInput && !passInput) {
@@ -4828,7 +4861,7 @@
         setNativeValue(userInput, username, { clear: true });
         filled.push('username');
       }
-      if (passInput && password) {
+      if (passInput && password && (passInput.type || '').toLowerCase() === 'password') {
         ensureInViewport(passInput);
         try { passInput.focus({ preventScroll: true }); } catch (_) {}
         setNativeValue(passInput, password, { clear: true });
@@ -4922,14 +4955,20 @@
     ).toLowerCase();
     return t === 'email' || hint.includes('user') || hint.includes('mail') || hint.includes('login') || hint.includes('account') || hint.includes('phone') || hint.includes('identifier');
   }
+  function isExcludedSecretInput(el) {
+    if (!el) return true;
+    const ac = String(el.autocomplete || '').toLowerCase();
+    const hint = (ac + ' ' + String(el.name || '') + ' ' + String(el.id || '')).toLowerCase();
+    return ac.includes('cc-') || ac.includes('one-time-code') || hint.includes('cvv') || hint.includes('cvc') || hint.includes('totp') || hint.includes('otp');
+  }
   function emitPendingVaultLogin(scopeEl) {
-    if (!hasVaultBridge()) return;
+    if (!hasVaultBridge() || !isSecureCredentialContext()) return;
     const now = Date.now();
     if (now - lastVaultPostTs < 800) return;
     try {
       const root = (scopeEl && scopeEl.querySelectorAll) ? scopeEl : document;
       const pwInputs = Array.from(root.querySelectorAll('input[type="password"]'));
-      const pwEl = pwInputs.find((el) => el && typeof el.value === 'string' && el.value.length > 0 && !el.disabled);
+      const pwEl = pwInputs.find((el) => el && typeof el.value === 'string' && el.value.length > 0 && !el.disabled && !isExcludedSecretInput(el));
       if (!pwEl) return;
       const allInputs = Array.from(root.querySelectorAll('input'));
       const idEl = allInputs.find((el) => isIdentityField(el) && typeof el.value === 'string' && el.value.trim().length > 0)
@@ -4939,18 +4978,16 @@
         });
       const username = (idEl ? idEl.value.trim() : '') || lastTypedIdentity;
       if (!username) return;
-      const proto = String(location.protocol || '').toLowerCase();
-      if (proto !== 'https:' && proto !== 'http:') return;
       lastVaultPostTs = now;
       window.webkit.messageHandlers.zenkoVault.postMessage({
-        url: String(location.href || ''),
-        domain: String(location.hostname || '').toLowerCase(),
+        is_top_frame: window === window.top,
         username,
         password: pwEl.value,
       });
     } catch (_) {}
   }
   try {
+    window.addEventListener('pagehide', () => { lastTypedIdentity = ''; }, { passive: true });
     document.addEventListener('input', (ev) => {
       const t = ev && ev.target;
       if (isIdentityField(t) && typeof t.value === 'string' && t.value.trim().length > 0) {

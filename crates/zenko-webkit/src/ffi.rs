@@ -68,6 +68,8 @@ pub const WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START: c_int = 0;
 pub const WEBKIT_USER_STYLE_LEVEL_USER: c_int = 0;
 pub const WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE: c_int = 1;
 pub const WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS: c_int = 0;
+pub const WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY: c_int = 2;
+pub const WEBKIT_TLS_ERRORS_POLICY_FAIL: c_int = 1;
 pub const WEBKIT_WEBSITE_DATA_MEMORY_CACHE: c_uint = 1;
 pub const WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER: c_int = 0;
 pub const WEBKIT_CACHE_MODEL_WEB_BROWSER: c_int = 1;
@@ -521,6 +523,8 @@ pub struct WebKitApi {
     pub webkit_cookie_manager_set_accept_policy: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub webkit_website_data_manager_set_itp_enabled:
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub webkit_website_data_manager_set_tls_errors_policy:
+        Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub webkit_cookie_manager_get_cookies: Option<
         unsafe extern "C" fn(
             *mut c_void,
@@ -580,6 +584,12 @@ pub struct WebKitApi {
     pub webkit_web_context_new_with_website_data_manager:
         unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub webkit_web_context_set_cache_model: unsafe extern "C" fn(*mut c_void, c_int),
+    pub webkit_web_context_set_sandbox_enabled:
+        Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub webkit_web_context_add_path_to_sandbox:
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char, GBoolean)>,
+    pub webkit_web_context_set_tls_errors_policy:
+        Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub webkit_web_context_clear_cache: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_web_context_set_favicon_database_directory:
         Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
@@ -674,6 +684,13 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub webkit_settings_set_enable_offline_web_application_cache:
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub webkit_settings_set_enable_hyperlink_auditing:
+        Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub webkit_settings_set_javascript_can_open_windows_automatically:
+        Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub webkit_settings_set_enable_webrtc:
+        Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub webkit_permission_request_deny: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_settings_set_user_agent:
         Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub webkit_web_view_set_background_color:
@@ -1152,6 +1169,10 @@ impl WebKitApi {
                     wk,
                     "webkit_website_data_manager_set_itp_enabled",
                 ),
+                webkit_website_data_manager_set_tls_errors_policy: load_opt_sym(
+                    wk,
+                    "webkit_website_data_manager_set_tls_errors_policy",
+                ),
                 webkit_cookie_manager_get_cookies: load_opt_sym(
                     wk,
                     "webkit_cookie_manager_get_cookies",
@@ -1202,6 +1223,18 @@ impl WebKitApi {
                     wk,
                     "webkit_web_context_set_cache_model",
                 )?,
+                webkit_web_context_set_sandbox_enabled: load_opt_sym(
+                    wk,
+                    "webkit_web_context_set_sandbox_enabled",
+                ),
+                webkit_web_context_add_path_to_sandbox: load_opt_sym(
+                    wk,
+                    "webkit_web_context_add_path_to_sandbox",
+                ),
+                webkit_web_context_set_tls_errors_policy: load_opt_sym(
+                    wk,
+                    "webkit_web_context_set_tls_errors_policy",
+                ),
                 webkit_web_context_clear_cache: load_opt_sym(wk, "webkit_web_context_clear_cache"),
                 webkit_web_context_set_favicon_database_directory: load_opt_sym(
                     wk,
@@ -1337,6 +1370,22 @@ impl WebKitApi {
                 webkit_settings_set_enable_offline_web_application_cache: load_opt_sym(
                     wk,
                     "webkit_settings_set_enable_offline_web_application_cache",
+                ),
+                webkit_settings_set_enable_hyperlink_auditing: load_opt_sym(
+                    wk,
+                    "webkit_settings_set_enable_hyperlink_auditing",
+                ),
+                webkit_settings_set_javascript_can_open_windows_automatically: load_opt_sym(
+                    wk,
+                    "webkit_settings_set_javascript_can_open_windows_automatically",
+                ),
+                webkit_settings_set_enable_webrtc: load_opt_sym(
+                    wk,
+                    "webkit_settings_set_enable_webrtc",
+                ),
+                webkit_permission_request_deny: load_opt_sym(
+                    wk,
+                    "webkit_permission_request_deny",
                 ),
                 webkit_settings_set_user_agent: load_opt_sym(
                     wk,

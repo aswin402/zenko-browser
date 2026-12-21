@@ -24,3 +24,4 @@ tokio-util.workspace = true
 tracing.workspace = true
 url.workspace = true
 zenko-browser-core.workspace = true
+zeroize.workspace = true

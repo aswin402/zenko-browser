@@ -1226,9 +1226,9 @@ box#zenko-sidebar box#zenko-url-group button#zenko-bookmark-active {{
 }}
 box#zenko-sidebar box#zenko-url-group button#zenko-shield-btn,
 box#zenko-sidebar box#zenko-url-group button#zenko-shield-btn-paused {{
-    min-width: 28px;
+    min-width: 30px;
     min-height: 30px;
-    padding: 0 6px 0 7px;
+    padding: 0 7px;
     margin: 0;
     border-radius: 9px 0 0 9px;
     border: none;
@@ -1237,8 +1237,6 @@ box#zenko-sidebar box#zenko-url-group button#zenko-shield-btn-paused {{
     background-image: none;
     box-shadow: none;
     text-shadow: none;
-    font-size: 10.5px;
-    font-weight: 600;
     transition: background-color 140ms ease, color 140ms ease;
 }}
 box#zenko-sidebar box#zenko-url-group button#zenko-shield-btn {{
@@ -2910,7 +2908,7 @@ pub fn sync_sidebar_tabs(
     }
 }
 
-/// Updates the URL bar Zenko Shield button icon, color, and live blocked count badge.
+/// Updates the URL bar Zenko Shield button icon, color, and hover tooltip (icon-only, no counter text).
 pub fn update_shield_badge(
     api: &WebKitApi,
     handles: &ChromeHandles,
@@ -2926,10 +2924,6 @@ pub fn update_shield_badge(
     let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
     let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
     let accent = sanitize_css_color(&theme.accent, "#ea5829");
-    let count_lbl = match (shield_active, blocked_count) {
-        (true, n) if n > 0 => Some(format!(" {n}")),
-        _ => None,
-    };
     set_button_svg_icon(
         api,
         handles.shield_btn,
@@ -2948,7 +2942,7 @@ pub fn update_shield_badge(
             true => "◈",
             false => "◇",
         },
-        count_lbl.as_deref(),
+        None,
     );
     set_widget_name(
         api,

@@ -7,12 +7,16 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use zenko_browser_core::{ZBROWSER_IPC_CONNECT_TIMEOUT_MS, ZBROWSER_IPC_DISPATCH_ID_BASE};
+use zenko_browser_core::{
+    ZBROWSER_IPC_CONNECT_TIMEOUT_MS, ZBROWSER_IPC_DISPATCH_ID_BASE, ZBROWSER_IPC_MAX_CLIENTS,
+    ZBROWSER_IPC_MAX_LINE_BYTES,
+};
 
 type ClientWriter = Arc<Mutex<UnixStream>>;
 
@@ -26,7 +30,78 @@ static STDOUT_ENABLED: AtomicBool = AtomicBool::new(true);
 static STDOUT_LOCK: Mutex<()> = Mutex::new(());
 static NEXT_DISPATCH_ID: AtomicU64 = AtomicU64::new(ZBROWSER_IPC_DISPATCH_ID_BASE);
 static NEXT_CLIENT_ID: AtomicU64 = AtomicU64::new(1);
+static ACTIVE_CLIENTS: AtomicUsize = AtomicUsize::new(0);
 static RESPONSE_ROUTES: OnceLock<Mutex<HashMap<u64, PendingRoute>>> = OnceLock::new();
+
+/// Verifies via kernel `SO_PEERCRED` that the connecting UNIX socket peer runs under the
+/// exact same effective UID as this browser process (defense-in-depth beyond `0o600` socket perms).
+#[cfg(target_os = "linux")]
+fn verify_peer_same_uid(stream: &UnixStream) -> bool {
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: u32::MAX,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred) as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    rc == 0 && cred.uid == unsafe { libc::geteuid() }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn verify_peer_same_uid(_stream: &UnixStream) -> bool {
+    true
+}
+
+/// Reads a single `\n`-delimited NDJSON line with a strict upper bound (`max_bytes`) so an
+/// untrusted peer cannot OOM the browser process with an unbounded line.
+fn read_bounded_line<R: BufRead>(reader: &mut R, max_bytes: usize) -> io::Result<Option<String>> {
+    let mut buf: Vec<u8> = Vec::with_capacity(256);
+    loop {
+        let avail = reader.fill_buf()?;
+        if avail.is_empty() {
+            return match buf.is_empty() {
+                true => Ok(None),
+                false => Ok(Some(String::from_utf8_lossy(&buf).into_owned())),
+            };
+        }
+        if let Some(nl) = avail.iter().position(|&b| b == b'\n') {
+            if buf.len().saturating_add(nl) > max_bytes {
+                reader.consume(nl + 1);
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "IPC frame exceeds maximum allowed size",
+                ));
+            }
+            buf.extend_from_slice(&avail[..nl]);
+            reader.consume(nl + 1);
+            return Ok(Some(String::from_utf8_lossy(&buf).into_owned()));
+        }
+        let take = avail.len();
+        if buf.len().saturating_add(take) > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "IPC frame exceeds maximum allowed size",
+            ));
+        }
+        buf.extend_from_slice(avail);
+        reader.consume(take);
+    }
+}
+
+struct ActiveClientGuard;
+impl Drop for ActiveClientGuard {
+    fn drop(&mut self) {
+        ACTIVE_CLIENTS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 static EVENT_SINKS: OnceLock<Mutex<Vec<(u64, ClientWriter)>>> = OnceLock::new();
 static BOUND_SOCKET: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
@@ -230,6 +305,12 @@ where
                 let Ok(stream) = incoming else {
                     break;
                 };
+                if !verify_peer_same_uid(&stream) {
+                    continue;
+                }
+                if ACTIVE_CLIENTS.load(Ordering::Acquire) >= ZBROWSER_IPC_MAX_CLIENTS {
+                    continue;
+                }
                 let Ok(read_stream) = stream.try_clone() else {
                     continue;
                 };
@@ -237,18 +318,28 @@ where
                 if !write_line_to_stream(&writer, &ready_line) {
                     continue;
                 }
+                ACTIVE_CLIENTS.fetch_add(1, Ordering::AcqRel);
                 let client_id = NEXT_CLIENT_ID.fetch_add(1, Ordering::Relaxed);
                 if let Ok(mut sinks) = event_sinks().lock() {
                     sinks.push((client_id, writer.clone()));
                 }
                 let dispatch_client = dispatch.clone();
-                let _ = std::thread::Builder::new()
+                let spawn_res = std::thread::Builder::new()
                     .name(format!("zenko-ipc-c{client_id}"))
                     .spawn(move || {
-                        let reader = BufReader::new(read_stream);
-                        for line_res in reader.lines() {
-                            let Ok(line) = line_res else {
-                                break;
+                        let _client_guard = ActiveClientGuard;
+                        let mut reader = BufReader::new(read_stream);
+                        loop {
+                            let line = match read_bounded_line(&mut reader, ZBROWSER_IPC_MAX_LINE_BYTES) {
+                                Ok(Some(l)) => l,
+                                Ok(None) => break,
+                                Err(e) => {
+                                    let err_resp = RpcResponse::err(0, format!("IPC rejected: {e}"));
+                                    if let Ok(err_line) = serde_json::to_string(&err_resp) {
+                                        let _ = write_line_to_stream(&writer, &err_line);
+                                    }
+                                    break;
+                                }
                             };
                             let trimmed = line.trim();
                             if trimmed.is_empty() {
@@ -288,6 +379,9 @@ where
                             map.retain(|_, route| route.client_id != client_id);
                         }
                     });
+                if spawn_res.is_err() {
+                    ACTIVE_CLIENTS.fetch_sub(1, Ordering::AcqRel);
+                }
             }
         })
         .map_err(|e| format!("failed to spawn IPC acceptor thread: {e}"))?;
@@ -344,5 +438,15 @@ mod tests {
         cleanup_bound_socket();
         assert!(!sock.exists());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn bounded_ipc_reader_rejects_oversized_frames() {
+        let mut small = io::Cursor::new(b"{\"ok\":true}\n".to_vec());
+        let got = read_bounded_line(&mut small, 64).expect("small ok");
+        assert_eq!(got.as_deref(), Some("{\"ok\":true}"));
+
+        let mut huge = io::Cursor::new(vec![b'a'; 128]);
+        assert!(read_bounded_line(&mut huge, 32).is_err());
     }
 }

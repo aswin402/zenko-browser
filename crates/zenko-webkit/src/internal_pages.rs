@@ -11,14 +11,16 @@ use crate::icons::{IconPackStyle, ZENKO_ICON_MOTION_CSS, build_icon_packs_svg_pa
 use serde_json::{Value, json};
 use std::path::Path;
 use zenko_browser_core::{
-    AdblockLevel, AdblockRuleSet, AdblockStats, BrowserConfig, BrowserThemeColors, SavedLoginMeta,
-    StandaloneBrowserSettings, ZBROWSER_ADBLOCK_LEVELS, ZBROWSER_ADBLOCK_LIST_SOURCES,
-    ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME, ZBROWSER_CHROME_STYLES,
-    ZBROWSER_CONTAINER_PRESETS, ZBROWSER_ENGINE_DESCRIPTORS, ZBROWSER_FONT_PRESETS,
-    ZBROWSER_ICON_PACKS, ZBROWSER_IPC_SOCKET_NAME, ZBROWSER_SAVED_LOGINS_FILENAME,
-    ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES, ZBROWSER_THEME_PRESETS,
-    ZBROWSER_WINDOW_CONTROL_STYLES, find_font_preset, load_bookmark_categories,
-    load_bookmarks_store, load_custom_adblock_rules, load_custom_bangs, load_workspace_store,
+    AdblockLevel, AdblockRuleSet, AdblockStats, BrowserConfig, BrowserThemeColors, BrowserVault,
+    SavedLoginMeta, StandaloneBrowserSettings, ZBROWSER_ADBLOCK_LEVELS,
+    ZBROWSER_ADBLOCK_LIST_SOURCES, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
+    ZBROWSER_CHROME_STYLES, ZBROWSER_CONTAINER_PRESETS, ZBROWSER_ENGINE_DESCRIPTORS,
+    ZBROWSER_FONT_PRESETS, ZBROWSER_ICON_PACKS, ZBROWSER_IPC_SOCKET_NAME,
+    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS,
+    ZBROWSER_SEARCH_ENGINES, ZBROWSER_THEME_PRESETS, ZBROWSER_VAULT_ENC_FILENAME,
+    ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_WINDOW_CONTROL_STYLES, find_font_preset,
+    load_bookmark_categories, load_bookmarks_store, load_custom_adblock_rules, load_custom_bangs,
+    load_vault_credential_policy, load_workspace_store,
 };
 
 fn sanitize_css_token(raw: &str, fallback: &str) -> String {
@@ -137,18 +139,32 @@ pub fn build_settings_state_payload_with_shield(
             })
         })
         .collect();
+    let vault = BrowserVault::open(
+        data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
+        data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
+    );
+    let vault_health = vault.health_check();
     let saved_logins: Vec<Value> = load_saved_logins_meta(data_dir)
         .into_iter()
         .map(|m| {
+            let pol = load_vault_credential_policy(&vault, &m.id);
             json!({
                 "id": m.id,
                 "domain": m.domain,
+                "origin": pol.as_ref().map(|p| p.origin.as_str()).unwrap_or(m.url.as_str()),
                 "username": m.username,
                 "label": m.label,
+                "agent_allowed": pol.as_ref().map(|p| p.agent_autofill_allowed).unwrap_or(false),
+                "use_count": pol.as_ref().map(|p| p.use_count).unwrap_or(0),
                 "updated_at": m.updated_at,
             })
         })
         .collect();
+    let never_save_domains: Vec<String> =
+        std::fs::read_to_string(data_dir.join(ZBROWSER_LOGIN_NEVER_FILENAME))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
 
     json!({
         "version": env!("CARGO_PKG_VERSION"),
@@ -173,6 +189,19 @@ pub fn build_settings_state_payload_with_shield(
         "engines": ZBROWSER_ENGINE_DESCRIPTORS,
         "bangs": bangs,
         "saved_logins": saved_logins,
+        "never_save_domains": never_save_domains,
+        "security_posture": {
+            "vault_aead_ok": vault_health.aead_verified,
+            "vault_perms_ok": vault_health.permissions_hardened && vault_health.symlink_safe,
+            "origin_bound_vault": true,
+            "third_party_cookies_blocked": true,
+            "tls_strict": true,
+            "webrtc_blocked": true,
+            "permission_gate": true,
+            "ipc_peercred": true,
+            "prompt_injection_shield": true,
+            "idle_hibernation": true,
+        },
         "paths": {
             "config_file": StandaloneBrowserSettings::default_config_path().display().to_string(),
             "data_dir": data_dir.display().to_string(),
@@ -883,33 +912,34 @@ button, input, select {{
   font-weight: 600;
 }}
 
-.side-foot {{
-  margin-top: auto;
-  padding-top: 14px;
-  border-top: 1px solid var(--rule);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}}
-.save-stamp {{
-  font-size: 12px;
-  color: var(--muted);
-  padding: 0 8px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}}
-.side-links {{
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}}
-
 .main-col {{
   min-width: 0;
-  padding: 36px 48px 72px;
-  max-width: 1120px;
+  padding: 36px clamp(28px, 2.8vw, 44px) 72px;
   width: 100%;
-  margin: 0 auto;
+}}
+
+/* Floating transient confirmation toast — hidden when idle so sidebar stays clean */
+.save-toast {{
+  position: fixed;
+  right: 24px;
+  bottom: 20px;
+  z-index: 90;
+  max-width: min(360px, calc(100vw - 48px));
+  padding: 9px 14px;
+  border-radius: var(--r-ctrl);
+  background: var(--surface);
+  border: 1px solid var(--ctrl-border);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.35;
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 150ms ease;
+}}
+.save-toast.show {{
+  opacity: 1;
+  transform: translateY(0);
 }}
 
 /* Page title row */
@@ -944,8 +974,8 @@ body.searching .sec.has-matches {{ display: block; }}
 /* Two-column settings band (§8.2): label column + flat lightness-step panel */
 .band {{
   display: grid;
-  grid-template-columns: minmax(190px, 250px) 1fr;
-  column-gap: 36px;
+  grid-template-columns: minmax(210px, 270px) minmax(0, 1fr);
+  column-gap: clamp(28px, 3vw, 48px);
   row-gap: 16px;
   align-items: start;
   padding: 28px 0;
@@ -1771,14 +1801,6 @@ kbd {{
   }}
   .nav {{ flex-direction: row; flex-wrap: wrap; gap: 4px; }}
   .nav-btn {{ width: auto; height: 34px; padding: 0 10px; }}
-  .side-foot {{
-    margin-top: 0;
-    padding-top: 10px;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-  }}
-  .side-links {{ display: inline-flex; gap: 6px; }}
   .main-col {{ padding: 24px 20px 56px; }}
   .band {{ grid-template-columns: 1fr; row-gap: 12px; padding: 22px 0; }}
   .band-meta {{ padding-top: 0; }}
@@ -1828,20 +1850,6 @@ kbd {{
     </label>
 
     <nav class="nav" id="secNav" aria-label="Settings areas"></nav>
-
-    <div class="side-foot">
-      <span class="save-stamp" id="saveStamp" role="status" aria-live="polite">Saved</span>
-      <div class="side-links">
-        <button class="btn ghost" id="btnHome" type="button">
-          <svg class="zi zi-anim-pop" data-zi="home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
-          <span>Home</span>
-        </button>
-        <button class="btn ghost" id="btnBookmarks" type="button">
-          <svg class="zi zi-anim-pop" data-zi="bookmarks" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"/></svg>
-          <span>Bookmarks</span>
-        </button>
-      </div>
-    </div>
   </aside>
 
   <div class="main-col">
@@ -2230,16 +2238,16 @@ kbd {{
 
       <div class="band">
         <div class="band-meta">
-          <h2 class="band-title">Encrypted Vault logins</h2>
-          <p class="band-desc">Only domain and username metadata are shown here. Passwords stay encrypted with ChaCha20-Poly1305 in vault.enc.</p>
+          <h2 class="band-title">Security hardening</h2>
+          <p class="band-desc">Active transport, cookie, WebRTC, permission, IPC, and AI prompt-injection defenses across all browser tabs.</p>
         </div>
         <div class="panel">
-          <div class="row stack" data-search="saved logins passwords vault chacha20 credentials">
+          <div class="row stack" data-search="security hardening audit tls sandbox webrtc peercred prompt injection">
             <div class="row-copy">
-              <div class="row-label">Saved accounts</div>
-              <div class="row-hint">Shared automatically with Zenko's encrypted local vault.</div>
+              <div class="row-label">Active Security Posture (Human + AI)</div>
+              <div class="row-hint">Strict TLS, third-party cookie block, WebRTC leak block, deny-by-default permissions, IPC SO_PEERCRED, and prompt-injection shield.</div>
             </div>
-            <div id="loginsList"></div>
+            <div class="shield-metrics" id="secPostureGrid"></div>
           </div>
         </div>
       </div>
@@ -2265,6 +2273,72 @@ kbd {{
                 <span>Clear cache and cookies</span>
               </button>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec" id="sec-vault">
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Encrypted Vault</h2>
+          <p class="band-desc">Origin-bound ChaCha20-Poly1305 AEAD credentials (0600, symlink-safe). Human logins default to Human-Only so AI agents cannot autofill them without explicit opt-in.</p>
+          <p class="band-summary" id="sumVault"></p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="vault health chacha20 aead encryption permissions symlink">
+            <div class="row-copy">
+              <div class="row-label">Vault status</div>
+              <div class="row-hint">Secrets are encrypted at rest inside vault.enc and never cross plaintext JSON, stdout, or LLM tool outputs.</div>
+            </div>
+            <div class="shield-metrics" id="vaultMetricsGrid"></div>
+          </div>
+          <div class="row" data-search="password generator csprng strong password clipboard">
+            <div class="row-copy">
+              <div class="row-label">Strong password generator</div>
+              <div class="row-hint">Generates an unbiased 20-character CSPRNG password directly to your clipboard without exposing it in page DOM.</div>
+            </div>
+            <button class="btn" id="btnGenPw" type="button">Generate 20-char password</button>
+          </div>
+          <div class="row" data-search="autofill shortcut ctrl shift l phishing origin bound">
+            <div class="row-copy">
+              <div class="row-label">Origin-verified native autofill</div>
+              <div class="row-hint">Press on any matching HTTPS login page to fill credentials securely; blocks cross-domain phishing and shared-host tenants.</div>
+            </div>
+            <kbd>Ctrl+Shift+L</kbd>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Saved accounts</h2>
+          <p class="band-desc">Manage origin-bound logins and choose whether AI agents are permitted to autofill each account.</p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="saved logins passwords vault chacha20 credentials agent filter">
+            <div class="row-copy">
+              <div class="row-label">Stored credentials</div>
+              <div class="row-hint">Toggle Human-Only vs AI Allowed per account. Raw passwords stay inside vault.enc.</div>
+            </div>
+            <input class="text-in" id="vaultFilter" type="text" autocomplete="off" placeholder="Filter saved logins by domain or username..." aria-label="Filter saved logins" style="margin-top:12px;width:100%" />
+            <div id="loginsList"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Never-Save Domains</h2>
+          <p class="band-desc">Sites where Zenko Vault will never show the Save Login prompt.</p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="never save domains password prompt exclusions">
+            <div class="row-copy">
+              <div class="row-label">Excluded sites</div>
+              <div class="row-hint">Remove a domain below to re-enable Save Login prompts for that site.</div>
+            </div>
+            <div id="neverDomainsList"></div>
           </div>
         </div>
       </div>
@@ -2411,12 +2485,14 @@ kbd {{
     </main>
   </div>
 </div>
+<div class="save-toast" id="saveToast" role="status" aria-live="polite"></div>
 
 <script>
 const SEC_ICON_KEY = {{
   general: 'general',
   appearance: 'appearance',
   privacy: 'privacy',
+  vault: 'lock',
   ai: 'engine',
   about: 'about',
 }};
@@ -2424,7 +2500,8 @@ const SEC_ICON_KEY = {{
 const SECTIONS = [
   {{ id: 'general', label: 'General', title: 'General', sub: 'Search provider, session restore, viewport dimensions, and desktop registration.' }},
   {{ id: 'appearance', label: 'Appearance', title: 'Appearance', sub: 'Theme palette, typography, vector icon packs, top bar density, and window controls.' }},
-  {{ id: 'privacy', label: 'Privacy', title: 'Privacy & Vault', sub: 'Native tracker filtering, local storage, and ChaCha20-Poly1305 Vault logins.' }},
+  {{ id: 'privacy', label: 'Privacy', title: 'Privacy & Security', sub: 'Zenko Shield tracker blocking, active security posture, containers, and browsing data.' }},
+  {{ id: 'vault', label: 'Passwords', title: 'Passwords & Vault', sub: 'Origin-bound ChaCha20-Poly1305 encrypted logins, generator, and Human-Only vs AI Agent access.' }},
   {{ id: 'ai', label: 'Engine', title: 'AI & Engine', sub: 'Multi-engine routing, RAM governance, hibernation timers, and agent behavior.' }},
   {{ id: 'about', label: 'Shortcuts', title: 'Shortcuts & About', sub: 'Keyboard shortcuts, !bang search commands, and local runtime files.' }},
 ];
@@ -2496,11 +2573,12 @@ function postInternal(payload) {{
 }}
 
 function setStamp(msg) {{
-  const el = document.getElementById('saveStamp');
+  const el = document.getElementById('saveToast');
   if (!el || !msg) return;
   el.textContent = msg;
+  el.classList.add('show');
   if (stampTimer) clearTimeout(stampTimer);
-  stampTimer = setTimeout(() => {{ el.textContent = 'Saved'; }}, 2600);
+  stampTimer = setTimeout(() => {{ el.classList.remove('show'); }}, 2400);
 }}
 
 function esc(s) {{
@@ -2794,7 +2872,7 @@ function hydrateControls() {{
   applyActiveIconPackDom(activeIconPackId());
   renderNav();
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.12');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.13');
 
   renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);
@@ -2910,18 +2988,45 @@ function hydrateControls() {{
   document.getElementById('cfgHistory').checked = Boolean(cfg.save_history);
 
   const logins = STATE.saved_logins || [];
+  const aiAllowedCount = logins.filter((l) => Boolean(l.agent_allowed)).length;
+  const sec = STATE.security_posture || {{}};
+  const secGrid = document.getElementById('secPostureGrid');
+  if (secGrid) {{
+    secGrid.innerHTML = [
+      [sec.vault_aead_ok && sec.vault_perms_ok ? 'AEAD' : 'Check', 'Vault 0600'],
+      [sec.third_party_cookies_blocked ? 'Blocked' : 'Off', '3P Cookies'],
+      [sec.tls_strict && sec.webrtc_blocked ? 'Strict' : 'Std', 'TLS + WebRTC'],
+      [sec.prompt_injection_shield && sec.ipc_peercred ? 'Active' : 'Off', 'AI + IPC Guard'],
+    ].map(([num, lbl]) => `<div class="shield-stat"><div class="shield-num">${{esc(num)}}</div><div class="shield-lbl">${{esc(lbl)}}</div></div>`).join('');
+  }}
+  const vaultGrid = document.getElementById('vaultMetricsGrid');
+  if (vaultGrid) {{
+    vaultGrid.innerHTML = [
+      [sec.vault_aead_ok ? 'AEAD' : 'Check', 'ChaCha20-Poly1305'],
+      [sec.vault_perms_ok ? '0600' : 'Check', 'Symlink-safe key'],
+      [String(logins.length), 'Saved logins'],
+      [String(aiAllowedCount), 'AI-allowed'],
+    ].map(([num, lbl]) => `<div class="shield-stat"><div class="shield-num">${{esc(num)}}</div><div class="shield-lbl">${{esc(lbl)}}</div></div>`).join('');
+  }}
+  const sumVaultEl = document.getElementById('sumVault');
+  if (sumVaultEl) {{
+    sumVaultEl.textContent = `${{logins.length}} saved login${{logins.length === 1 ? '' : 's'}} · ${{aiAllowedCount}} AI-allowed`;
+  }}
   document.getElementById('sumPrivacy').textContent =
-    `Shield ${{cfg.block_trackers ? (cfg.adblock_level || 'standard') : 'off'}} · ${{st.network_rules || 0}} rules · ${{logins.length}} saved login${{logins.length === 1 ? '' : 's'}}`;
+    `Shield ${{cfg.block_trackers ? (cfg.adblock_level || 'standard') : 'off'}} · ${{st.network_rules || 0}} rules · Strict TLS`;
 
-  document.getElementById('loginsList').innerHTML = logins.length ? `<div class="login-list">` + logins.map((l) => `
-    <div class="login-item">
-      <div class="login-meta">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-        <span><strong>${{esc(l.domain)}}</strong> <span class="login-user">· ${{esc(l.username)}}</span></span>
+  renderSavedLoginsList();
+
+  const nevers = STATE.never_save_domains || [];
+  const neverEl = document.getElementById('neverDomainsList');
+  if (neverEl) {{
+    neverEl.innerHTML = nevers.length ? `<div class="login-list">` + nevers.map((d) => `
+      <div class="login-item">
+        <div class="login-meta"><span><strong>${{esc(d)}}</strong></span></div>
+        <button class="btn" data-del-never="${{esc(d)}}" type="button">Allow again</button>
       </div>
-      <button class="btn" data-del-login="${{esc(l.id)}}" type="button">Remove</button>
-    </div>
-  `).join('') + `</div>` : '<div class="empty-slot">No saved logins yet. Sign in on any site to save encrypted credentials in Zenko Vault.</div>';
+    `).join('') + `</div>` : '<div class="empty-slot">No excluded domains.</div>';
+  }}
 
   const engines = [{{ id: 'auto', label: 'Auto (Recommended)' }}, ...(STATE.engines || [])];
   renderDropdown('cfgBackend', engines, cfg.backend || 'auto');
@@ -3057,8 +3162,37 @@ window.__zenkoSyncState = (next) => {{
   if (next.toast) setStamp(next.toast);
 }};
 
-document.getElementById('btnHome').addEventListener('click', () => postInternal({{ op: 'open_internal', uri: 'zenko://home' }}));
-document.getElementById('btnBookmarks').addEventListener('click', () => postInternal({{ op: 'open_internal', uri: 'zenko://bookmarks' }}));
+function renderSavedLoginsList() {{
+  const listEl = document.getElementById('loginsList');
+  if (!listEl) return;
+  const logins = STATE.saved_logins || [];
+  const q = ((document.getElementById('vaultFilter') || {{}}).value || '').trim().toLowerCase();
+  const filtered = q
+    ? logins.filter((l) => String(l.domain || '').toLowerCase().includes(q) || String(l.username || '').toLowerCase().includes(q))
+    : logins;
+  if (!logins.length) {{
+    listEl.innerHTML = '<div class="empty-slot">No saved logins yet. Sign in on any HTTPS site to save origin-bound credentials in Zenko Vault.</div>';
+    return;
+  }}
+  if (!filtered.length) {{
+    listEl.innerHTML = '<div class="empty-slot">No saved logins match that filter.</div>';
+    return;
+  }}
+  listEl.innerHTML = `<div class="login-list">` + filtered.map((l) => `
+    <div class="login-item">
+      <div class="login-meta">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <span><strong>${{esc(l.domain)}}</strong> <span class="login-user">· ${{esc(l.username)}}${{l.use_count ? ' · ' + l.use_count + ' fills' : ''}}</span></span>
+      </div>
+      <div class="btn-row">
+        <button class="btn${{l.agent_allowed ? ' primary' : ''}}" data-toggle-agent="${{esc(l.id)}}" data-agent-next="${{l.agent_allowed ? '0' : '1'}}" type="button">${{l.agent_allowed ? 'AI Allowed' : 'Human-Only'}}</button>
+        <button class="btn" data-del-login="${{esc(l.id)}}" type="button">Remove</button>
+      </div>
+    </div>
+  `).join('') + `</div>`;
+}}
+
+document.getElementById('vaultFilter').addEventListener('input', renderSavedLoginsList);
 document.getElementById('btnSetDefault').addEventListener('click', () => postInternal({{ op: 'set_default_browser' }}));
 document.getElementById('btnClearHistory').addEventListener('click', () => postInternal({{ op: 'clear_history' }}));
 document.getElementById('btnClearCookies').addEventListener('click', () => postInternal({{ op: 'clear_cookies' }}));
@@ -3197,6 +3331,27 @@ document.addEventListener('click', (e) => {{
     return;
   }}
 
+  const toggleAgent = e.target.closest('[data-toggle-agent]');
+  if (toggleAgent) {{
+    postInternal({{
+      op: 'vault_toggle_agent',
+      id: toggleAgent.dataset.toggleAgent,
+      allowed: toggleAgent.dataset.agentNext === '1',
+    }});
+    return;
+  }}
+
+  const delNever = e.target.closest('[data-del-never]');
+  if (delNever) {{
+    postInternal({{ op: 'vault_remove_never', domain: delNever.dataset.delNever }});
+    return;
+  }}
+
+  if (e.target.closest('#btnGenPw')) {{
+    postInternal({{ op: 'vault_gen_password' }});
+    return;
+  }}
+
   const delLogin = e.target.closest('[data-del-login]');
   if (delLogin) {{
     postInternal({{ op: 'vault_delete_login', id: delLogin.dataset.delLogin }});
@@ -3325,7 +3480,10 @@ mod tests {
         assert!(set_html.contains("color-scheme:dark;"));
         assert!(set_html.contains("--accent:#3b82f6"));
         assert!(set_html.contains("Search and startup"));
-        assert!(set_html.contains("Privacy & Vault"));
+        assert!(set_html.contains("Privacy & Security"));
+        assert!(set_html.contains("Passwords & Vault"));
+        assert!(set_html.contains("sec-vault"));
+        assert!(!set_html.contains("side-foot"));
         assert!(set_html.contains("Obsidian Vermilion"));
         assert!(set_html.contains("searchSettings"));
         assert!(set_html.contains("<svg"));

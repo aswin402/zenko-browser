@@ -556,6 +556,54 @@ try{{
     configurable:true
   }});
 }}catch(_){{}}
+
+// 4. Global Privacy Control (GPC) & Do Not Track standard browser signals
+try{{
+  Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{{
+    get:function(){{return true;}},
+    configurable:true
+  }});
+  Object.defineProperty(Navigator.prototype,'doNotTrack',{{
+    get:function(){{return '1';}},
+    configurable:true
+  }});
+}}catch(_){{}}
+
+// 5. High-entropy hardware fingerprinting surface reduction (Battery / Bluetooth / USB / Serial / HID)
+try{{
+  var blockHwApi=function(name){{
+    if(name in Navigator.prototype || name in navigator){{
+      Object.defineProperty(Navigator.prototype,name,{{
+        get:function(){{return undefined;}},
+        configurable:true
+      }});
+    }}
+  }};
+  blockHwApi('getBattery');
+  blockHwApi('bluetooth');
+  blockHwApi('usb');
+  blockHwApi('serial');
+  blockHwApi('hid');
+}}catch(_){{}}
+
+// 6. Neutralize tracker-bound navigator.sendBeacon pings cleanly
+try{{
+  var origBeacon=Navigator.prototype.sendBeacon;
+  if(typeof origBeacon==='function'){{
+    var beaconBlock=['doubleclick.net','google-analytics.com','googletagmanager.com','googlesyndication.com','connect.facebook.net','analytics.tiktok.com','bat.bing.com','hotjar.com','mixpanel.com','segment.io','segment.com','amplitude.com','clarity.ms','fullstory.com','scorecardresearch.com'];
+    Navigator.prototype.sendBeacon=maskNative(function sendBeacon(u){{
+      try{{
+        var parsed=new URL(String(u||''),location.href);
+        var bh=(parsed.hostname||'').toLowerCase();
+        for(var bi=0;bi<beaconBlock.length;bi++){{
+          var d=beaconBlock[bi];
+          if(bh===d||bh.endsWith('.'+d))return true;
+        }}
+      }}catch(_){{}}
+      return origBeacon.apply(this,arguments);
+    }},origBeacon);
+  }}
+}}catch(_){{}}
 }})();"#
     )
 }
@@ -669,6 +717,8 @@ mod tests {
         assert!(js.contains("getImageData"));
         assert!(js.contains("getChannelData"));
         assert!(js.contains("hardwareConcurrency"));
+        assert!(js.contains("globalPrivacyControl"));
+        assert!(js.contains("sendBeacon"));
         assert!(js.contains("bank.example"));
         assert!(!js.contains("innerHTML"));
     }

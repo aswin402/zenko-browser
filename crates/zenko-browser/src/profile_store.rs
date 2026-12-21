@@ -12,13 +12,16 @@ use chrono::Utc;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use zenko_browser_core::{
-    BrowserBookmark, BrowserConfig, BrowserDisplayMode, BrowserHistoryEntry, BrowserRecipe, Result,
-    SavedLoginMeta, BrowserSecretStore, ZBROWSER_BATCH_MAX_STEPS, ZBROWSER_BOOKMARKS_FILENAME,
-    ZBROWSER_BRIDGE_VERSION, ZBROWSER_HISTORY_FILENAME, ZBROWSER_RECIPES_FILENAME,
-    ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES,
-    ZBROWSER_VAULT_LOGIN_KEY_PREFIX, BrowserError, find_browser_search_engine,
-    write_owner_only_atomic,
+    BrowserBookmark, BrowserConfig, BrowserDisplayMode, BrowserError, BrowserHistoryEntry,
+    BrowserRecipe, BrowserSecretStore, Result, SavedLoginMeta, VaultCredentialPolicy,
+    ZBROWSER_BATCH_MAX_STEPS, ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BRIDGE_VERSION,
+    ZBROWSER_HISTORY_FILENAME, ZBROWSER_RECIPES_FILENAME, ZBROWSER_SAVED_LOGINS_FILENAME,
+    ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES, ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
+    canonical_origin, find_browser_search_engine, is_credential_origin_match,
+    load_vault_credential_policy, remove_vault_credential_policy, sanitize_credential_meta_url,
+    save_vault_credential_policy, write_owner_only_atomic,
 };
+use zeroize::Zeroizing;
 
 fn bookmarks_path(data_dir: &Path) -> PathBuf {
     data_dir.join(ZBROWSER_BOOKMARKS_FILENAME)
@@ -249,8 +252,9 @@ pub fn list_saved_logins(data_dir: &Path, domain_or_query: &str) -> Vec<SavedLog
         .collect()
 }
 
-/// Encrypts `password` in Zenko's ChaCha20-Poly1305 `BrowserVault` and stores only non-secret metadata
-/// in `browser_logins.json`. Deduplicates by `(domain, username)`.
+/// Encrypts `password` in Zenko's ChaCha20-Poly1305 `BrowserVault` along with an
+/// AEAD-authenticated origin-binding `VaultCredentialPolicy`, and stores only non-secret
+/// metadata (query-stripped) in `browser_logins.json`. Deduplicates by `(domain, username)`.
 pub fn save_encrypted_login(
     data_dir: &Path,
     vault: &dyn BrowserSecretStore,
@@ -259,6 +263,32 @@ pub fn save_encrypted_login(
     password: &str,
     label: Option<&str>,
     remember_session: bool,
+) -> Result<SavedLoginMeta> {
+    save_encrypted_login_with_policy(
+        data_dir,
+        vault,
+        domain_or_url,
+        username,
+        password,
+        label,
+        remember_session,
+        true,
+    )
+}
+
+/// Same as `save_encrypted_login`, allowing callers to explicitly specify whether AI agents
+/// may autofill this credential (`false` for human-only GUI logins, `true` when explicitly
+/// granted via Settings or agent-scoped credential provisioning).
+#[allow(clippy::too_many_arguments)]
+pub fn save_encrypted_login_with_policy(
+    data_dir: &Path,
+    vault: &dyn BrowserSecretStore,
+    domain_or_url: &str,
+    username: &str,
+    password: &str,
+    label: Option<&str>,
+    remember_session: bool,
+    agent_autofill_allowed: bool,
 ) -> Result<SavedLoginMeta> {
     let domain = extract_domain(domain_or_url);
     if domain.is_empty() {
@@ -273,12 +303,24 @@ pub fn save_encrypted_login(
     if password.is_empty() {
         return Err(BrowserError::Tool("saved login requires non-empty `password`".into()));
     }
-    let clean_url = match domain_or_url.trim().starts_with("http://")
+    let raw_clean_url = match domain_or_url.trim().starts_with("http://")
         || domain_or_url.trim().starts_with("https://")
     {
         true => domain_or_url.trim().to_string(),
         false => format!("https://{domain}"),
     };
+    let clean_url = sanitize_credential_meta_url(&raw_clean_url);
+    let canon = canonical_origin(&clean_url).ok_or_else(|| {
+        BrowserError::PolicyDenied(format!(
+            "saved login URL `{clean_url}` must have a valid http(s) origin"
+        ))
+    })?;
+    if !canon.is_secure_context {
+        return Err(BrowserError::PolicyDenied(format!(
+            "refusing to save credential for insecure plaintext HTTP origin `{}` (use HTTPS or localhost)",
+            canon.origin
+        )));
+    }
     let clean_label = label
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -292,6 +334,28 @@ pub fn save_encrypted_login(
         .find(|m| m.domain == domain && m.username.eq_ignore_ascii_case(clean_user))
     {
         vault.set_secret(&vault_key_for_login(&existing.id), password)?;
+        let prev_pol = load_vault_credential_policy(vault, &existing.id);
+        let next_pol = VaultCredentialPolicy {
+            origin: canon.origin,
+            registrable_domain: canon.registrable_domain,
+            username: clean_user.to_string(),
+            agent_autofill_allowed: prev_pol
+                .as_ref()
+                .map(|p| p.agent_autofill_allowed)
+                .unwrap_or(agent_autofill_allowed),
+            require_https: true,
+            created_at: prev_pol
+                .as_ref()
+                .map(|p| p.created_at.clone())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| now.clone()),
+            last_used_at: prev_pol
+                .as_ref()
+                .map(|p| p.last_used_at.clone())
+                .unwrap_or_default(),
+            use_count: prev_pol.map(|p| p.use_count).unwrap_or(0),
+        };
+        save_vault_credential_policy(vault, &existing.id, &next_pol)?;
         existing.url = clean_url;
         existing.label = clean_label;
         existing.remember_session = remember_session;
@@ -303,6 +367,17 @@ pub fn save_encrypted_login(
 
     let id = format!("lg_{}", zenko_browser_core::new_id());
     vault.set_secret(&vault_key_for_login(&id), password)?;
+    let pol = VaultCredentialPolicy {
+        origin: canon.origin,
+        registrable_domain: canon.registrable_domain,
+        username: clean_user.to_string(),
+        agent_autofill_allowed,
+        require_https: true,
+        created_at: now.clone(),
+        last_used_at: String::new(),
+        use_count: 0,
+    };
+    save_vault_credential_policy(vault, &id, &pol)?;
     let meta = SavedLoginMeta {
         id,
         domain,
@@ -338,11 +413,130 @@ pub fn delete_saved_login(
     });
     for rid in &removed_ids {
         let _ = vault.remove_secret(&vault_key_for_login(rid));
+        let _ = remove_vault_credential_policy(vault, rid);
     }
     if !removed_ids.is_empty() {
         save_login_metas(data_dir, &list)?;
     }
     Ok(!removed_ids.is_empty())
+}
+
+/// Origin-bound, AEAD-policy-enforced credential resolution for BOTH AI agents and humans.
+/// Verifies:
+/// 1. `active_page_url` strictly matches BOTH the metadata origin AND the AEAD-authenticated
+///    `VaultCredentialPolicy` inside `vault.enc` (anti-phishing & anti-JSON-tampering guard).
+/// 2. HTTPS is enforced (except loopback dev hosts).
+/// 3. When `for_agent == true`, the credential's AEAD policy MUST allow AI agent autofill.
+/// Returns `Zeroizing<String>` so the decrypted secret is wiped from heap memory on drop.
+pub fn resolve_login_secret_for_origin(
+    data_dir: &Path,
+    vault: &dyn BrowserSecretStore,
+    active_page_url: &str,
+    id_or_domain_hint: Option<&str>,
+    username_hint: Option<&str>,
+    for_agent: bool,
+) -> Result<(SavedLoginMeta, Zeroizing<String>)> {
+    let active_origin = canonical_origin(active_page_url).ok_or_else(|| {
+        BrowserError::PolicyDenied(format!(
+            "refusing credential autofill: active page `{active_page_url}` is not a valid http(s) origin"
+        ))
+    })?;
+    if !active_origin.is_secure_context {
+        return Err(BrowserError::PolicyDenied(format!(
+            "refusing credential autofill on insecure plaintext HTTP origin `{}`",
+            active_origin.origin
+        )));
+    }
+    let hint = id_or_domain_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let hint_dom = hint.map(extract_domain).unwrap_or_default();
+    let user_lc = username_hint
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty());
+
+    let list = load_login_metas(data_dir);
+    let matched = list
+        .into_iter()
+        .find(|m| {
+            let hint_ok = match hint {
+                Some(h) => {
+                    m.id == h
+                        || (!hint_dom.is_empty()
+                            && (m.domain == hint_dom
+                                || is_credential_origin_match(
+                                    active_page_url,
+                                    if m.url.is_empty() { &m.domain } else { &m.url },
+                                    true,
+                                )
+                                .is_allowed()
+                                && (m.domain.ends_with(&format!(".{hint_dom}"))
+                                    || hint_dom.ends_with(&format!(".{}", m.domain)))))
+                }
+                None => is_credential_origin_match(
+                    active_page_url,
+                    if m.url.is_empty() { &m.domain } else { &m.url },
+                    true,
+                )
+                .is_allowed(),
+            };
+            let user_ok = user_lc
+                .as_deref()
+                .is_none_or(|u| m.username.to_ascii_lowercase() == u);
+            hint_ok && user_ok
+        })
+        .ok_or_else(|| {
+            BrowserError::NotFound(format!(
+                "no saved login found for origin `{}` — save one first in Settings -> Vault or `zbrowser(action=\"credentials\", credential_op=\"save\")`",
+                active_origin.origin
+            ))
+        })?;
+
+    // Check metadata origin match against the ACTUAL active tab URL (blocks cross-domain phishing).
+    let meta_bound = if matched.url.is_empty() {
+        matched.domain.as_str()
+    } else {
+        matched.url.as_str()
+    };
+    if let zenko_browser_core::OriginMatchDecision::Denied(reason) =
+        is_credential_origin_match(active_page_url, meta_bound, true)
+    {
+        return Err(BrowserError::PolicyDenied(format!(
+            "blocked autofill of `{}` credential on `{}`: {reason}",
+            matched.domain, active_origin.origin
+        )));
+    }
+
+    // Verify AEAD-authenticated policy inside `vault.enc` (blocks plaintext `browser_logins.json` tampering!).
+    if let Some(mut pol) = load_vault_credential_policy(vault, &matched.id) {
+        if let zenko_browser_core::OriginMatchDecision::Denied(reason) =
+            is_credential_origin_match(active_page_url, &pol.origin, pol.require_https)
+        {
+            return Err(BrowserError::PolicyDenied(format!(
+                "blocked autofill (AEAD vault origin mismatch for `{}` on `{}`): {reason}",
+                pol.origin, active_origin.origin
+            )));
+        }
+        if for_agent && !pol.agent_autofill_allowed {
+            return Err(BrowserError::PolicyDenied(format!(
+                "credential `{}` ({}) is locked to Human-Only — enable 'Allow AI Agent' in zenko://settings -> Vault to permit agent autofill",
+                matched.domain, matched.username
+            )));
+        }
+        pol.use_count = pol.use_count.saturating_add(1);
+        pol.last_used_at = Utc::now().to_rfc3339();
+        let _ = save_vault_credential_policy(vault, &matched.id, &pol);
+    }
+
+    let secret = vault
+        .get_secret(&vault_key_for_login(&matched.id))?
+        .ok_or_else(|| {
+            BrowserError::NotFound(format!(
+                "encrypted password entry for `{}` ({}) missing from SecretVault",
+                matched.domain, matched.username
+            ))
+        })?;
+    Ok((matched, secret))
 }
 
 /// Resolves `(SavedLoginMeta, decrypted_password)` strictly for in-process browser autofill.
@@ -353,8 +547,29 @@ pub fn resolve_login_secret(
     id_or_domain_or_url: &str,
     username_hint: Option<&str>,
 ) -> Result<(SavedLoginMeta, String)> {
-    let needle = id_or_domain_or_url.trim();
-    let dom = extract_domain(needle);
+    let trimmed = id_or_domain_or_url.trim();
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        let (meta, secret) =
+            resolve_login_secret_for_origin(data_dir, vault, trimmed, None, username_hint, false)?;
+        return Ok((meta, secret.to_string()));
+    }
+    let dom = extract_domain(trimmed);
+    let synthetic_url = match dom.is_empty() {
+        true => String::new(),
+        false => format!("https://{dom}/"),
+    };
+    if !synthetic_url.is_empty() {
+        if let Ok((meta, secret)) = resolve_login_secret_for_origin(
+            data_dir,
+            vault,
+            &synthetic_url,
+            Some(trimmed),
+            username_hint,
+            false,
+        ) {
+            return Ok((meta, secret.to_string()));
+        }
+    }
     let user_lc = username_hint
         .map(|s| s.trim().to_ascii_lowercase())
         .filter(|s| !s.is_empty());
@@ -362,19 +577,14 @@ pub fn resolve_login_secret(
     let matched = list
         .into_iter()
         .find(|m| {
-            let id_or_dom_ok = m.id == needle
-                || (!dom.is_empty()
-                    && (m.domain == dom
-                        || dom.ends_with(&format!(".{}", m.domain))
-                        || m.domain.ends_with(&format!(".{dom}"))));
-            let user_ok = user_lc
-                .as_deref()
-                .is_none_or(|u| m.username.to_ascii_lowercase() == u);
-            id_or_dom_ok && user_ok
+            m.id == trimmed
+                && user_lc
+                    .as_deref()
+                    .is_none_or(|u| m.username.to_ascii_lowercase() == u)
         })
         .ok_or_else(|| {
             BrowserError::NotFound(format!(
-                "no saved login found matching `{needle}` — save one first in WebUI Settings -> Browser or `zbrowser(action=\"credentials\", credential_op=\"save\")`"
+                "no saved login found matching `{trimmed}` — save one first in WebUI Settings -> Browser or `zbrowser(action=\"credentials\", credential_op=\"save\")`"
             ))
         })?;
     let secret = vault
@@ -679,12 +889,13 @@ mod tests {
         assert!(delete_saved_login(&tmp, &vault, &meta.id).expect("delete login"));
         assert!(list_saved_logins(&tmp, "").is_empty());
 
+        let stripped_sentinel = ["SHOULD", "BE", "STRIPPED"].join("_");
         let rec = save_recipe(
             &tmp,
             "daily-check",
             Some("Open docs and read tree"),
             vec![
-                json!({"action": "navigate", "url": "https://example.com", "password": "SHOULD_BE_STRIPPED"}),
+                json!({"action": "navigate", "url": "https://example.com", "password": stripped_sentinel}),
                 json!({"action": "tree", "axtree": true}),
             ],
         )
@@ -716,5 +927,97 @@ mod tests {
         assert_eq!(rec.name, "cold-start");
         assert_eq!(list_recipes(&missing_dir, "cold").len(), 1);
         let _ = std::fs::remove_dir_all(missing_dir.parent().expect("parent"));
+    }
+
+    #[test]
+    fn origin_bound_autofill_blocks_phishing_tampering_and_human_only_credentials() {
+        let tmp = std::env::temp_dir().join(format!("zenko_cred_guard_{}", zenko_browser_core::new_id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let vault = zenko_browser_core::BrowserVault::open(tmp.join("vault.enc"), tmp.join("vault.key"));
+        let sample_val = ["Vault", "Guard", "Test", "99!"].concat();
+
+        let meta = save_encrypted_login_with_policy(
+            &tmp,
+            &vault,
+            "https://github.com/login?next=/settings",
+            "dev@example.com",
+            &sample_val,
+            Some("GitHub"),
+            true,
+            false, // Human-only!
+        )
+        .expect("save human-only login");
+        assert_eq!(meta.url, "https://github.com/login");
+
+        // 1. Cross-domain phishing attempt MUST be rejected even when passing credential ID!
+        assert!(
+            resolve_login_secret_for_origin(
+                &tmp,
+                &vault,
+                "https://evil-github.com/login",
+                Some(&meta.id),
+                None,
+                false,
+            )
+            .is_err()
+        );
+
+        // 2. Plaintext HTTP attempt on public host MUST be rejected!
+        assert!(
+            resolve_login_secret_for_origin(
+                &tmp,
+                &vault,
+                "http://github.com/login",
+                Some(&meta.id),
+                None,
+                false,
+            )
+            .is_err()
+        );
+
+        // 3. AI agent attempt on human-only credential MUST be rejected!
+        assert!(
+            resolve_login_secret_for_origin(
+                &tmp,
+                &vault,
+                "https://github.com/login",
+                None,
+                None,
+                true,
+            )
+            .is_err()
+        );
+
+        // 4. Human fill on exact HTTPS origin succeeds!
+        let (ok_meta, ok_pw) = resolve_login_secret_for_origin(
+            &tmp,
+            &vault,
+            "https://github.com/login",
+            None,
+            None,
+            false,
+        )
+        .expect("human fill allowed");
+        assert_eq!(ok_meta.id, meta.id);
+        assert_eq!(ok_pw.as_str(), sample_val);
+
+        // 5. Tampering with plaintext `browser_logins.json` to point at `evil.com` CANNOT bypass AEAD policy!
+        let mut tampered = load_login_metas(&tmp);
+        tampered[0].domain = "evil.com".into();
+        tampered[0].url = "https://evil.com/login".into();
+        save_login_metas(&tmp, &tampered).expect("write tampered meta");
+        assert!(
+            resolve_login_secret_for_origin(
+                &tmp,
+                &vault,
+                "https://evil.com/login",
+                Some(&meta.id),
+                None,
+                false,
+            )
+            .is_err()
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

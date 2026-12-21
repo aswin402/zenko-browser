@@ -11,6 +11,7 @@ pub mod history;
 pub mod privacy;
 pub mod redact;
 pub mod registry;
+pub mod security;
 pub mod types;
 pub mod vault;
 pub mod workspaces;
@@ -27,8 +28,9 @@ pub use history::{
 pub use privacy::*;
 pub use redact::{sanitize_untrusted_markup, scrub_json, scrub_secrets};
 pub use registry::*;
+pub use security::*;
 pub use types::*;
-pub use vault::{BrowserSecretStore, BrowserVault, write_owner_only_atomic};
+pub use vault::{BrowserSecretStore, BrowserVault, VaultHealthStatus, write_owner_only_atomic};
 pub use workspaces::*;
 
 /// Generates a time-sortable lowercase ULID string.

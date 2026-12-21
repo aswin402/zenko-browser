@@ -776,6 +776,20 @@ pub const ZBROWSER_PALETTE_COMMANDS: &[PaletteCommandDescriptor] = &[
         keywords: "scale smaller font",
     },
     PaletteCommandDescriptor {
+        id: "vault_autofill",
+        label: "Fill Saved Login (Origin-Verified Vault)",
+        category: "Vault",
+        shortcut: "Ctrl+Shift+L",
+        keywords: "password login credentials autofill vault fill",
+    },
+    PaletteCommandDescriptor {
+        id: "vault_gen_password",
+        label: "Generate Strong 20-Char Password (Copy)",
+        category: "Vault",
+        shortcut: "",
+        keywords: "password generator random strong csprng secret",
+    },
+    PaletteCommandDescriptor {
         id: "zoom_reset",
         label: "Reset Site Zoom to 100%",
         category: "View",

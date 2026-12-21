@@ -2,6 +2,25 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.13] - 2026-12-21
+
+### Added
+- **Origin-Bound Anti-Phishing Encrypted Vault & Human-Only Credential Policies ([security.rs](crates/zenko-browser-core/src/security.rs), [vault.rs](crates/zenko-browser-core/src/vault.rs), [profile_store.rs](crates/zenko-browser/src/profile_store.rs), [lib.rs](crates/zenko-browser/src/lib.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):**
+  - Added pure-Rust `CanonicalOrigin`, `OriginMatchDecision`, and AEAD-authenticated `VaultCredentialPolicy` entries stored inside `vault.enc` (`zbrowser_login_guard:<id>`), blocking cross-domain phishing, plaintext HTTP credentials on public hosts, `browser_logins.json` tampering, and cross-tenant reuse across 41 sorted shared public suffixes (`github.io`, `vercel.app`, `netlify.app`, `pages.dev`, `co.uk`, etc.).
+  - Human GUI logins now default to **Human-Only** (`agent_autofill_allowed: false`), preventing prompt-injected AI agents from autofilling human accounts unless explicitly opted in per account under `zenko://settings` → **Passwords**; `BrowserManager::autofill_saved_login` enforces live-tab authoritative origin verification with `zeroize::Zeroizing` secret buffers.
+  - Added symlink-attack defense, automatic `0o700` dir / `0o600` file permission hardening, decrypted map heap zeroization, and `BrowserVault::health_check()`.
+  - Added unbiased rejection-sampled 20-char CSPRNG password generator (directly to clipboard without DOM exposure), native origin-verified human autofill (`Ctrl+Shift+L` + Command Palette `vault_autofill` / `vault_gen_password`), and **Never-Save Domains** management.
+- **Human + AI Browser Hardening, OS Sandbox & Privacy-First Defaults ([ffi.rs](crates/zenko-webkit/src/ffi.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [ipc.rs](crates/zenko-webkit/src/ipc.rs), [privacy.rs](crates/zenko-browser-core/src/privacy.rs), [redact.rs](crates/zenko-browser-core/src/redact.rs), [bridge.js](crates/zenko-browser/src/bridge.js)):**
+  - Hardened all WebKit contexts (main, workspace containers, ephemeral tabs, and Glance previews) with strict TLS errors policy (`WEBKIT_TLS_ERRORS_POLICY_FAIL`), third-party cookie blocking (`WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY`), runtime-probed bubblewrap OS renderer sandboxing (`ZENKO_WEBKIT_SANDBOX=0/1`), deny-by-default `permission-request` gating, and disabled hyperlink auditing (`<a ping>`), unsolicited JS popups, and WebRTC IP leakage.
+  - Added `navigator.globalPrivacyControl = true`, `navigator.doNotTrack = "1"`, hardware API reduction (`getBattery`/`bluetooth`/`usb`/`serial`/`hid`), tracker `sendBeacon` neutralization, `⚠ IDN ·` Punycode/mixed-script homograph warnings, and non-executable `0o600` download quarantine warnings for executable/script extensions.
+  - Hardened UNIX IPC (`zenko-browser.sock`) with Linux `SO_PEERCRED` peer-UID authentication, concurrent client cap (16), and 4 MiB bounded NDJSON frame reading; added `security_status` RPC.
+  - Hardened AI DOM distillation against Unicode Tag steganography (`U+E0000..=U+E007F`), BiDi overrides, zero-width smuggling, and CSS-clipped/zero-opacity/micro-font hidden prompt-injection traps; expanded zero-regex secret scrubbing (JWT, Stripe, GitLab, npm, PyPI, Square, `Cookie`/`Set-Cookie`).
+  - Added automatic idle background tab hibernation (60s tick when >4 tabs and idle >15m with `malloc_trim`) and fast-path geometry checks in `bridge.js`.
+- **Dedicated `Passwords` Settings Section & Full-Width Settings Polish ([internal_pages.rs](crates/zenko-webkit/src/internal_pages.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs)):**
+  - Split Vault health, CSPRNG password generator, live-filterable Saved Accounts (`Human-Only` / `AI Allowed` toggle), and Never-Save Domains into a dedicated **Passwords** (`Passwords & Vault`) Settings menu separate from **Privacy**.
+  - Removed the `Saved` / `Home` / `Bookmarks` footer from the left Settings sidebar in favor of a subtle auto-hiding floating toast, and removed the narrow centered `max-width` on Settings pages for clean symmetrical full-width spacing.
+  - Removed the blocked-count number next to the Shield icon in the sidebar URL bar (keeping the live blocked count in the hover tooltip).
+
 ## [0.1.12] - 2026-12-21
 
 ### Fixed

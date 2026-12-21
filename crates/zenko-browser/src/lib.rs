@@ -3508,6 +3508,9 @@ impl BrowserManager {
 
     /// Injects a ChaCha20-Poly1305 encrypted saved login directly into the active browser page's
     /// login inputs without EVER exposing the raw password to LLM outputs, logs, or metadata.
+    /// Enforces strict live-tab origin binding + AEAD vault policy (`agent_autofill_allowed`)
+    /// so prompt-injected AI agents can NEVER autofill credentials onto phishing domains or
+    /// Human-Only accounts.
     pub async fn autofill_saved_login(
         &self,
         id_or_domain: Option<&str>,
@@ -3515,44 +3518,50 @@ impl BrowserManager {
         submit: bool,
         workspace: Option<&str>,
     ) -> Result<Value> {
-        let lookup_key = match id_or_domain.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(k) => k.to_string(),
-            None => {
-                let info = self
-                    .call_bridge_method("info", json!({}), 6, workspace)
-                    .await
-                    .unwrap_or(Value::Null);
-                info.get("url")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string()
-            }
-        };
-        if lookup_key.is_empty() {
-            return Err(BrowserError::Tool(
-                "`credentials(autofill)` requires an active page URL or `name`/`url` domain".into(),
+        let info = self
+            .call_bridge_method("info", json!({}), 6, workspace)
+            .await
+            .unwrap_or(Value::Null);
+        let active_url = info
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if active_url.is_empty() {
+            return Err(BrowserError::PolicyDenied(
+                "`credentials(autofill)` requires an active HTTPS page URL in the browser tab".into(),
             ));
         }
-        let (meta, secret_pw) =
-            profile_store::resolve_login_secret(&self.data_dir, self.vault.as_ref(), &lookup_key, username_hint)?;
+        let hint = id_or_domain.map(str::trim).filter(|s| !s.is_empty());
+        let (meta, secret_pw) = profile_store::resolve_login_secret_for_origin(
+            &self.data_dir,
+            self.vault.as_ref(),
+            &active_url,
+            hint,
+            username_hint,
+            true,
+        )?;
         let res = self
             .call_bridge_method(
                 "autofillCredentials",
                 json!({
                     "username": meta.username,
-                    "password": secret_pw,
+                    "password": secret_pw.as_str(),
                     "submit": submit,
                 }),
                 ZBROWSER_DEFAULT_ACTION_TIMEOUT_SECS,
                 workspace,
             )
             .await?;
+        drop(secret_pw);
         let mut out = self.scrub_json_value(res);
         if let Some(obj) = out.as_object_mut() {
             obj.insert("domain".into(), json!(meta.domain));
             obj.insert("username".into(), json!(meta.username));
             obj.insert("label".into(), json!(meta.label));
             obj.insert("remember_session".into(), json!(meta.remember_session));
+            obj.insert("origin_verified".into(), json!(true));
         }
         Ok(out)
     }

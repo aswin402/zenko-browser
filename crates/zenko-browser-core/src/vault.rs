@@ -2,7 +2,7 @@
 //! compatible with Zenko's `SecretVault`, plus the `BrowserSecretStore` trait so host
 //! orchestrators (like Zenko) can pass their own `Arc<SecretVault>` directly into `BrowserManager`.
 
-use crate::constants::BROWSER_FILE_MODE_OWNER_ONLY;
+use crate::constants::{BROWSER_DIR_MODE_OWNER_ONLY, BROWSER_FILE_MODE_OWNER_ONLY};
 use crate::error::{BrowserError, Result};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Trait implemented by both standalone `BrowserVault` and Zenko's `SecretVault`.
 pub trait BrowserSecretStore: Send + Sync {
@@ -29,6 +29,54 @@ struct VaultEnvelope {
     version: u8,
     nonce_b64: String,
     ciphertext_b64: String,
+}
+
+/// Security audit snapshot of on-disk vault hygiene (`vault.enc` + `vault.key`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultHealthStatus {
+    pub initialized: bool,
+    pub permissions_hardened: bool,
+    pub symlink_safe: bool,
+    pub aead_verified: bool,
+    pub secret_count: usize,
+}
+
+fn ensure_owner_only_dir(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(BROWSER_DIR_MODE_OWNER_ONLY));
+    }
+    Ok(())
+}
+
+fn assert_not_symlink(path: &Path, label: &str) -> Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(BrowserError::PolicyDenied(format!(
+            "refusing symlinked {label} at `{}` (symlink attack protection)",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+fn harden_file_mode_0600(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::symlink_metadata(path)
+            && !meta.file_type().is_symlink()
+            && (meta.permissions().mode() & 0o777) != BROWSER_FILE_MODE_OWNER_ONLY
+        {
+            let _ = std::fs::set_permissions(
+                path,
+                std::fs::Permissions::from_mode(BROWSER_FILE_MODE_OWNER_ONLY),
+            );
+        }
+    }
 }
 
 /// Standalone file-backed ChaCha20-Poly1305 encrypted secret vault (envelope v1).
@@ -48,6 +96,8 @@ impl BrowserVault {
     }
 
     fn load_key(&self) -> Result<Zeroizing<[u8; 32]>> {
+        assert_not_symlink(&self.key_path, "vault key")?;
+        harden_file_mode_0600(&self.key_path);
         let raw = Zeroizing::new(std::fs::read_to_string(&self.key_path).map_err(|e| {
             BrowserError::Vault(format!("vault key missing or unreadable: {e}"))
         })?);
@@ -70,8 +120,9 @@ impl BrowserVault {
             true => self.load_key(),
             false => {
                 if let Some(parent) = self.key_path.parent() {
-                    std::fs::create_dir_all(parent)?;
+                    ensure_owner_only_dir(parent)?;
                 }
+                assert_not_symlink(&self.key_path, "vault key")?;
                 let mut key = Zeroizing::new([0u8; 32]);
                 rand::thread_rng().fill_bytes(&mut key[..]);
                 let encoded = Zeroizing::new(B64.encode(&key[..]));
@@ -82,9 +133,11 @@ impl BrowserVault {
     }
 
     fn load_map(&self) -> Result<BTreeMap<String, String>> {
+        assert_not_symlink(&self.vault_path, "vault file")?;
         match self.vault_path.exists() {
             false => Ok(BTreeMap::new()),
             true => {
+                harden_file_mode_0600(&self.vault_path);
                 let key = self.load_key()?;
                 let raw = std::fs::read_to_string(&self.vault_path)?;
                 let env: VaultEnvelope = serde_json::from_str(&raw)
@@ -121,8 +174,9 @@ impl BrowserVault {
 
     fn save_map(&self, map: &BTreeMap<String, String>) -> Result<()> {
         if let Some(parent) = self.vault_path.parent() {
-            std::fs::create_dir_all(parent)?;
+            ensure_owner_only_dir(parent)?;
         }
+        assert_not_symlink(&self.vault_path, "vault file")?;
         let key = self.ensure_key()?;
         let plaintext = Zeroizing::new(serde_json::to_vec(map)?);
         let mut nonce_bytes = [0u8; 12];
@@ -147,7 +201,11 @@ impl BrowserVault {
             .map_err(|_| BrowserError::Vault("vault lock poisoned".into()))?;
         let mut map = self.load_map()?;
         map.insert(name.to_string(), value.to_string());
-        self.save_map(&map)
+        let res = self.save_map(&map);
+        for v in map.values_mut() {
+            v.zeroize();
+        }
+        res
     }
 
     pub fn get(&self, name: &str) -> Result<Option<Zeroizing<String>>> {
@@ -155,8 +213,12 @@ impl BrowserVault {
             .write_lock
             .lock()
             .map_err(|_| BrowserError::Vault("vault lock poisoned".into()))?;
-        let map = self.load_map()?;
-        Ok(map.get(name).cloned().map(Zeroizing::new))
+        let mut map = self.load_map()?;
+        let out = map.remove(name).map(Zeroizing::new);
+        for v in map.values_mut() {
+            v.zeroize();
+        }
+        Ok(out)
     }
 
     pub fn remove(&self, name: &str) -> Result<bool> {
@@ -166,10 +228,56 @@ impl BrowserVault {
             .map_err(|_| BrowserError::Vault("vault lock poisoned".into()))?;
         let mut map = self.load_map()?;
         let removed = map.remove(name).is_some();
-        if removed {
-            self.save_map(&map)?;
+        let res = match removed {
+            true => self.save_map(&map).map(|_| true),
+            false => Ok(false),
+        };
+        for v in map.values_mut() {
+            v.zeroize();
         }
-        Ok(removed)
+        res
+    }
+
+    /// Runs a live integrity & permission audit on `vault.key` and `vault.enc` without returning secrets.
+    pub fn health_check(&self) -> VaultHealthStatus {
+        let symlink_safe = assert_not_symlink(&self.key_path, "vault key").is_ok()
+            && assert_not_symlink(&self.vault_path, "vault file").is_ok();
+        let initialized = self.vault_path.exists() && self.key_path.exists();
+        #[cfg(unix)]
+        let permissions_hardened = {
+            use std::os::unix::fs::PermissionsExt;
+            let check = |p: &Path| {
+                !p.exists()
+                    || std::fs::symlink_metadata(p)
+                        .map(|m| !m.file_type().is_symlink() && (m.permissions().mode() & 0o077) == 0)
+                        .unwrap_or(false)
+            };
+            check(&self.key_path) && check(&self.vault_path)
+        };
+        #[cfg(not(unix))]
+        let permissions_hardened = true;
+
+        let (aead_verified, secret_count) = match (initialized, self.write_lock.lock()) {
+            (false, _) => (true, 0),
+            (true, Ok(_guard)) => match self.load_map() {
+                Ok(mut map) => {
+                    let count = map.len();
+                    for v in map.values_mut() {
+                        v.zeroize();
+                    }
+                    (true, count)
+                }
+                Err(_) => (false, 0),
+            },
+            (true, Err(_)) => (false, 0),
+        };
+        VaultHealthStatus {
+            initialized,
+            permissions_hardened,
+            symlink_safe,
+            aead_verified,
+            secret_count,
+        }
     }
 
     pub fn all_values(&self) -> Vec<String> {
@@ -201,8 +309,10 @@ impl BrowserSecretStore for BrowserVault {
 }
 
 /// Atomically writes `bytes` into a unique sibling temp file created directly with `0o600`
-/// permissions (preventing any world-readable TOCTOU window), then renames into `target`.
+/// permissions and symlink protection (preventing world-readable TOCTOU or symlink hijack),
+/// then renames into `target`.
 pub fn write_owner_only_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
+    assert_not_symlink(target, "target file")?;
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     let file_name = target
         .file_name()
@@ -247,6 +357,9 @@ mod tests {
         vault.set("zbrowser_login:test", "super-secret-pw").expect("set");
         let got = vault.get("zbrowser_login:test").expect("get");
         assert_eq!(got.as_deref().map(String::as_str), Some("super-secret-pw"));
+        let health = vault.health_check();
+        assert!(health.initialized && health.permissions_hardened && health.symlink_safe && health.aead_verified);
+        assert_eq!(health.secret_count, 1);
         assert!(vault.remove("zbrowser_login:test").expect("remove"));
         assert!(vault.get("zbrowser_login:test").expect("get after remove").is_none());
         let _ = std::fs::remove_dir_all(&dir);

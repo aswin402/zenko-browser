@@ -49,7 +49,7 @@ use crate::ffi::{
     GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL, GdkEventButton,
     GdkEventKey, GdkRGBA, GtkAllocation, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER,
     WEBKIT_CACHE_MODEL_WEB_BROWSER, WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT,
-    WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE, WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS,
+    WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY,
     WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE, WEBKIT_FIND_OPTIONS_WRAP_AROUND,
     WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
     WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND, WEBKIT_LOAD_COMMITTED, WEBKIT_LOAD_FINISHED,
@@ -58,8 +58,9 @@ use crate::ffi::{
     WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM, WEBKIT_SCRIPT_DIALOG_CONFIRM,
     WEBKIT_SCRIPT_DIALOG_PROMPT, WEBKIT_SNAPSHOT_OPTIONS_NONE,
     WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT, WEBKIT_SNAPSHOT_REGION_VISIBLE,
-    WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
-    WEBKIT_USER_STYLE_LEVEL_USER, WEBKIT_WEBSITE_DATA_MEMORY_CACHE, WebKitApi,
+    WEBKIT_TLS_ERRORS_POLICY_FAIL, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+    WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, WEBKIT_USER_STYLE_LEVEL_USER,
+    WEBKIT_WEBSITE_DATA_MEMORY_CACHE, WebKitApi,
 };
 use crate::icons::{ChromeIcon, IconPackStyle, icon_inner_svg};
 use crate::input::{
@@ -85,39 +86,47 @@ use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::Instant;
 use zenko_browser_core::{
-    AdblockLevel, AdblockStats, BrowserBookmark, BrowserThemeColors, BrowserVault, CustomBang,
-    NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings, ZBROWSER_ANIM_FRAME_MS,
-    ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BOOKMARKS_PAGE_URI,
-    ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX, ZBROWSER_CONTAINERS_DIR_NAME,
-    ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS, ZBROWSER_DEVTOOLS_ANIM_OPEN_MS, ZBROWSER_DEVTOOLS_PAGE_URI,
-    ZBROWSER_HISTORY_FILENAME, ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_LAST_SESSION_FILENAME,
-    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_PALETTE_FLOAT_WIDTH_PX, ZBROWSER_PALETTE_PAGE_URI,
-    ZBROWSER_READER_PAGE_URI, ZBROWSER_SAVED_LOGINS_FILENAME,
+    AdblockLevel, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY, BROWSER_FILE_MODE_OWNER_ONLY,
+    BrowserBookmark, BrowserThemeColors, BrowserVault, CustomBang, DownloadRisk,
+    NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings, VaultCredentialPolicy,
+    ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME,
+    ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
+    ZBROWSER_CONTAINERS_DIR_NAME, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS, ZBROWSER_DEVTOOLS_ANIM_OPEN_MS,
+    ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_HISTORY_FILENAME, ZBROWSER_IDLE_TAB_HIBERNATE_SECS,
+    ZBROWSER_IDLE_TAB_MIN_COUNT, ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER,
+    ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
+    ZBROWSER_PALETTE_PAGE_URI, ZBROWSER_READER_PAGE_URI, ZBROWSER_SAVED_LOGINS_FILENAME,
     ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER, ZBROWSER_SIDEBAR_CLOSE_MS,
     ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_HIDE_MS, ZBROWSER_SIDEBAR_TRANSITION_MS,
     ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI, ZBROWSER_VAULT_ENC_FILENAME,
     ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX, ZBROWSER_VAULT_MSG_HANDLER,
-    ZBROWSER_VIEWPORT_CORNER_RADIUS_PX, ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB,
-    ZBROWSER_WEBKIT_DEFAULT_DPI, ZBROWSER_WEBKIT_DEFAULT_USER_AGENT,
-    ZBROWSER_WEBKIT_DISABLE_GPU_ENV, ZBROWSER_WEBKIT_DPI_PANGO_SCALE,
-    ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV, ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB,
-    ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH, ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS,
-    ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES, ZBROWSER_WEBKIT_NAV_SETTLE_MS,
-    ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
-    ZBROWSER_WEBKIT_RAM_LIMIT_MB, ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI,
-    ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS, ZBROWSER_WEBKIT_RAM_STRICT_GUI,
-    ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, ZoomMemoryStore,
-    create_bookmark_category, current_utc_rfc3339, delete_bookmark_category, delete_bookmark_item,
-    delete_custom_bang, delete_pinned_shortcut, extract_url_host, find_container_preset,
-    generate_session_farble_seed, is_domain_in_list, load_bookmark_categories,
-    load_bookmarks_store, load_custom_bangs, load_pinned_shortcuts, load_zoom_memory,
-    parse_hex_rgb, record_history_visit_with_timestamp, rename_bookmark_category,
-    sanitize_navigation_url, save_custom_adblock_rules, save_standalone_browser_settings,
-    save_zoom_memory, step_zoom_level, strip_tracking_params, update_bookmark_item,
-    upsert_bookmark_item, upsert_custom_bang, upsert_pinned_shortcut, write_owner_only_atomic,
+    ZBROWSER_VAULT_PROMPT_TTL_SECS, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
+    ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB, ZBROWSER_WEBKIT_DEFAULT_DPI,
+    ZBROWSER_WEBKIT_DEFAULT_USER_AGENT, ZBROWSER_WEBKIT_DISABLE_GPU_ENV,
+    ZBROWSER_WEBKIT_DPI_PANGO_SCALE, ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV,
+    ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB, ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH,
+    ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS, ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES,
+    ZBROWSER_WEBKIT_NAV_SETTLE_MS, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI,
+    ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS, ZBROWSER_WEBKIT_RAM_LIMIT_MB,
+    ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
+    ZBROWSER_WEBKIT_RAM_STRICT_GUI, ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
+    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, ZBROWSER_WEBKIT_SANDBOX_ENV, ZoomMemoryStore,
+    canonical_origin, classify_download_filename, create_bookmark_category, current_utc_rfc3339,
+    delete_bookmark_category, delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut,
+    detect_idn_spoof, extract_url_host, find_container_preset, generate_default_strong_password,
+    generate_session_farble_seed, is_credential_origin_match, is_domain_in_list,
+    load_bookmark_categories, load_bookmarks_store, load_custom_bangs, load_pinned_shortcuts,
+    load_vault_credential_policy, load_zoom_memory, parse_hex_rgb,
+    record_history_visit_with_timestamp, remove_vault_credential_policy, rename_bookmark_category,
+    sanitize_credential_meta_url, sanitize_navigation_url, save_custom_adblock_rules,
+    save_standalone_browser_settings, save_vault_credential_policy, save_zoom_memory,
+    step_zoom_level, strip_tracking_params, update_bookmark_item, upsert_bookmark_item,
+    upsert_custom_bang, upsert_pinned_shortcut, write_owner_only_atomic,
 };
+use zeroize::Zeroizing;
 
 const ZBROWSER_BRIDGE_JS: &str = include_str!("../../zenko-browser/src/bridge.js");
 
@@ -179,6 +188,7 @@ struct TabEntry {
     ephemeral_cookie_manager: *mut c_void,
     last_origin: String,
     last_tab_label: String,
+    last_active_at: Instant,
 }
 
 struct PendingScriptDialog {
@@ -200,9 +210,11 @@ struct TrackedDownload {
 
 struct PendingVaultLogin {
     url: String,
+    origin: String,
     domain: String,
     username: String,
-    password: String,
+    password: Zeroizing<String>,
+    captured_at: Instant,
 }
 
 struct SidebarOpacityAnim {
@@ -330,6 +342,93 @@ struct EngineState {
     pending_vault_login: Option<PendingVaultLogin>,
     downloads: Vec<TrackedDownload>,
     closed_tabs: Vec<String>,
+    webkit_sandbox_active: bool,
+    permissions_blocked_count: u64,
+    idle_hibernate_timer: c_uint,
+}
+
+fn ensure_owner_only_dir(path: &Path) {
+    let _ = std::fs::create_dir_all(path);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(
+            path,
+            std::fs::Permissions::from_mode(BROWSER_DIR_MODE_OWNER_ONLY),
+        );
+    }
+}
+
+/// Probes once at startup whether kernel user-namespace bubblewrap (`bwrap`) sandboxing is
+/// usable in this host environment (automatically enabled on desktop Linux, cleanly skipped
+/// inside nested CI/container sandboxes where `bwrap` returns `ENOSYS`/`EPERM`).
+fn probe_bwrap_sandbox_available() -> bool {
+    static PROBED: OnceLock<bool> = OnceLock::new();
+    *PROBED.get_or_init(|| {
+        if let Ok(raw) = std::env::var(ZBROWSER_WEBKIT_SANDBOX_ENV) {
+            let trimmed = raw.trim();
+            if trimmed == "0" || trimmed.eq_ignore_ascii_case("false") {
+                return false;
+            }
+            if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") {
+                return true;
+            }
+        }
+        std::process::Command::new("bwrap")
+            .args(["--ro-bind", "/", "/", "/bin/true"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    })
+}
+
+/// Applies strict TLS errors policy (`FAIL`) and optional bubblewrap OS renderer sandboxing
+/// onto a `WebKitWebsiteDataManager` + `WebKitWebContext` pair.
+unsafe fn harden_webkit_context(
+    api: &WebKitApi,
+    wdm: *mut c_void,
+    ctx: *mut c_void,
+    downloads_dir: &Path,
+) -> bool {
+    unsafe {
+        if !wdm.is_null()
+            && let Some(set_tls) = api.webkit_website_data_manager_set_tls_errors_policy
+        {
+            set_tls(wdm, WEBKIT_TLS_ERRORS_POLICY_FAIL);
+        }
+        if !ctx.is_null()
+            && let Some(set_tls) = api.webkit_web_context_set_tls_errors_policy
+        {
+            set_tls(ctx, WEBKIT_TLS_ERRORS_POLICY_FAIL);
+        }
+        if !ctx.is_null()
+            && probe_bwrap_sandbox_available()
+            && let Some(set_sb) = api.webkit_web_context_set_sandbox_enabled
+        {
+            if let Some(add_path) = api.webkit_web_context_add_path_to_sandbox {
+                let c_dl = WebKitApi::cstring(&downloads_dir.to_string_lossy());
+                add_path(ctx, c_dl.as_ptr(), 0);
+            }
+            set_sb(ctx, 1);
+            return true;
+        }
+    }
+    false
+}
+
+extern "C" fn on_idle_tab_hibernate_tick(_user_data: *mut c_void) -> GBoolean {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return G_SOURCE_CONTINUE;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return G_SOURCE_REMOVE;
+        };
+        let _ = state.hibernate_idle_background_tabs();
+        G_SOURCE_CONTINUE
+    })
 }
 
 fn send_json_line(val: &Value) {
@@ -715,6 +814,21 @@ fn on_chrome_nav_action(action: &'static str) {
             }
             "copy_clean_link" => {
                 state.copy_active_clean_link();
+                return;
+            }
+            "vault_autofill" => {
+                state.autofill_active_tab_from_vault();
+                return;
+            }
+            "vault_gen_password" => {
+                let pw = generate_default_strong_password();
+                if copy_text_to_clipboard(&state.api, pw.as_str()) {
+                    update_download_pill(
+                        &state.api,
+                        &state.chrome,
+                        Some("✓ Strong 20-char password copied"),
+                    );
+                }
                 return;
             }
             "mute_tab" => {
@@ -1798,6 +1912,7 @@ extern "C" fn on_window_key_press(
     // Declarative GDK keysym dispatch table (zero if/else ladders)
     let action: Option<&'static str> = match (ctrl, alt, shift, keyval) {
         (true, false, false, 0x006c | 0x004c) | (false, false, false, 0xffc3) => Some("focus_url"),
+        (true, false, true, 0x006c | 0x004c) => Some("vault_autofill"),
         (true, false, false, 0x006b | 0x004b) => Some("palette_open"),
         (true, false, true, 0x0074 | 0x0054) => Some("reopen_closed_tab"),
         (true, false, false, 0x0074 | 0x0054) => Some("new_tab"),
@@ -1927,6 +2042,10 @@ extern "C" fn on_window_key_press(
             }
             "copy_clean_link" => {
                 state.copy_active_clean_link();
+                handled = true;
+            }
+            "vault_autofill" => {
+                state.autofill_active_tab_from_vault();
                 handled = true;
             }
             "screenshot_visible" => {
@@ -2398,6 +2517,18 @@ fn apply_webkit_settings(
         if let Some(set_appcache) = api.webkit_settings_set_enable_offline_web_application_cache {
             set_appcache(settings, 0);
         }
+        if let Some(set_ping) = api.webkit_settings_set_enable_hyperlink_auditing {
+            // Block `<a ping>` click-tracking beacons natively in WebKit C++.
+            set_ping(settings, 0);
+        }
+        if let Some(set_pop) = api.webkit_settings_set_javascript_can_open_windows_automatically {
+            // Block unsolicited script-opened popups and ad-redirect windows.
+            set_pop(settings, 0);
+        }
+        if let Some(set_rtc) = api.webkit_settings_set_enable_webrtc {
+            // Prevent WebRTC ICE/STUN local IP leakage in both human & AI sessions.
+            set_rtc(settings, 0);
+        }
         if let Some(set_ua) = api.webkit_settings_set_user_agent {
             let ua_c = WebKitApi::cstring(ZBROWSER_WEBKIT_DEFAULT_USER_AGENT);
             set_ua(settings, ua_c.as_ptr());
@@ -2533,8 +2664,30 @@ extern "C" fn on_download_finished(download: *mut c_void, user_data: *mut c_void
         if let Some(entry) = state.downloads.iter_mut().find(|d| d.id == ctx.dl_id) {
             entry.received_bytes = bytes;
             entry.state = "completed".into();
+            // Enforce non-executable owner-only `0o600` mode on every downloaded file.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let p = Path::new(&entry.saved_path);
+                if p.exists() {
+                    let _ = std::fs::set_permissions(
+                        p,
+                        std::fs::Permissions::from_mode(BROWSER_FILE_MODE_OWNER_ONLY),
+                    );
+                }
+            }
             if state.gui {
-                let lbl = format!("✓ {} ({})", entry.filename, format_download_size(bytes));
+                let risk = classify_download_filename(&entry.filename);
+                let lbl = match risk {
+                    DownloadRisk::ExecutableWarning => format!(
+                        "⚠ Non-exec script/bin saved: {} ({})",
+                        entry.filename,
+                        format_download_size(bytes)
+                    ),
+                    DownloadRisk::Safe => {
+                        format!("✓ {} ({})", entry.filename, format_download_size(bytes))
+                    }
+                };
                 update_download_pill(&state.api, &state.chrome, Some(&lbl));
             }
         }
@@ -2680,6 +2833,42 @@ extern "C" fn on_download_started(_ctx: *mut c_void, download: *mut c_void, _use
     });
 }
 
+/// Native permission-request gate (`camera`, `microphone`, `geolocation`, `notifications`,
+/// `clipboard`, `pointer-lock`): denies unsolicited permission prompts by default for BOTH
+/// AI-agent headless sessions and human GUI sessions, preventing stealth sensor/location leaks.
+extern "C" fn on_view_permission_request(
+    view: *mut c_void,
+    request: *mut c_void,
+    _user_data: *mut c_void,
+) -> GBoolean {
+    if request.is_null() {
+        return 0;
+    }
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return 0;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return 0;
+        };
+        if let Some(deny) = state.api.webkit_permission_request_deny {
+            unsafe { deny(request) };
+            state.permissions_blocked_count = state.permissions_blocked_count.saturating_add(1);
+            if state.gui && !view.is_null() {
+                let (u, _) = state.tab_url_and_title(view);
+                let host = extract_url_host(&u).unwrap_or_else(|| "site".into());
+                update_download_pill(
+                    &state.api,
+                    &state.chrome,
+                    Some(&format!("⊘ Blocked permission request on {host}")),
+                );
+            }
+            return 1;
+        }
+        0
+    })
+}
+
 extern "C" fn on_vault_script_message(
     _ucm: *mut c_void,
     js_result: *mut c_void,
@@ -2698,6 +2887,17 @@ extern "C" fn on_vault_script_message(
         if !state.gui || state.private_mode {
             return;
         }
+        let Some(active_view) = state.active_view() else {
+            return;
+        };
+        // Authoritatively derive origin & domain from WebKit native URI — NEVER trust JS-supplied domain/URL!
+        let (live_uri, _) = state.tab_url_and_title(active_view);
+        let Some(canon) = canonical_origin(&live_uri) else {
+            return;
+        };
+        if !canon.is_secure_context {
+            return;
+        }
         let Some(get_val) = state.api.webkit_javascript_result_get_js_value else {
             return;
         };
@@ -2710,46 +2910,42 @@ extern "C" fn on_vault_script_message(
                 if raw_ptr.is_null() {
                     None
                 } else {
-                    let s = WebKitApi::cstr_to_string(raw_ptr);
+                    let s = Zeroizing::new(WebKitApi::cstr_to_string(raw_ptr));
                     (state.api.g_free)(raw_ptr as *mut c_void);
-                    serde_json::from_str::<Value>(&s).ok()
+                    serde_json::from_str::<Value>(s.as_str()).ok()
                 }
             }
         };
         let Some(obj) = parsed.as_ref().and_then(Value::as_object) else {
             return;
         };
-        let domain = obj
-            .get("domain")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        let url = obj
-            .get("url")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        if obj.get("is_top_frame").and_then(Value::as_bool) == Some(false) {
+            return;
+        }
         let username = obj
             .get("username")
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim()
             .to_string();
-        let password = obj
-            .get("password")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if domain.is_empty() || username.is_empty() || password.is_empty() {
+        let password = Zeroizing::new(
+            obj.get("password")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        );
+        if username.is_empty() || password.is_empty() {
             return;
         }
+        let clean_url = sanitize_credential_meta_url(&live_uri);
+        let domain = canon.host.trim_start_matches("www.").to_string();
         state.offer_vault_login_prompt(PendingVaultLogin {
-            url,
+            url: clean_url,
+            origin: canon.origin,
             domain,
             username,
             password,
+            captured_at: Instant::now(),
         });
     });
 }
@@ -3806,11 +4002,90 @@ extern "C" fn on_internal_script_message(
                         state.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
                     );
                     let _ = vault.remove(&format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{target_id}"));
+                    let _ = remove_vault_credential_policy(&vault, target_id);
                 }
                 let cfg = StandaloneBrowserSettings::load_or_default(
                     &StandaloneBrowserSettings::default_config_path(),
                 );
                 state.push_settings_sync(active_view, &cfg.browser, Some("Saved login removed"));
+            }
+            "vault_toggle_agent" => {
+                let target_id = obj.get("id").and_then(Value::as_str).unwrap_or("").trim();
+                let allowed = obj.get("allowed").and_then(Value::as_bool).unwrap_or(false);
+                let mut toast = "Could not update login policy";
+                if !target_id.is_empty() {
+                    let meta_path = state.data_dir.join(ZBROWSER_SAVED_LOGINS_FILENAME);
+                    let list: Vec<SavedLoginMeta> = std::fs::read_to_string(&meta_path)
+                        .ok()
+                        .and_then(|raw| serde_json::from_str(&raw).ok())
+                        .unwrap_or_default();
+                    if let Some(meta) = list.iter().find(|m| m.id == target_id) {
+                        let vault = BrowserVault::open(
+                            state.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
+                            state.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
+                        );
+                        let mut pol = load_vault_credential_policy(&vault, target_id).unwrap_or_else(|| {
+                            let u = match meta.url.is_empty() {
+                                true => format!("https://{}", meta.domain),
+                                false => meta.url.clone(),
+                            };
+                            let canon = canonical_origin(&u);
+                            VaultCredentialPolicy {
+                                origin: canon.as_ref().map(|c| c.origin.clone()).unwrap_or_else(|| format!("https://{}", meta.domain)),
+                                registrable_domain: canon.as_ref().map(|c| c.registrable_domain.clone()).unwrap_or_else(|| meta.domain.clone()),
+                                username: meta.username.clone(),
+                                agent_autofill_allowed: allowed,
+                                require_https: true,
+                                created_at: meta.updated_at.clone(),
+                                last_used_at: String::new(),
+                                use_count: 0,
+                            }
+                        });
+                        pol.agent_autofill_allowed = allowed;
+                        if save_vault_credential_policy(&vault, target_id, &pol).is_ok() {
+                            toast = match allowed {
+                                true => "AI Agent autofill enabled for this login",
+                                false => "Login locked to Human-Only",
+                            };
+                        }
+                    }
+                }
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(toast));
+            }
+            "vault_gen_password" => {
+                let pw = generate_default_strong_password();
+                let toast = match copy_text_to_clipboard(&state.api, pw.as_str()) {
+                    true => "Strong 20-char password copied to clipboard",
+                    false => "Clipboard unavailable",
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(toast));
+            }
+            "vault_remove_never" => {
+                let target_dom = obj.get("domain").and_then(Value::as_str).unwrap_or("").trim();
+                if !target_dom.is_empty() {
+                    let path = state.data_dir.join(ZBROWSER_LOGIN_NEVER_FILENAME);
+                    let mut list: Vec<String> = std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default();
+                    let before = list.len();
+                    list.retain(|d| !d.eq_ignore_ascii_case(target_dom));
+                    if list.len() != before
+                        && let Ok(bytes) = serde_json::to_vec_pretty(&list)
+                    {
+                        let _ = write_owner_only_atomic(&path, &bytes);
+                    }
+                }
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some("Domain removed from Never-Save list"));
             }
             "set_default_browser" => {
                 let desktop_id = format!("{ZBROWSER_APP_ID}.desktop");
@@ -4649,7 +4924,7 @@ impl EngineState {
             );
             let key = format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{}", found.id);
             if let Ok(Some(stored)) = vault.get(&key)
-                && stored.as_str() == cand.password
+                && stored.as_str() == cand.password.as_str()
             {
                 return;
             }
@@ -4658,13 +4933,36 @@ impl EngineState {
         self.pending_vault_login = Some(cand);
     }
 
+    fn expire_stale_vault_prompt(&mut self, current_url: &str) {
+        let should_clear = match self.pending_vault_login.as_ref() {
+            Some(cand) => {
+                cand.captured_at.elapsed().as_secs() > ZBROWSER_VAULT_PROMPT_TTL_SECS
+                    || canonical_origin(current_url)
+                        .is_some_and(|c| c.origin != cand.origin)
+            }
+            None => false,
+        };
+        if should_clear {
+            self.pending_vault_login = None;
+            hide_vault_prompt(&self.api, &self.chrome);
+        }
+    }
+
     fn commit_pending_vault_login(&mut self) {
         let Some(cand) = self.pending_vault_login.take() else {
             hide_vault_prompt(&self.api, &self.chrome);
             return;
         };
         hide_vault_prompt(&self.api, &self.chrome);
-        let _ = std::fs::create_dir_all(&self.data_dir);
+        if cand.captured_at.elapsed().as_secs() > ZBROWSER_VAULT_PROMPT_TTL_SECS {
+            update_download_pill(
+                &self.api,
+                &self.chrome,
+                Some("Vault prompt expired — sign in again to save"),
+            );
+            return;
+        }
+        ensure_owner_only_dir(&self.data_dir);
         let vault = BrowserVault::open(
             self.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
             self.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
@@ -4674,19 +4972,38 @@ impl EngineState {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        let now = format!(
-            "{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0)
-        );
+        let now = current_utc_rfc3339();
+        let canon = canonical_origin(&cand.url);
+        let bound_origin = canon
+            .as_ref()
+            .map(|c| c.origin.clone())
+            .unwrap_or_else(|| cand.origin.clone());
+        let reg_domain = canon
+            .as_ref()
+            .map(|c| c.registrable_domain.clone())
+            .unwrap_or_else(|| cand.domain.clone());
         let saved_ok = if let Some(ex) = list
             .iter_mut()
             .find(|m| m.domain.eq_ignore_ascii_case(&cand.domain) && m.username.eq_ignore_ascii_case(&cand.username))
         {
             let key = format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{}", ex.id);
-            if vault.set(&key, &cand.password).is_ok() {
+            if vault.set(&key, cand.password.as_str()).is_ok() {
+                let prev = load_vault_credential_policy(&vault, &ex.id);
+                let pol = VaultCredentialPolicy {
+                    origin: bound_origin,
+                    registrable_domain: reg_domain,
+                    username: cand.username.clone(),
+                    agent_autofill_allowed: prev.as_ref().map(|p| p.agent_autofill_allowed).unwrap_or(false),
+                    require_https: true,
+                    created_at: prev
+                        .as_ref()
+                        .map(|p| p.created_at.clone())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| now.clone()),
+                    last_used_at: prev.as_ref().map(|p| p.last_used_at.clone()).unwrap_or_default(),
+                    use_count: prev.map(|p| p.use_count).unwrap_or(0),
+                };
+                let _ = save_vault_credential_policy(&vault, &ex.id, &pol);
                 ex.url = cand.url.clone();
                 ex.remember_session = true;
                 ex.updated_at = now;
@@ -4697,7 +5014,20 @@ impl EngineState {
         } else {
             let id = format!("lg_{}", zenko_browser_core::new_id());
             let key = format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{id}");
-            if vault.set(&key, &cand.password).is_ok() {
+            if vault.set(&key, cand.password.as_str()).is_ok() {
+                // Human-captured GUI logins default to `agent_autofill_allowed: false` (Human-Only)
+                // until explicitly opted-in under zenko://settings -> Vault!
+                let pol = VaultCredentialPolicy {
+                    origin: bound_origin,
+                    registrable_domain: reg_domain,
+                    username: cand.username.clone(),
+                    agent_autofill_allowed: false,
+                    require_https: true,
+                    created_at: now.clone(),
+                    last_used_at: String::new(),
+                    use_count: 0,
+                };
+                let _ = save_vault_credential_policy(&vault, &id, &pol);
                 list.insert(
                     0,
                     SavedLoginMeta {
@@ -4717,12 +5047,103 @@ impl EngineState {
         };
         if saved_ok && let Ok(bytes) = serde_json::to_vec_pretty(&list) {
             let _ = write_owner_only_atomic(&meta_path, &bytes);
+            update_download_pill(
+                &self.api,
+                &self.chrome,
+                Some(&format!("✓ Encrypted in Vault (Human-Only): {}", cand.domain)),
+            );
             send_json_event(json!({
                 "event": "vault_login_saved",
                 "domain": cand.domain,
                 "username": cand.username,
             }));
         }
+    }
+
+    /// Native human one-click / `Ctrl+Shift+L` origin-verified credential autofill.
+    /// Verifies BOTH metadata domain AND AEAD-encrypted `VaultCredentialPolicy` against the
+    /// authoritative live WebKit tab URI before injecting credentials into the top-level HTTPS frame.
+    fn autofill_active_tab_from_vault(&mut self) {
+        let Some(view) = self.active_view() else {
+            return;
+        };
+        let (live_url, _) = self.tab_url_and_title(view);
+        let Some(canon) = canonical_origin(&live_url) else {
+            update_download_pill(&self.api, &self.chrome, Some("Vault Fill requires an https:// page"));
+            return;
+        };
+        if !canon.is_secure_context {
+            update_download_pill(
+                &self.api,
+                &self.chrome,
+                Some("⊘ Refused Vault Fill on insecure HTTP page"),
+            );
+            return;
+        }
+        let meta_path = self.data_dir.join(ZBROWSER_SAVED_LOGINS_FILENAME);
+        let list: Vec<SavedLoginMeta> = std::fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let vault = BrowserVault::open(
+            self.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
+            self.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
+        );
+        let found = list.into_iter().find(|m| {
+            let bound = match m.url.is_empty() {
+                true => m.domain.as_str(),
+                false => m.url.as_str(),
+            };
+            is_credential_origin_match(&live_url, bound, true).is_allowed()
+        });
+        let Some(meta) = found else {
+            update_download_pill(
+                &self.api,
+                &self.chrome,
+                Some(&format!("No saved login for {}", canon.host)),
+            );
+            return;
+        };
+        if let Some(mut pol) = load_vault_credential_policy(&vault, &meta.id) {
+            if !is_credential_origin_match(&live_url, &pol.origin, pol.require_https).is_allowed() {
+                update_download_pill(
+                    &self.api,
+                    &self.chrome,
+                    Some("⊘ Blocked Vault Fill: AEAD origin mismatch"),
+                );
+                return;
+            }
+            pol.use_count = pol.use_count.saturating_add(1);
+            pol.last_used_at = current_utc_rfc3339();
+            let _ = save_vault_credential_policy(&vault, &meta.id, &pol);
+        }
+        let key = format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{}", meta.id);
+        let Ok(Some(secret_pw)) = vault.get(&key) else {
+            update_download_pill(&self.api, &self.chrome, Some("Vault secret entry missing"));
+            return;
+        };
+        let payload = Zeroizing::new(
+            serde_json::to_string(&json!({
+                "username": meta.username,
+                "password": secret_pw.as_str(),
+                "submit": false,
+            }))
+            .unwrap_or_default(),
+        );
+        drop(secret_pw);
+        if payload.is_empty() {
+            return;
+        }
+        let expr = Zeroizing::new(format!(
+            "window.__zbrowser && window.__zbrowser.autofillCredentials && window.__zbrowser.autofillCredentials({})",
+            payload.as_str()
+        ));
+        fire_and_forget_js(self.api, view, expr.as_str());
+        update_download_pill(
+            &self.api,
+            &self.chrome,
+            Some(&format!("✓ Filled {} ({})", meta.username, meta.domain)),
+        );
     }
 
     fn never_save_pending_vault_domain(&mut self) {
@@ -5749,6 +6170,7 @@ impl EngineState {
         let Some(tab) = self.tabs.get_mut(idx) else {
             return;
         };
+        tab.last_active_at = Instant::now();
         let Some(url) = tab.sleeping_url.take() else {
             return;
         };
@@ -5756,6 +6178,98 @@ impl EngineState {
         unsafe { (self.api.webkit_web_view_load_uri)(tab.view, c.as_ptr()) };
         self.last_sidebar_key.clear();
         self.sync_sidebar_tabs_ui();
+    }
+
+    /// Automatically hibernates idle background tabs (non-active, non-audio, idle > 15m when
+    /// > 4 tabs are open) to keep multi-tab RAM minimal for both humans and AI agents.
+    fn hibernate_idle_background_tabs(&mut self) -> usize {
+        if self.tabs.len() <= ZBROWSER_IDLE_TAB_MIN_COUNT {
+            return 0;
+        }
+        let mut to_sleep: Vec<usize> = Vec::new();
+        for (idx, tab) in self.tabs.iter().enumerate() {
+            if idx == self.active_idx || tab.sleeping_url.is_some() {
+                continue;
+            }
+            if tab.last_active_at.elapsed().as_secs() < ZBROWSER_IDLE_TAB_HIBERNATE_SECS {
+                continue;
+            }
+            let playing_audio = self
+                .api
+                .webkit_web_view_is_playing_audio
+                .map(|f| unsafe { f(tab.view) != 0 })
+                .unwrap_or(false);
+            if playing_audio {
+                continue;
+            }
+            let (url, _) = self.tab_url_and_title(tab.view);
+            if url.starts_with("http://") || url.starts_with("https://") {
+                to_sleep.push(idx);
+            }
+        }
+        let count = to_sleep.len();
+        if count == 0 {
+            return 0;
+        }
+        let blank = WebKitApi::cstring("about:blank");
+        for idx in to_sleep {
+            let (url, _) = self.tab_url_and_title(self.tabs[idx].view);
+            self.tabs[idx].sleeping_url = Some(url);
+            let view = self.tabs[idx].view;
+            unsafe {
+                (self.api.webkit_web_view_load_uri)(view, blank.as_ptr());
+                if let Some(term) = self.api.webkit_web_view_terminate_web_process {
+                    term(view);
+                }
+            }
+        }
+        self.clear_web_caches();
+        self.last_sidebar_key.clear();
+        self.sync_sidebar_tabs_ui();
+        count
+    }
+
+    fn build_security_status_json(&self) -> Value {
+        let vault = BrowserVault::open(
+            self.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
+            self.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
+        );
+        let health = vault.health_check();
+        let meta_path = self.data_dir.join(ZBROWSER_SAVED_LOGINS_FILENAME);
+        let metas: Vec<SavedLoginMeta> = std::fs::read_to_string(&meta_path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let agent_allowed_count = metas
+            .iter()
+            .filter(|m| {
+                load_vault_credential_policy(&vault, &m.id)
+                    .map(|p| p.agent_autofill_allowed)
+                    .unwrap_or(false)
+            })
+            .count();
+        let hibernated_tabs = self.tabs.iter().filter(|t| t.sleeping_url.is_some()).count();
+        json!({
+            "sandbox_enabled": self.webkit_sandbox_active,
+            "tls_strict": true,
+            "third_party_cookies_blocked": true,
+            "permission_gate": "deny_by_default",
+            "permissions_blocked_count": self.permissions_blocked_count,
+            "webrtc_blocked": true,
+            "hyperlink_auditing_blocked": true,
+            "popup_blocker": true,
+            "gpc_enabled": self.fingerprint_farbling,
+            "fingerprint_farbling": self.fingerprint_farbling,
+            "https_first": self.https_first,
+            "ipc_peercred_enforced": true,
+            "prompt_injection_shield": true,
+            "origin_bound_vault": true,
+            "vault_health": health,
+            "saved_logins_count": metas.len(),
+            "agent_allowed_logins_count": agent_allowed_count,
+            "idle_hibernation_enabled": true,
+            "hibernated_tabs_count": hibernated_tabs,
+        })
     }
 
     fn duplicate_tab_by_id(&mut self, tab_id: &str) {
@@ -5829,7 +6343,7 @@ impl EngineState {
                 if self.remember_sessions
                     && let Some(set_pol) = self.api.webkit_cookie_manager_set_accept_policy
                 {
-                    set_pol(cm, WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
+                    set_pol(cm, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
                 }
                 if let Some(g_ref) = self.api.g_object_ref {
                     let _ = g_ref(cm);
@@ -5843,6 +6357,7 @@ impl EngineState {
                 (self.api.g_object_unref)(wdm);
                 return None;
             }
+            let _ = harden_webkit_context(&self.api, wdm, ctx, &self.downloads_dir);
             (self.api.webkit_web_context_set_cache_model)(ctx, WEBKIT_CACHE_MODEL_WEB_BROWSER);
             if let Some(set_fav) = self.api.webkit_web_context_set_favicon_database_directory {
                 let c_fav = WebKitApi::cstring(&fav_dir.to_string_lossy());
@@ -5915,7 +6430,16 @@ impl EngineState {
             if dm.is_null() {
                 return;
             }
+            if let Some(set_pol) = self.api.webkit_cookie_manager_set_accept_policy {
+                let cm = (self.api.webkit_website_data_manager_get_cookie_manager)(dm);
+                if !cm.is_null() {
+                    set_pol(cm, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
+                }
+            }
             let ectx = (self.api.webkit_web_context_new_with_website_data_manager)(dm);
+            if !ectx.is_null() {
+                let _ = harden_webkit_context(&self.api, dm, ectx, &self.downloads_dir);
+            }
             (self.api.g_object_unref)(dm);
             if ectx.is_null() {
                 return;
@@ -5950,6 +6474,15 @@ impl EngineState {
                 (self.api.g_object_unref)(ectx);
                 return;
             }
+            let sig_perm = WebKitApi::cstring("permission-request");
+            (self.api.g_signal_connect_data)(
+                view,
+                sig_perm.as_ptr(),
+                on_view_permission_request as *const c_void,
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+            );
             apply_webview_background(&self.api, view, &self.theme);
             if let Some(pack) = self.api.gtk_box_pack_start {
                 pack(self.chrome.glance_view_box, view, 1, 1, 0);
@@ -6101,9 +6634,20 @@ impl EngineState {
     }
 
     fn sync_active_header(&mut self) {
+        if let Some(tab) = self.tabs.get_mut(self.active_idx) {
+            tab.last_active_at = Instant::now();
+        }
         if let Some(view) = self.active_view() {
             let (url, title) = self.tab_url_and_title(view);
-            update_header_title(&self.api, &self.chrome, &title, &url);
+            self.expire_stale_vault_prompt(&url);
+            let display_title = match extract_url_host(&url)
+                .map(|h| detect_idn_spoof(&h).suspicious)
+                .unwrap_or(false)
+            {
+                true => format!("⚠ IDN · {title}"),
+                false => title,
+            };
+            update_header_title(&self.api, &self.chrome, &display_title, &url);
             let bm = is_url_bookmarked(&self.data_dir, &url);
             self.active_bookmarked = bm;
             update_bookmark_star_with_style(
@@ -6912,12 +7456,18 @@ impl EngineState {
                 let dm = new_ephem_dm();
                 if !dm.is_null() {
                     let ecm = (self.api.webkit_website_data_manager_get_cookie_manager)(dm);
-                    if !ecm.is_null()
-                        && let Some(g_ref) = self.api.g_object_ref
-                    {
-                        let _ = g_ref(ecm);
+                    if !ecm.is_null() {
+                        if let Some(set_pol) = self.api.webkit_cookie_manager_set_accept_policy {
+                            set_pol(ecm, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
+                        }
+                        if let Some(g_ref) = self.api.g_object_ref {
+                            let _ = g_ref(ecm);
+                        }
                     }
                     let ectx = (self.api.webkit_web_context_new_with_website_data_manager)(dm);
+                    if !ectx.is_null() {
+                        let _ = harden_webkit_context(&self.api, dm, ectx, &self.downloads_dir);
+                    }
                     (self.api.g_object_unref)(dm);
                     if !ectx.is_null() {
                         (self.api.webkit_web_context_set_cache_model)(
@@ -7048,11 +7598,20 @@ impl EngineState {
         let sig_load = WebKitApi::cstring("load-changed");
         let sig_term = WebKitApi::cstring("web-process-terminated");
         let sig_btn = WebKitApi::cstring("button-press-event");
+        let sig_perm = WebKitApi::cstring("permission-request");
         unsafe {
             (self.api.g_signal_connect_data)(
                 view,
                 sig_btn.as_ptr(),
                 on_tab_view_button_press as *const c_void,
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+            );
+            (self.api.g_signal_connect_data)(
+                view,
+                sig_perm.as_ptr(),
+                on_view_permission_request as *const c_void,
                 ptr::null_mut(),
                 ptr::null(),
                 0,
@@ -7160,6 +7719,7 @@ impl EngineState {
             ephemeral_cookie_manager,
             last_origin: initial_origin,
             last_tab_label: String::new(),
+            last_active_at: Instant::now(),
         });
         self.active_idx = page_idx.min(self.tabs.len().saturating_sub(1));
         self.sync_tab_bar_visibility();
@@ -8729,6 +9289,9 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 }),
             ));
         }
+        "security_status" => {
+            send_response(RpcResponse::ok(id, state.build_security_status_json()));
+        }
         "detach" => {
             state.overlay_config_json = None;
             if let Some(view) = state.active_view() {
@@ -9015,9 +9578,11 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
     let data_dir = cfg.profile_dir.join("webkit_data");
     let cache_dir = cfg.profile_dir.join("webkit_cache");
     let favicons_dir = cfg.profile_dir.join("webkit_favicons");
-    let _ = std::fs::create_dir_all(&data_dir);
-    let _ = std::fs::create_dir_all(&cache_dir);
-    let _ = std::fs::create_dir_all(&favicons_dir);
+    ensure_owner_only_dir(&cfg.profile_dir);
+    ensure_owner_only_dir(&cfg.data_dir);
+    ensure_owner_only_dir(&data_dir);
+    ensure_owner_only_dir(&cache_dir);
+    ensure_owner_only_dir(&favicons_dir);
     let _ = std::fs::create_dir_all(&cfg.downloads_dir);
     let cookies_path = data_dir.join("cookies.sqlite");
 
@@ -9043,6 +9608,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         initial_adblock_level,
         farble_seed,
         initial_shield,
+        webkit_sandbox_active,
     ) = unsafe {
         apply_webkit_memory_pressure_diet(&api, cfg.gui);
         let wdm = (api.webkit_website_data_manager_new)(
@@ -9055,8 +9621,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         if cfg.remember_sessions
             && let Some(set_itp) = api.webkit_website_data_manager_set_itp_enabled
         {
-            // Disable Intelligent Tracking Prevention on persistent profiles so cross-subdomain
-            // OAuth logins (Google <-> YouTube, GitHub, Microsoft) stay remembered across restarts.
+            // Keep first-party OAuth logins remembered while blocking third-party cookies below.
             set_itp(wdm, 0);
         }
         let cm = (api.webkit_website_data_manager_get_cookie_manager)(wdm);
@@ -9066,16 +9631,17 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
                 v_cookies.as_ptr(),
                 WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE,
             );
-            if cfg.remember_sessions
-                && let Some(set_pol) = api.webkit_cookie_manager_set_accept_policy
-            {
-                set_pol(cm, WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS);
+            if let Some(set_pol) = api.webkit_cookie_manager_set_accept_policy {
+                // Privacy-first default: keep first-party logins remembered while blocking
+                // third-party cross-site tracking cookies natively in WebKit C++.
+                set_pol(cm, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
             }
             if let Some(g_ref) = api.g_object_ref {
                 let _ = g_ref(cm);
             }
         }
         let web_context = (api.webkit_web_context_new_with_website_data_manager)(wdm);
+        let webkit_sandbox_active = harden_webkit_context(&api, wdm, web_context, &cfg.downloads_dir);
         // Use full `WEB_BROWSER` cache model in GUI mode so MSE/media subresources stay stable
         // during long playback; keep zero-BFCache `DOCUMENT_VIEWER` in headless mode for low RAM.
         let initial_cache_model = match cfg.gui {
@@ -9188,6 +9754,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             initial_adblock_level,
             farble_seed,
             initial_shield,
+            webkit_sandbox_active,
         )
     };
 
@@ -9300,6 +9867,9 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         pending_vault_login: None,
         downloads: Vec::new(),
         closed_tabs: Vec::new(),
+        webkit_sandbox_active,
+        permissions_blocked_count: 0,
+        idle_hibernate_timer: 0,
     };
     let initial_urls = cfg.initial_urls;
     if !initial_urls.is_empty() {
@@ -9353,6 +9923,15 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
     let load_trackers = state.block_trackers;
     let start_tracker_id = initial_shield.filter_id;
     let start_tracker_rules = initial_shield.rules_json;
+    state.idle_hibernate_timer = unsafe {
+        (api.g_timeout_add_full)(
+            G_PRIORITY_DEFAULT,
+            ZBROWSER_IDLE_TAB_POLL_MS,
+            on_idle_tab_hibernate_tick,
+            ptr::null_mut(),
+            None,
+        )
+    };
     ENGINE.with(|cell| {
         *cell.borrow_mut() = Some(state);
     });
@@ -9441,6 +10020,10 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             st.cancel_sidebar_anim();
             st.cancel_devtools_anim();
             st.cancel_palette_close_timer();
+            if st.idle_hibernate_timer != 0 {
+                unsafe { (st.api.g_source_remove)(st.idle_hibernate_timer) };
+                st.idle_hibernate_timer = 0;
+            }
             st.pending_vault_login = None;
             if st.gui && !st.private_mode {
                 st.save_session_urls();

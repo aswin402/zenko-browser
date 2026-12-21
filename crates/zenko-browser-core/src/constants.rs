@@ -2,6 +2,7 @@
 
 pub const BROWSER_APP_NAME: &str = "zenko";
 pub const BROWSER_FILE_MODE_OWNER_ONLY: u32 = 0o600;
+pub const BROWSER_DIR_MODE_OWNER_ONLY: u32 = 0o700;
 pub const BROWSER_REDACTED_PLACEHOLDER: &str = "[REDACTED]";
 pub const BROWSER_HUB_SUBDIR_DOWNLOADS: &str = "artifacts/downloads";
 pub const BROWSER_HUB_SUBDIR_STATES: &str = "artifacts/states";
@@ -717,6 +718,14 @@ pub const ZBROWSER_UNINSTALL_STEPS: &[&str] = &[
 ];
 pub const ZBROWSER_IPC_CONNECT_TIMEOUT_MS: u64 = 1_500;
 pub const ZBROWSER_IPC_DISPATCH_ID_BASE: u64 = 1u64 << 40;
+pub const ZBROWSER_IPC_MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+pub const ZBROWSER_IPC_MAX_CLIENTS: usize = 16;
+pub const ZBROWSER_WEBKIT_SANDBOX_ENV: &str = "ZENKO_WEBKIT_SANDBOX";
+pub const ZBROWSER_IDLE_TAB_HIBERNATE_SECS: u64 = 900;
+pub const ZBROWSER_IDLE_TAB_MIN_COUNT: usize = 4;
+pub const ZBROWSER_IDLE_TAB_POLL_MS: u32 = 60_000;
+pub const ZBROWSER_VAULT_PROMPT_TTL_SECS: u64 = 45;
+pub const ZBROWSER_PASSWORD_GEN_DEFAULT_LEN: usize = 20;
 pub const ZBROWSER_LAST_SESSION_FILENAME: &str = "browser_last_session.json";
 pub const ZBROWSER_SHORTCUTS_FILENAME: &str = "browser_shortcuts.json";
 /// Default Firefox-style pinned shortcuts shown on `zenko://home` before the user customizes them.
@@ -763,6 +772,7 @@ pub const ZBROWSER_SCROLLBAR_THUMB_MIN_PX: u32 = 12;
 pub const ZBROWSER_SCROLLBAR_THUMB_MAX_PX: u32 = 38;
 pub const ZBROWSER_URL_AUTOCOMPLETE_MAX: usize = 120;
 pub const ZBROWSER_VAULT_LOGIN_KEY_PREFIX: &str = "zbrowser_login:";
+pub const ZBROWSER_VAULT_POLICY_KEY_PREFIX: &str = "zbrowser_login_guard:";
 pub const ZBROWSER_HISTORY_MAX_ENTRIES: usize = 500;
 pub const ZBROWSER_BOOKMARK_OPS: &[&str] = &["list", "add", "remove", "open"];
 pub const ZBROWSER_CREDENTIAL_OPS: &[&str] = &["list", "save", "delete", "autofill"];
