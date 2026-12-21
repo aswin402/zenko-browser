@@ -28,6 +28,7 @@ pub const G_PRIORITY_DEFAULT: c_int = 0;
 pub const GTK_WINDOW_TOPLEVEL: c_int = 0;
 pub const GTK_ORIENTATION_HORIZONTAL: c_int = 0;
 pub const GTK_ORIENTATION_VERTICAL: c_int = 1;
+pub const GTK_ALIGN_FILL: c_int = 0;
 pub const GTK_ALIGN_START: c_int = 1;
 pub const GTK_ALIGN_CENTER: c_int = 3;
 pub const GTK_POLICY_AUTOMATIC: c_int = 1;
@@ -407,6 +408,7 @@ pub struct WebKitApi {
     pub gtk_widget_set_halign: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_widget_set_valign: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_widget_set_margin_top: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_widget_set_margin_start: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_widget_draw: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub gtk_widget_queue_draw: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_entry_new: Option<unsafe extern "C" fn() -> *mut c_void>,
@@ -1076,6 +1078,7 @@ impl WebKitApi {
                 gtk_widget_set_halign: load_opt_sym(gtk, "gtk_widget_set_halign"),
                 gtk_widget_set_valign: load_opt_sym(gtk, "gtk_widget_set_valign"),
                 gtk_widget_set_margin_top: load_opt_sym(gtk, "gtk_widget_set_margin_top"),
+                gtk_widget_set_margin_start: load_opt_sym(gtk, "gtk_widget_set_margin_start"),
                 gtk_widget_draw: load_opt_sym(gtk, "gtk_widget_draw"),
                 gtk_widget_queue_draw: load_opt_sym(gtk, "gtk_widget_queue_draw"),
                 gtk_entry_new: load_opt_sym(gtk, "gtk_entry_new"),

@@ -6,6 +6,7 @@
   const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
   let cornerFrameHost = null;
+  let cornerFullscreenBound = false;
   let tabMutedState = false;
   let tabMuteObserver = null;
   let lastTypedIdentity = '';
@@ -107,6 +108,12 @@
     }
   }
 
+  function syncCornerFullscreenVisibility() {
+    if (!cornerFrameHost) return;
+    const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    cornerFrameHost.style.display = isFs ? 'none' : '';
+  }
+
   function setViewportCorners(spec) {
     try {
       const cfg = spec || {};
@@ -124,21 +131,24 @@
       if (!root) return { ok: false };
       if (cornerFrameHost && !cornerFrameHost.isConnected) cornerFrameHost = null;
       if (!cornerFrameHost) {
+        // Zero-area fixed anchor (0x0) with 4 tiny rxr corner SVGs only: avoids allocating a
+        // full-viewport translucent compositing layer over <video> or re-rasterizing box-shadow on resize.
         cornerFrameHost = document.createElement('div');
         cornerFrameHost.id = '__zbrowser_frame_corners';
         cornerFrameHost.setAttribute('aria-hidden', 'true');
         cornerFrameHost.style.cssText =
-          'position:fixed;inset:0;pointer-events:none;z-index:2147483646;overflow:hidden;';
+          'position:fixed;top:0;left:0;width:0;height:0;overflow:visible;pointer-events:none;z-index:2147483646;';
         cornerFrameHost.__shadow = cornerFrameHost.attachShadow({ mode: 'open' });
         root.appendChild(cornerFrameHost);
+      }
+      if (!cornerFullscreenBound) {
+        cornerFullscreenBound = true;
+        document.addEventListener('fullscreenchange', syncCornerFullscreenVisibility, { passive: true });
+        document.addEventListener('webkitfullscreenchange', syncCornerFullscreenVisibility, { passive: true });
       }
       const shadow = cornerFrameHost.__shadow;
       while (shadow.firstChild) shadow.removeChild(shadow.firstChild);
       const ns = 'http://www.w3.org/2000/svg';
-      const ring = document.createElement('div');
-      ring.style.cssText =
-        `position:fixed;inset:0;border-radius:${r}px;box-shadow:inset 0 0 0 1px ${border};pointer-events:none;`;
-      shadow.appendChild(ring);
       const corners = [
         ['top:0;left:0;', 0],
         ['top:0;right:0;', 90],
@@ -151,15 +161,22 @@
         svg.setAttribute('height', String(r));
         svg.setAttribute('viewBox', `0 0 ${r} ${r}`);
         svg.style.cssText =
-          `position:fixed;${corners[i][0]}width:${r}px;height:${r}px;pointer-events:none;display:block;`
+          `position:fixed;${corners[i][0]}width:${r}px;height:${r}px;pointer-events:none;display:block;contain:strict;`
           + (corners[i][1] ? `transform:rotate(${corners[i][1]}deg);` : '');
         const mask = document.createElementNS(ns, 'path');
         mask.setAttribute('d', `M-1 -1 H${r} V0 A${r} ${r} 0 0 0 0 ${r} H-1 Z`);
         mask.setAttribute('fill', bg);
         mask.setAttribute('shape-rendering', 'geometricPrecision');
+        const arc = document.createElementNS(ns, 'path');
+        arc.setAttribute('d', `M0.5 ${r} A${r - 0.5} ${r - 0.5} 0 0 1 ${r} 0.5`);
+        arc.setAttribute('fill', 'none');
+        arc.setAttribute('stroke', border);
+        arc.setAttribute('stroke-width', '1');
         svg.appendChild(mask);
+        svg.appendChild(arc);
         shadow.appendChild(svg);
       }
+      syncCornerFullscreenVisibility();
       return { ok: true, enabled: true, radius: r };
     } catch (_) {
       return { ok: false };

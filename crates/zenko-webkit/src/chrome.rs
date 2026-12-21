@@ -8,7 +8,8 @@
 use crate::ffi::{
     GDK_2BUTTON_PRESS, GDK_BUTTON_PRESS, GDK_BUTTON_PRESS_MASK, GDK_CROSSING_NORMAL,
     GDK_ENTER_NOTIFY_MASK, GDK_INTERP_BILINEAR, GDK_LEAVE_NOTIFY_MASK, GDK_NOTIFY_INFERIOR,
-    GDK_POINTER_MOTION_MASK, GList, GTK_ALIGN_CENTER, GTK_ALIGN_START, GTK_ORIENTATION_HORIZONTAL,
+    GDK_POINTER_MOTION_MASK, GList, GTK_ALIGN_CENTER, GTK_ALIGN_FILL, GTK_ALIGN_START,
+    GTK_ORIENTATION_HORIZONTAL,
     GTK_ORIENTATION_VERTICAL, GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER,
     GTK_REVEALER_TRANSITION_TYPE_SLIDE_RIGHT, GTK_STYLE_PROVIDER_PRIORITY_USER, GdkEventButton,
     GdkEventCrossing, GtkTreeIter, PANGO_ELLIPSIZE_END, WebKitApi,
@@ -1461,14 +1462,22 @@ box#zenko-devtools-pane {{
     border: none;
 }}
 eventbox#zenko-sidebar-hotedge {{
-    background-color: {bg};
+    background-color: transparent;
     transition: background-color 180ms ease;
 }}
 eventbox#zenko-sidebar-hotedge:hover {{
-    background-color: alpha({border}, 0.72);
+    background-color: alpha({accent}, 0.28);
 }}
 eventbox#zenko-sidebar-box {{
     background-color: {bg};
+    border-right: none;
+    box-shadow: none;
+}}
+eventbox#zenko-sidebar-box-float {{
+    background-color: {bg};
+    border-right: 1px solid {border};
+    border-radius: 0 {vp_r}px {vp_r}px 0;
+    box-shadow: 6px 0 22px rgba(0, 0, 0, 0.38);
 }}
 image#zenko-tab-favicon {{
     margin: 0 2px 0 1px;
@@ -1500,13 +1509,15 @@ box#zenko-sidebar button#zenko-tab-audio:hover {{
 }}
 box#zenko-viewport-frame {{
     background-color: {bg};
+    border: 1px solid {border};
     border-radius: {vp_r}px;
-    margin: 0 7px 7px 3px;
+    margin: 0 7px 7px 7px;
 }}
 box#zenko-viewport-frame-solo {{
     background-color: {bg};
+    border: 1px solid {border};
     border-radius: {vp_r}px;
-    margin: 0 7px 7px 0;
+    margin: 0 7px 7px 7px;
 }}
 box#zenko-sidebar {{
     background-color: {bg};
@@ -2330,7 +2341,8 @@ pub fn toggle_sidebar(api: &WebKitApi, handles: &ChromeHandles) -> bool {
     next_visible
 }
 
-/// Explicitly slides open or hides the left sidebar via `GtkRevealer` and adjusts the curved viewport margins.
+/// Explicitly slides open or hides the left sidebar via `GtkRevealer` without triggering
+/// CSS restyle jumps or multi-frame `WebKitWebView` reflows on the viewport underneath.
 pub fn set_sidebar_visible(api: &WebKitApi, handles: &ChromeHandles, visible: bool) {
     if !handles.sidebar_revealer.is_null()
         && let Some(set_rev) = api.gtk_revealer_set_reveal_child
@@ -2343,15 +2355,29 @@ pub fn set_sidebar_visible(api: &WebKitApi, handles: &ChromeHandles, visible: bo
             unsafe { hide_fn(handles.sidebar) };
         }
     }
-    if !handles.content_box.is_null() {
+}
+
+/// Switches the sidebar between Zen-style floating overlay (`docked = false`, zero page reflow on
+/// hover open/close) and pinned side-by-side layout (`docked = true`, single atomic viewport offset).
+pub fn set_sidebar_docked(api: &WebKitApi, handles: &ChromeHandles, docked: bool) {
+    if !handles.sidebar_event_box.is_null() {
         set_widget_name(
             api,
-            handles.content_box,
-            match visible {
-                true => "zenko-viewport-frame",
-                false => "zenko-viewport-frame-solo",
+            handles.sidebar_event_box,
+            match docked {
+                true => "zenko-sidebar-box",
+                false => "zenko-sidebar-box-float",
             },
         );
+    }
+    if !handles.content_box.is_null()
+        && let Some(set_ms) = api.gtk_widget_set_margin_start
+    {
+        let offset = match docked {
+            true => ZBROWSER_SIDEBAR_WIDTH_PX,
+            false => 0,
+        };
+        unsafe { set_ms(handles.content_box, offset) };
     }
 }
 
@@ -4026,8 +4052,14 @@ pub fn attach_minimal_chrome(
         }
         win_titlebar(window, hb);
 
-        // Root horizontal container: [10px Full-Height Left Hot-Edge, GtkRevealer(Zen-style Left Sidebar), Main Content Box]
-        let root_box = box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        // Root shell: prefer `GtkOverlay` so the unpinned left sidebar floats smoothly at 60 FPS
+        // over the viewport without forcing 14+ WebKit layout reflows per open/close animation.
+        // Pinned mode applies one atomic `margin_start` offset to `content_box`.
+        let use_shell_overlay = api.gtk_overlay_new.is_some() && api.gtk_overlay_add_overlay.is_some();
+        let root_box = match use_shell_overlay {
+            true => ptr::null_mut(),
+            false => box_new(GTK_ORIENTATION_HORIZONTAL, 0),
+        };
 
         let sig_enter = WebKitApi::cstring("enter-notify-event");
         let sig_leave = WebKitApi::cstring("leave-notify-event");
@@ -4047,6 +4079,14 @@ pub fn attach_minimal_chrome(
             }
             if let Some(set_vexp) = api.gtk_widget_set_vexpand {
                 set_vexp(hotedge, 1);
+            }
+            if use_shell_overlay {
+                if let Some(set_halign) = api.gtk_widget_set_halign {
+                    set_halign(hotedge, GTK_ALIGN_START);
+                }
+                if let Some(set_valign) = api.gtk_widget_set_valign {
+                    set_valign(hotedge, GTK_ALIGN_FILL);
+                }
             }
             if let Some(add_ev) = api.gtk_widget_add_events {
                 add_ev(
@@ -4087,7 +4127,9 @@ pub fn attach_minimal_chrome(
                 ptr::null(),
                 0,
             );
-            box_pack_start(root_box, hotedge, 0, 0, 0);
+            if !root_box.is_null() {
+                box_pack_start(root_box, hotedge, 0, 0, 0);
+            }
             sidebar_hotedge = hotedge;
         }
 
@@ -4841,6 +4883,14 @@ pub fn attach_minimal_chrome(
                     0,
                 );
                 (api.gtk_container_add)(ebox, sidebar);
+                set_widget_name(
+                    api,
+                    ebox,
+                    match use_shell_overlay {
+                        true => "zenko-sidebar-box-float",
+                        false => "zenko-sidebar-box",
+                    },
+                );
                 sidebar_event_box = ebox;
                 ebox
             }
@@ -4848,10 +4898,21 @@ pub fn attach_minimal_chrome(
         };
 
         let mut sidebar_revealer = ptr::null_mut();
-        if let Some(rev_new) = api.gtk_revealer_new {
+        let sidebar_host = if let Some(rev_new) = api.gtk_revealer_new {
             let rev = rev_new();
             if let Some(set_hexp) = api.gtk_widget_set_hexpand {
                 set_hexp(rev, 0);
+            }
+            if let Some(set_vexp) = api.gtk_widget_set_vexpand {
+                set_vexp(rev, 1);
+            }
+            if use_shell_overlay {
+                if let Some(set_halign) = api.gtk_widget_set_halign {
+                    set_halign(rev, GTK_ALIGN_START);
+                }
+                if let Some(set_valign) = api.gtk_widget_set_valign {
+                    set_valign(rev, GTK_ALIGN_FILL);
+                }
             }
             if let Some(set_tr) = api.gtk_revealer_set_transition_type {
                 set_tr(rev, GTK_REVEALER_TRANSITION_TYPE_SLIDE_RIGHT);
@@ -4863,30 +4924,34 @@ pub fn attach_minimal_chrome(
                 set_rev(rev, 0);
             }
             if let Some(set_op) = api.gtk_widget_set_opacity {
-                set_op(sidebar, 0.0);
+                let fade_target = match sidebar_event_box.is_null() {
+                    true => sidebar,
+                    false => sidebar_event_box,
+                };
+                set_op(fade_target, 0.0);
             }
             (api.gtk_container_add)(rev, sidebar_inner);
-            box_pack_start(root_box, rev, 0, 0, 0);
+            if !root_box.is_null() {
+                box_pack_start(root_box, rev, 0, 0, 0);
+            }
             sidebar_revealer = rev;
+            rev
         } else {
             (api.gtk_widget_show_all)(sidebar_inner);
             if let Some(no_show) = api.gtk_widget_set_no_show_all {
                 no_show(sidebar_inner, 1);
             }
-            box_pack_start(root_box, sidebar_inner, 0, 0, 0);
-        }
+            if !root_box.is_null() {
+                box_pack_start(root_box, sidebar_inner, 0, 0, 0);
+            }
+            sidebar_inner
+        };
 
-        // Vertical main content card with curved viewport framing:
-        // [Shield Bar, Palette Bar, Find Bar, Vault Bar, Glance Bar, GtkPaned(Notebook | Zenko DevTools)]
+        // Vertical main content card with curved viewport framing (stable name & border — never
+        // swapped mid-animation so GTK avoids frame-0 CSS invalidation jumps):
+        // [Shield Bar, Find Bar, Vault Bar, Glance Bar, GtkOverlay(GtkPaned(Notebook | DevTools) + Palette)]
         let content_box = box_new(GTK_ORIENTATION_VERTICAL, 0);
-        set_widget_name(
-            api,
-            content_box,
-            match sidebar_revealer.is_null() {
-                true => "zenko-viewport-frame",
-                false => "zenko-viewport-frame-solo",
-            },
-        );
+        set_widget_name(api, content_box, "zenko-viewport-frame");
         if let Some(set_hexp) = api.gtk_widget_set_hexpand {
             set_hexp(content_box, 1);
         }
@@ -5207,8 +5272,27 @@ pub fn attach_minimal_chrome(
             devtools_pane_box = dt_box;
         }
 
-        box_pack_start(root_box, content_box, 1, 1, 0);
-        (api.gtk_container_add)(window, root_box);
+        if use_shell_overlay
+            && let (Some(ov_new), Some(ov_add)) = (api.gtk_overlay_new, api.gtk_overlay_add_overlay)
+        {
+            let shell_overlay = ov_new();
+            set_widget_name(api, shell_overlay, "zenko-shell-overlay");
+            if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+                set_hexp(shell_overlay, 1);
+            }
+            if let Some(set_vexp) = api.gtk_widget_set_vexpand {
+                set_vexp(shell_overlay, 1);
+            }
+            (api.gtk_container_add)(shell_overlay, content_box);
+            if !sidebar_hotedge.is_null() {
+                ov_add(shell_overlay, sidebar_hotedge);
+            }
+            ov_add(shell_overlay, sidebar_host);
+            (api.gtk_container_add)(window, shell_overlay);
+        } else {
+            box_pack_start(root_box, content_box, 1, 1, 0);
+            (api.gtk_container_add)(window, root_box);
+        }
 
         let handles = ChromeHandles {
             css_provider,
@@ -5295,6 +5379,7 @@ mod tests {
         assert!(css.contains("box#zenko-viewport-frame"));
         assert!(css.contains("border-radius: 12px;"));
         assert!(css.contains("box#zenko-sidebar"));
+        assert!(css.contains("eventbox#zenko-sidebar-box-float"));
         assert!(css.contains("eventbox#zenko-sidebar-hotedge"));
         assert!(!css.contains("button#zenko-page-pill"));
         assert!(css.contains("box#zenko-devtools-pane"));

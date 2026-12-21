@@ -18,11 +18,12 @@ use crate::chrome::{
     SidebarTabRenderItem, apply_chrome_icons, apply_theme_css_with_font, attach_minimal_chrome,
     build_webkit_scrollbar_user_css, ease_in_out_cubic, ease_out_cubic, focus_url_bar,
     hide_find_bar, hide_glance_bar, hide_palette_bar, hide_shield_bar, hide_sidebar_bm_folder_bar,
-    hide_vault_prompt, interpolate_paned_position, is_find_bar_visible, is_glance_bar_visible,
+    hide_vault_prompt, is_find_bar_visible, is_glance_bar_visible,
     is_palette_bar_visible, is_shield_bar_visible, is_sidebar_bm_folder_bar_visible,
     is_sidebar_visible, is_vault_bar_visible, make_clean_tab_title,
     normalize_human_url_input_with_bangs, refresh_url_autocomplete, set_compact_mode_chrome,
-    set_devtools_button_active, set_sidebar_bookmarks_mode, set_sidebar_visible, set_widget_name,
+    set_devtools_button_active, set_sidebar_bookmarks_mode, set_sidebar_docked,
+    set_sidebar_visible, set_widget_name,
     show_find_bar, show_glance_bar, show_palette_bar, show_shield_bar, show_sidebar_bm_folder_bar,
     show_vault_prompt, sync_sidebar_bookmarks_tree, sync_sidebar_tabs,
     update_bookmark_star_with_style, update_download_pill, update_header_progress,
@@ -51,7 +52,8 @@ use crate::ffi::{
     WEBKIT_CACHE_MODEL_WEB_BROWSER, WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT,
     WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY,
     WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE, WEBKIT_FIND_OPTIONS_WRAP_AROUND,
-    WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER, WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND,
+    WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
+    WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND,
     WEBKIT_LOAD_COMMITTED, WEBKIT_LOAD_FINISHED, WEBKIT_NAVIGATION_TYPE_LINK_CLICKED,
     WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION, WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION,
     WEBKIT_SCRIPT_DIALOG_ALERT, WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM,
@@ -267,8 +269,6 @@ struct DevToolsSlideAnim {
     tick_id: c_uint,
     timeout_id: c_uint,
     opening: bool,
-    start_pos: f64,
-    target_pos: f64,
     start_opacity: f64,
     target_opacity: f64,
     start_instant: Instant,
@@ -2688,8 +2688,11 @@ fn apply_webkit_settings(
             set_pc(settings, i32::from(gui && enable_bfcache));
         }
         if let Some(set_hw) = api.webkit_settings_set_hardware_acceleration_policy {
+            // Desktop GUI keeps persistent accelerated compositing (`ALWAYS`) so WebKit2GTK 2.52
+            // never tears down/rebuilds GPU backing stores mid-resize or mid-YouTube video playback.
             let policy = match (gui && !disable_gpu, webgl) {
-                (true, _) | (false, true) => WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND,
+                (true, _) => WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS,
+                (false, true) => WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND,
                 (false, false) => WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
             };
             set_hw(settings, policy);
@@ -5842,7 +5845,11 @@ impl EngineState {
             true => 1.0,
             false => 0.0,
         };
-        if self.chrome.sidebar.is_null() {
+        let fade_widget = match self.chrome.sidebar_event_box.is_null() {
+            true => self.chrome.sidebar,
+            false => self.chrome.sidebar_event_box,
+        };
+        if fade_widget.is_null() {
             self.sidebar_opacity = target_opacity;
             return;
         }
@@ -5852,7 +5859,7 @@ impl EngineState {
         };
         if (self.sidebar_opacity - target_opacity).abs() < 0.01 {
             self.sidebar_opacity = target_opacity;
-            unsafe { set_op(self.chrome.sidebar, target_opacity) };
+            unsafe { set_op(fade_widget, target_opacity) };
             return;
         }
         let duration_ms = match visible {
@@ -5908,10 +5915,14 @@ impl EngineState {
         let op = (anim.start_opacity + (anim.target_opacity - anim.start_opacity) * eased)
             .clamp(0.0, 1.0);
         self.sidebar_opacity = op;
-        if !self.chrome.sidebar.is_null()
+        let fade_widget = match self.chrome.sidebar_event_box.is_null() {
+            true => self.chrome.sidebar,
+            false => self.chrome.sidebar_event_box,
+        };
+        if !fade_widget.is_null()
             && let Some(set_op) = self.api.gtk_widget_set_opacity
         {
-            unsafe { set_op(self.chrome.sidebar, op) };
+            unsafe { set_op(fade_widget, op) };
         }
         if raw_t >= 1.0 {
             self.sidebar_anim = None;
@@ -5936,6 +5947,9 @@ impl EngineState {
         }
         self.cancel_sidebar_hover_hide_timer();
         self.sidebar_pinned = !self.sidebar_pinned;
+        // Apply the single atomic docked margin offset first: when unpinning, the webpage reflows
+        // back to full width invisibly underneath the opaque floating drawer as it glides away.
+        set_sidebar_docked(&self.api, &self.chrome, self.sidebar_pinned);
         self.set_sidebar_animated(self.sidebar_pinned);
         apply_chrome_icons(
             &self.api,
@@ -6865,7 +6879,8 @@ impl EngineState {
         let live_webviews_count = self.tabs.iter().filter(|t| !t.view.is_null()).count();
         let preset = find_memory_saver_preset(&self.memory_saver_mode);
         let hw_accel_policy = match (self.gui && !self.disable_gpu, self.webgl) {
-            (true, _) | (false, true) => "on_demand",
+            (true, _) => "always",
+            (false, true) => "on_demand",
             (false, false) => "never",
         };
         json!({
@@ -7513,7 +7528,6 @@ impl EngineState {
         };
         let elapsed_ms = anim.start_instant.elapsed().as_secs_f64() * 1000.0;
         let raw_t = (elapsed_ms / (anim.duration_ms.max(1) as f64)).clamp(0.0, 1.0);
-        let pos = interpolate_paned_position(anim.start_pos, anim.target_pos, raw_t, anim.opening);
         let eased = match anim.opening {
             true => ease_out_cubic(raw_t),
             false => ease_in_out_cubic(raw_t),
@@ -7522,11 +7536,8 @@ impl EngineState {
             .clamp(0.0, 1.0);
         let opening = anim.opening;
 
-        if !self.chrome.viewport_paned.is_null()
-            && let Some(set_pos) = self.api.gtk_paned_set_position
-        {
-            unsafe { set_pos(self.chrome.viewport_paned, pos) };
-        }
+        // Animate ONLY GPU opacity on DevTools while keeping `viewport_paned` at its single atomic
+        // split position — eliminates the 14-frame WebKitWebView resize storm on open/close.
         self.devtools_opacity = op;
         if !self.chrome.devtools_pane_box.is_null()
             && let Some(set_op) = self.api.gtk_widget_set_opacity
@@ -7537,11 +7548,6 @@ impl EngineState {
         if raw_t >= 1.0 {
             self.devtools_anim = None;
             if opening {
-                if !self.devtools_view.is_null()
-                    && let Some(set_req) = self.api.gtk_widget_set_size_request
-                {
-                    unsafe { set_req(self.devtools_view, 140, 110) };
-                }
                 if !self.chrome.devtools_pane_box.is_null()
                     && let Some(set_op) = self.api.gtk_widget_set_opacity
                 {
@@ -7556,11 +7562,6 @@ impl EngineState {
                     if let Some(set_op) = self.api.gtk_widget_set_opacity {
                         unsafe { set_op(self.chrome.devtools_pane_box, 1.0) };
                     }
-                }
-                if !self.devtools_view.is_null()
-                    && let Some(set_req) = self.api.gtk_widget_set_size_request
-                {
-                    unsafe { set_req(self.devtools_view, 140, 110) };
                 }
                 self.devtools_opacity = 0.0;
             }
@@ -7629,11 +7630,6 @@ impl EngineState {
                 .gtk_widget_get_visible
                 .map(|f| unsafe { f(self.chrome.devtools_pane_box) != 0 })
                 .unwrap_or(false);
-            let cur_pos = self
-                .api
-                .gtk_paned_get_position
-                .map(|f| f64::from(unsafe { f(self.chrome.viewport_paned) }))
-                .unwrap_or(span);
 
             self.cancel_devtools_anim();
             if !self.ensure_devtools_view() {
@@ -7659,10 +7655,6 @@ impl EngineState {
                 unsafe { set_ori(self.chrome.viewport_paned, ori) };
             }
             let target_pos = self.devtools_target_pos(span);
-            let start_pos = match was_visible {
-                true => cur_pos.clamp(160.0, span),
-                false => span,
-            };
             let start_opacity = match was_visible {
                 true => self.devtools_opacity.clamp(0.0, 1.0),
                 false => 0.0,
@@ -7670,12 +7662,12 @@ impl EngineState {
 
             unsafe {
                 if let Some(set_req) = self.api.gtk_widget_set_size_request {
-                    set_req(self.devtools_view, 1, 1);
+                    set_req(self.devtools_view, 140, 110);
                 }
                 (self.api.gtk_widget_show)(self.chrome.devtools_pane_box);
                 (self.api.gtk_widget_show)(self.devtools_view);
                 if let Some(set_pos) = self.api.gtk_paned_set_position {
-                    set_pos(self.chrome.viewport_paned, start_pos.round() as c_int);
+                    set_pos(self.chrome.viewport_paned, target_pos.round() as c_int);
                 }
                 if let Some(set_op) = self.api.gtk_widget_set_opacity {
                     set_op(self.chrome.devtools_pane_box, start_opacity);
@@ -7718,8 +7710,6 @@ impl EngineState {
                 tick_id,
                 timeout_id,
                 opening: true,
-                start_pos,
-                target_pos,
                 start_opacity,
                 target_opacity: 1.0,
                 start_instant: Instant::now(),
@@ -7769,9 +7759,6 @@ impl EngineState {
                     self.devtools_view,
                     "document.documentElement.classList.add('dt-closing');",
                 );
-                if let Some(set_req) = self.api.gtk_widget_set_size_request {
-                    unsafe { set_req(self.devtools_view, 1, 1) };
-                }
             }
             let mut tick_id: c_uint = 0;
             let mut timeout_id: c_uint = 0;
@@ -7800,8 +7787,6 @@ impl EngineState {
                 tick_id,
                 timeout_id,
                 opening: false,
-                start_pos: cur_pos.clamp(120.0, span),
-                target_pos: span,
                 start_opacity,
                 target_opacity: 0.0,
                 start_instant: Instant::now(),
@@ -7951,11 +7936,16 @@ impl EngineState {
                     true => 1.0,
                     false => 0.0,
                 };
-                if !self.chrome.sidebar.is_null()
+                let fade_widget = match self.chrome.sidebar_event_box.is_null() {
+                    true => self.chrome.sidebar,
+                    false => self.chrome.sidebar_event_box,
+                };
+                if !fade_widget.is_null()
                     && let Some(set_op) = self.api.gtk_widget_set_opacity
                 {
-                    set_op(self.chrome.sidebar, self.sidebar_opacity);
+                    set_op(fade_widget, self.sidebar_opacity);
                 }
+                set_sidebar_docked(&self.api, &self.chrome, self.sidebar_pinned);
                 set_sidebar_visible(&self.api, &self.chrome, self.sidebar_pinned);
                 set_sidebar_bookmarks_mode(&self.api, &self.chrome, self.sidebar_bookmarks_open);
                 self.sync_sidebar_bookmarks_tree_ui();

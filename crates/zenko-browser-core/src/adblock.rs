@@ -1353,14 +1353,18 @@ impl AdblockRuleSet {
     }}
   }} catch (_) {{}}
 
-  // 4. Event-driven SSAI / residual player ad neutralizer + enforcement dialog cleanup
+  // 4. Coalesced, player-scoped SSAI / residual ad neutralizer + enforcement dialog cleanup.
+  // Never runs synchronous full-DOM queries on every YouTube progress/control class mutation.
   let adActive = false;
   let savedMuted = false;
   let lastSkipTs = 0;
+  let checkTimer = 0;
+  let watchedPlayer = null;
+  let playerObs = null;
 
   function checkPlayerAdState() {{
+    checkTimer = 0;
     try {{
-      // Dismiss enforcement popup overlay if YouTube tries to mount one
       const enf = document.querySelector('ytd-enforcement-message-view-model');
       if (enf) {{
         const dlg = enf.closest('tp-yt-paper-dialog') || enf;
@@ -1372,8 +1376,12 @@ impl AdblockRuleSet {
         reportBlocked(1, 'youtube_enforcement_dismiss');
       }}
 
-      const player = document.querySelector('#movie_player, .html5-video-player');
+      const player = (watchedPlayer && watchedPlayer.isConnected)
+        ? watchedPlayer
+        : document.querySelector('#movie_player, .html5-video-player');
       if (!player) return;
+      bindPlayerClassObserver(player);
+
       const showing = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
       const video = player.querySelector('video');
       if (showing) {{
@@ -1392,7 +1400,7 @@ impl AdblockRuleSet {
             try {{ video.playbackRate = 16; }} catch (_) {{}}
           }}
         }}
-        const skipBtn = document.querySelector(
+        const skipBtn = player.querySelector(
           '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button, .ytp-ad-overlay-close-button'
         );
         if (skipBtn && typeof skipBtn.click === 'function') {{
@@ -1415,17 +1423,46 @@ impl AdblockRuleSet {
     }} catch (_) {{}}
   }}
 
+  function scheduleCheck(delayMs) {{
+    if (checkTimer) return;
+    checkTimer = setTimeout(checkPlayerAdState, delayMs);
+  }}
+
+  function bindPlayerClassObserver(player) {{
+    if (!player || watchedPlayer === player) return;
+    watchedPlayer = player;
+    if (playerObs) {{
+      try {{ playerObs.disconnect(); }} catch (_) {{}}
+    }}
+    playerObs = new MutationObserver(() => scheduleCheck(25));
+    playerObs.observe(player, {{ attributes: true, attributeFilter: ['class'] }});
+  }}
+
   function attachPlayerObserver() {{
-    const root = document.documentElement || document.body;
+    const root = document.body || document.documentElement;
     if (!root) return;
     checkPlayerAdState();
-    const obs = new MutationObserver(() => checkPlayerAdState());
-    obs.observe(root, {{
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ['class'],
+    const mountObs = new MutationObserver((records) => {{
+      if (watchedPlayer && watchedPlayer.isConnected) {{
+        for (let i = 0; i < records.length; i++) {{
+          const added = records[i].addedNodes;
+          for (let j = 0; j < added.length; j++) {{
+            const n = added[j];
+            if (n && n.nodeType === 1) {{
+              const tag = String(n.tagName || '').toUpperCase();
+              if (tag === 'TP-YT-PAPER-DIALOG' || tag === 'YTD-ENFORCEMENT-MESSAGE-VIEW-MODEL') {{
+                scheduleCheck(60);
+                return;
+              }}
+            }}
+          }}
+        }}
+        return;
+      }}
+      scheduleCheck(140);
     }});
+    mountObs.observe(root, {{ subtree: false, childList: true }});
+    window.addEventListener('yt-navigate-finish', () => scheduleCheck(120), {{ passive: true }});
   }}
 
   if (document.readyState === 'loading') {{

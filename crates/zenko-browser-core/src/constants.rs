@@ -58,11 +58,13 @@ pub const ZBROWSER_WEBKIT_RAM_DIET_ENV: &[(&str, &str)] = &[
     ("WEBKIT_GST_DMABUF_SINK_DISABLED", "1"),
     ("GST_PLUGIN_FEATURE_RANK", ZBROWSER_WEBKIT_GST_VAAPI_RANK),
 ];
-/// Native desktop GUI environment for `zenko-webkit`: keeps GPU compositing, Gigacage, full
-/// JSC JIT, and native GStreamer GL/DMABuf media pipelines enabled for smooth 60fps interaction
-/// and uninterrupted YouTube adaptive-resolution (`480p -> 720p/1080p`) playback.
-/// Headless GStreamer overrides (`GST_GL_WINDOW=dummy`, `WEBKIT_GST_DMABUF_SINK_DISABLED=1`,
-/// VA-API rank suppression) remain strictly scoped to `ZBROWSER_WEBKIT_RAM_DIET_ENV`.
+/// Native desktop GUI environment for `zenko-webkit` / `zenko-browser`: keeps GPU compositing,
+/// Gigacage, full JSC JIT, and WebKit's GL video sink enabled for smooth 60fps interaction and
+/// glitch-free YouTube adaptive-resolution (`480p -> 720p/1080p`) playback.
+/// `WEBKIT_GST_DMABUF_SINK_DISABLED=1` + `ZBROWSER_WEBKIT_GST_VAAPI_RANK` bypass AMD/Intel
+/// tiled DMABuf VA-API modifier mismatches in WebKit2GTK 2.52 that cause green/blocky/flickering
+/// video glitches on Linux GTK3 + Wayland, while keeping full GPU page compositing active.
+/// Headless `GST_GL_WINDOW=dummy` remains strictly scoped to `ZBROWSER_WEBKIT_RAM_DIET_ENV`.
 pub const ZBROWSER_WEBKIT_GUI_ENV: &[(&str, &str)] = &[
     ("MALLOC_ARENA_MAX", "2"),
     ("NO_AT_BRIDGE", "1"),
@@ -76,6 +78,8 @@ pub const ZBROWSER_WEBKIT_GUI_ENV: &[(&str, &str)] = &[
     ("JSC_numberOfGCMarkers", "2"),
     ("GDK_SCALE", "1"),
     ("GDK_DPI_SCALE", "1"),
+    ("WEBKIT_GST_DMABUF_SINK_DISABLED", "1"),
+    ("GST_PLUGIN_FEATURE_RANK", ZBROWSER_WEBKIT_GST_VAAPI_RANK),
 ];
 /// Declarative W3C -> X11/GDK keyboard descriptor table:
 /// `(alias, key, code, dom_key_code, gdk_keyval, x11_hw_keycode)`.
@@ -751,16 +755,16 @@ pub const ZBROWSER_SETTINGS_PAGE_URI: &str = "zenko://settings";
 pub const ZBROWSER_READER_PAGE_URI: &str = "zenko://reader";
 pub const ZBROWSER_DEVTOOLS_PAGE_URI: &str = "zenko://devtools";
 pub const ZBROWSER_PALETTE_PAGE_URI: &str = "zenko://palette";
-pub const ZBROWSER_SIDEBAR_HOTEDGE_PX: i32 = 10;
+pub const ZBROWSER_SIDEBAR_HOTEDGE_PX: i32 = 8;
 pub const ZBROWSER_SIDEBAR_HOVER_HIDE_MS: u32 = 280;
 pub const ZBROWSER_TOP_DRAG_STRIP_PX: i32 = 8;
-pub const ZBROWSER_SIDEBAR_TRANSITION_MS: u32 = 220;
-pub const ZBROWSER_SIDEBAR_CLOSE_MS: u64 = 185;
+pub const ZBROWSER_SIDEBAR_TRANSITION_MS: u32 = 200;
+pub const ZBROWSER_SIDEBAR_CLOSE_MS: u64 = 175;
 pub const ZBROWSER_PALETTE_TRANSITION_MS: u32 = 180;
 pub const ZBROWSER_PALETTE_FLOAT_WIDTH_PX: i32 = 524;
 pub const ZBROWSER_PALETTE_FLOAT_TOP_PX: i32 = 34;
-pub const ZBROWSER_DEVTOOLS_ANIM_OPEN_MS: u64 = 220;
-pub const ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS: u64 = 185;
+pub const ZBROWSER_DEVTOOLS_ANIM_OPEN_MS: u64 = 180;
+pub const ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS: u64 = 150;
 pub const ZBROWSER_ANIM_FRAME_MS: u32 = 16;
 pub const ZBROWSER_FAVICON_SIZE_PX: i32 = 16;
 pub const ZBROWSER_WORKSPACES_FILENAME: &str = "browser_workspaces.json";

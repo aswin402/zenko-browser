@@ -2,6 +2,16 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.16] - 2026-12-22
+
+### Fixed
+- **Zero-Reflow Floating Left Sidebar & Atomic Pinned Dock ([chrome.rs](crates/zenko-webkit/src/chrome.rs), [ffi.rs](crates/zenko-webkit/src/ffi.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):** Mounted `sidebar_hotedge` and `sidebar_revealer` inside a top-level `GtkOverlay` (`zenko-shell-overlay`) floating over the viewport (`eventbox#zenko-sidebar-box-float` with subtle right hairline and shadow) so unpinned hover open/close animates at 60 FPS with zero `WebKitWebView` reflows; pinning/unpinning (`Ctrl+B` / Pin icon) applies a single atomic `gtk_widget_set_margin_start` (`set_sidebar_docked`) and hides unpin reflow behind the opaque gliding drawer.
+- **Persistent `ALWAYS` GUI Hardware Acceleration & Atomic DevTools Transitions ([engine.rs](crates/zenko-webkit/src/engine.rs)):** Restored `WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS` for desktop GUI so WebKit2GTK 2.52 never tears down or recreates GPU backing stores mid-resize or mid-video, and replaced 14-frame `GtkPaned` DevTools animations with a single split allocation plus smooth opacity fade (`180 ms` open / `150 ms` close).
+- **Glitch-Free YouTube Video Playback on Linux AMD/Intel/Wayland ([constants.rs](crates/zenko-browser-core/src/constants.rs), [lib.rs](crates/zenko-webkit/src/lib.rs), [adblock.rs](crates/zenko-browser-core/src/adblock.rs), [human_core.js](crates/zenko-webkit/src/human_core.js), [bridge.js](crates/zenko-browser/src/bridge.js)):**
+  - Applied `ZBROWSER_WEBKIT_GUI_ENV` at standalone desktop startup (`apply_desktop_webkit_env_defaults`, respecting user env overrides) including `WEBKIT_GST_DMABUF_SINK_DISABLED=1` and `GST_PLUGIN_FEATURE_RANK` (`ZBROWSER_WEBKIT_GST_VAAPI_RANK`) to bypass AMD/Intel tiled DMABuf VA-API modifier artifacts while preserving full GPU page compositing.
+  - Replaced the fullscreen `inset: 0; box-shadow` compositing overlay in `#__zbrowser_frame_corners` with a native GTK CSS outer border on `box#zenko-viewport-frame` plus a zero-area `0×0` anchor holding only 4 tiny `12×12 px` corner SVGs (auto-hidden on `fullscreenchange`).
+  - Replaced the full-document YouTube ad-shield `MutationObserver` with a `#movie_player`-scoped coalesced observer + `yt-navigate-finish` hook to eliminate main-thread playback jitter.
+
 ## [0.1.15] - 2026-12-21
 
 ### Added

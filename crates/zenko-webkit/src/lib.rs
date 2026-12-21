@@ -49,8 +49,30 @@ use zenko_browser_core::{
     BrowserThemeColors, BROWSER_HUB_SUBDIR_DOWNLOADS, ZBROWSER_APP_NAME,
     ZBROWSER_DEFAULT_PROFILE, ZBROWSER_DEFAULT_SEARCH_ENGINE, ZBROWSER_DEFAULT_VIEWPORT_HEIGHT,
     ZBROWSER_DEFAULT_VIEWPORT_WIDTH, ZBROWSER_INSTALL_STEPS, ZBROWSER_IPC_SOCKET_NAME,
-    ZBROWSER_PROFILES_DIR_NAME, ZBROWSER_UNINSTALL_STEPS, StandaloneBrowserSettings,
+    ZBROWSER_PROFILES_DIR_NAME, ZBROWSER_UNINSTALL_STEPS, ZBROWSER_WEBKIT_GUI_ENV,
+    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, StandaloneBrowserSettings,
 };
+
+/// Applies declarative desktop GUI WebKit/GStreamer runtime defaults before GTK/WebKit initializes,
+/// strictly honoring any explicit overrides already present in the user's environment.
+#[cfg(target_os = "linux")]
+fn apply_desktop_webkit_env_defaults(gui: bool) {
+    if !gui {
+        return;
+    }
+    let respect_host_dpi = std::env::var(ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV)
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false);
+    for &(key, val) in ZBROWSER_WEBKIT_GUI_ENV {
+        if respect_host_dpi && matches!(key, "GDK_SCALE" | "GDK_DPI_SCALE") {
+            continue;
+        }
+        if std::env::var_os(key).is_none() {
+            // SAFETY: invoked at process startup on the main thread before spawning any threads.
+            unsafe { std::env::set_var(key, val) };
+        }
+    }
+}
 
 fn print_help(default_standalone: bool) {
     let bin = match default_standalone {
@@ -479,6 +501,8 @@ pub fn run_cli(default_standalone: bool) {
         let memory_saver_mode = zcfg.browser.memory_saver_mode.clone();
         let bfcache_enabled = zcfg.browser.bfcache_enabled;
         let hover_preconnect = zcfg.browser.hover_preconnect;
+
+        apply_desktop_webkit_env_defaults(gui);
 
         let res = engine::run_sidecar(engine::SidecarLaunchConfig {
             gui,
