@@ -8,10 +8,10 @@
 use crate::features::{PaletteItem, PaletteItemKind};
 use crate::ffi::{
     GDK_BUTTON_PRESS, GDK_CROSSING_NORMAL, GDK_ENTER_NOTIFY_MASK, GDK_INTERP_BILINEAR,
-    GDK_LEAVE_NOTIFY_MASK, GDK_NOTIFY_INFERIOR, GList, GTK_ALIGN_CENTER, GTK_ALIGN_START,
-    GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER,
-    GTK_REVEALER_TRANSITION_TYPE_SLIDE_RIGHT, GTK_STYLE_PROVIDER_PRIORITY_USER, GdkEventButton,
-    GdkEventCrossing, GtkTreeIter, PANGO_ELLIPSIZE_END, WebKitApi,
+    GDK_LEAVE_NOTIFY_MASK, GDK_NOTIFY_INFERIOR, GDK_POINTER_MOTION_MASK, GList, GTK_ALIGN_CENTER,
+    GTK_ALIGN_START, GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_POLICY_AUTOMATIC,
+    GTK_POLICY_NEVER, GTK_REVEALER_TRANSITION_TYPE_SLIDE_RIGHT, GTK_STYLE_PROVIDER_PRIORITY_USER,
+    GdkEventButton, GdkEventCrossing, GtkTreeIter, PANGO_ELLIPSIZE_END, WebKitApi,
 };
 use crate::icons::{ChromeIcon, render_gtk_icon_svg};
 use libc::{c_int, c_void};
@@ -1357,6 +1357,9 @@ eventbox#zenko-sidebar-hotedge {{
 eventbox#zenko-sidebar-hotedge:hover {{
     background-color: {border};
 }}
+eventbox#zenko-sidebar-box {{
+    background-color: {bg};
+}}
 image#zenko-tab-favicon {{
     margin: 0 2px 0 1px;
 }}
@@ -1408,13 +1411,13 @@ box#zenko-viewport-frame {{
 box#zenko-viewport-frame-solo {{
     background-color: {bg};
     border-radius: {vp_r}px;
-    margin: 0 7px 7px 7px;
+    margin: 0 7px 7px 0;
 }}
 box#zenko-sidebar {{
     background-color: {bg};
     font-family: {gtk_font};
     border-right: none;
-    padding: 2px 4px 7px 7px;
+    padding: 2px 4px 7px 0;
 }}
 box#zenko-sidebar-actions {{
     padding: 0 0 6px 0;
@@ -4179,11 +4182,12 @@ pub fn attach_minimal_chrome(
         }
         win_titlebar(window, hb);
 
-        // Root horizontal container: [5px Left Hot-Edge, GtkRevealer(Zen-style Left Sidebar), Main Content Box]
+        // Root horizontal container: [10px Full-Height Left Hot-Edge, GtkRevealer(Zen-style Left Sidebar), Main Content Box]
         let root_box = box_new(GTK_ORIENTATION_HORIZONTAL, 0);
 
         let sig_enter = WebKitApi::cstring("enter-notify-event");
         let sig_leave = WebKitApi::cstring("leave-notify-event");
+        let sig_motion = WebKitApi::cstring("motion-notify-event");
         let mut sidebar_hotedge = ptr::null_mut();
         if let Some(ebox_new) = api.gtk_event_box_new {
             let hotedge = ebox_new();
@@ -4194,8 +4198,17 @@ pub fn attach_minimal_chrome(
             if let Some(set_sz) = api.gtk_widget_set_size_request {
                 set_sz(hotedge, ZBROWSER_SIDEBAR_HOTEDGE_PX, -1);
             }
+            if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+                set_hexp(hotedge, 0);
+            }
+            if let Some(set_vexp) = api.gtk_widget_set_vexpand {
+                set_vexp(hotedge, 1);
+            }
             if let Some(add_ev) = api.gtk_widget_add_events {
-                add_ev(hotedge, GDK_ENTER_NOTIFY_MASK);
+                add_ev(
+                    hotedge,
+                    GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_POINTER_MOTION_MASK,
+                );
             }
             let enter_ctx = Box::new(HoverCallbackCtx {
                 callback: extra.on_sidebar_hover_enter,
@@ -4205,6 +4218,28 @@ pub fn attach_minimal_chrome(
                 sig_enter.as_ptr(),
                 on_sidebar_enter_notify as *const c_void,
                 Box::into_raw(enter_ctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+            let motion_ctx = Box::new(HoverCallbackCtx {
+                callback: extra.on_sidebar_hover_enter,
+            });
+            (api.g_signal_connect_data)(
+                hotedge,
+                sig_motion.as_ptr(),
+                on_sidebar_enter_notify as *const c_void,
+                Box::into_raw(motion_ctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+            let leave_ctx = Box::new(HoverCallbackCtx {
+                callback: extra.on_sidebar_hover_leave,
+            });
+            (api.g_signal_connect_data)(
+                hotedge,
+                sig_leave.as_ptr(),
+                on_sidebar_leave_notify as *const c_void,
+                Box::into_raw(leave_ctx) as *mut c_void,
                 ptr::null(),
                 0,
             );
@@ -4219,13 +4254,15 @@ pub fn attach_minimal_chrome(
         if let Some(set_sz) = api.gtk_widget_set_size_request {
             set_sz(sidebar, ZBROWSER_SIDEBAR_WIDTH_PX, -1);
         }
+        if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+            set_hexp(sidebar, 0);
+        }
 
         // Top of Left Sidebar: Zen-style URL / Search pill (`[Shield] + [URL Entry] + [★ Bookmark]`)
+        // NOTE: Never call `gtk_widget_set_hexpand(..., 1)` inside the sidebar; GTK3 propagates
+        // `hexpand` upward through `GtkRevealer`, causing empty horizontal space when collapsed.
         let url_group = box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         set_widget_name(api, url_group, "zenko-url-group");
-        if let Some(set_hexp) = api.gtk_widget_set_hexpand {
-            set_hexp(url_group, 1);
-        }
 
         let sh_lbl = WebKitApi::cstring("◈");
         let shield_btn = btn_new(sh_lbl.as_ptr());
@@ -4256,13 +4293,10 @@ pub fn attach_minimal_chrome(
                 set_ph(entry, ph.as_ptr());
             }
             if let Some(set_wc) = api.gtk_entry_set_width_chars {
-                set_wc(entry, 12);
+                set_wc(entry, 10);
             }
             if let Some(set_mwc) = api.gtk_entry_set_max_width_chars {
-                set_mwc(entry, 24);
-            }
-            if let Some(set_hexp) = api.gtk_widget_set_hexpand {
-                set_hexp(entry, 1);
+                set_mwc(entry, 22);
             }
             // Attach native GTK3 frecency autocomplete (`GtkEntryCompletion` + `GtkListStore`).
             if let (
@@ -4641,16 +4675,23 @@ pub fn attach_minimal_chrome(
         box_pack_start(sb_footer, settings_btn, 0, 0, 0);
         box_pack_start(sidebar, sb_footer, 0, 0, 0);
 
-        // Wrap sidebar inside GtkEventBox (hover enter/leave tracking) + GtkRevealer (smooth slide-right)
+        // Wrap sidebar inside GtkEventBox (hover enter/motion/leave tracking) + GtkRevealer (smooth slide-right)
         let mut sidebar_event_box = ptr::null_mut();
         let sidebar_inner = match api.gtk_event_box_new {
             Some(ebox_new) => {
                 let ebox = ebox_new();
+                set_widget_name(api, ebox, "zenko-sidebar-box");
                 if let Some(set_vis) = api.gtk_event_box_set_visible_window {
-                    set_vis(ebox, 0);
+                    set_vis(ebox, 1);
+                }
+                if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+                    set_hexp(ebox, 0);
                 }
                 if let Some(add_ev) = api.gtk_widget_add_events {
-                    add_ev(ebox, GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK);
+                    add_ev(
+                        ebox,
+                        GDK_ENTER_NOTIFY_MASK | GDK_LEAVE_NOTIFY_MASK | GDK_POINTER_MOTION_MASK,
+                    );
                 }
                 let enter_ctx = Box::new(HoverCallbackCtx {
                     callback: extra.on_sidebar_hover_enter,
@@ -4660,6 +4701,17 @@ pub fn attach_minimal_chrome(
                     sig_enter.as_ptr(),
                     on_sidebar_enter_notify as *const c_void,
                     Box::into_raw(enter_ctx) as *mut c_void,
+                    ptr::null(),
+                    0,
+                );
+                let motion_ctx = Box::new(HoverCallbackCtx {
+                    callback: extra.on_sidebar_hover_enter,
+                });
+                (api.g_signal_connect_data)(
+                    ebox,
+                    sig_motion.as_ptr(),
+                    on_sidebar_enter_notify as *const c_void,
+                    Box::into_raw(motion_ctx) as *mut c_void,
                     ptr::null(),
                     0,
                 );
@@ -4684,6 +4736,9 @@ pub fn attach_minimal_chrome(
         let mut sidebar_revealer = ptr::null_mut();
         if let Some(rev_new) = api.gtk_revealer_new {
             let rev = rev_new();
+            if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+                set_hexp(rev, 0);
+            }
             if let Some(set_tr) = api.gtk_revealer_set_transition_type {
                 set_tr(rev, GTK_REVEALER_TRANSITION_TYPE_SLIDE_RIGHT);
             }

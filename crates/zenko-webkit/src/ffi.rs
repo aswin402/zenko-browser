@@ -46,6 +46,7 @@ pub const GDK_MOD1_MASK: c_uint = 1 << 3;
 pub const GDK_BUTTON1_MASK: c_uint = 1 << 8;
 pub const GDK_BUTTON2_MASK: c_uint = 1 << 9;
 pub const GDK_BUTTON3_MASK: c_uint = 1 << 10;
+pub const GDK_POINTER_MOTION_MASK: c_int = 1 << 2;
 pub const GDK_ENTER_NOTIFY_MASK: c_int = 1 << 12;
 pub const GDK_LEAVE_NOTIFY_MASK: c_int = 1 << 13;
 pub const GDK_CROSSING_NORMAL: c_int = 0;
@@ -359,6 +360,7 @@ pub struct WebKitApi {
         unsafe extern "C" fn(*mut c_void, *mut c_void, c_int, c_int, *mut c_int, *mut c_int) -> GBoolean,
     >,
     pub gtk_widget_get_toplevel: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gtk_grab_get_current: Option<unsafe extern "C" fn() -> *mut c_void>,
     pub gtk_widget_grab_focus: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_widget_has_focus: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
     pub gtk_widget_set_hexpand: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
@@ -411,6 +413,15 @@ pub struct WebKitApi {
     pub gdk_event_free: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gdk_event_set_device: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub gdk_window_get_origin: Option<unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int) -> c_int>,
+    pub gdk_window_get_device_position: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_int,
+            *mut c_int,
+            *mut c_uint,
+        ) -> *mut c_void,
+    >,
     pub gdk_window_get_window_type: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
     pub gdk_window_get_toplevel: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub gdk_pixbuf_get_from_surface:
@@ -915,6 +926,7 @@ impl WebKitApi {
                     "gtk_widget_translate_coordinates",
                 ),
                 gtk_widget_get_toplevel: load_opt_sym(gtk, "gtk_widget_get_toplevel"),
+                gtk_grab_get_current: load_opt_sym(gtk, "gtk_grab_get_current"),
                 gtk_widget_grab_focus: load_opt_sym(gtk, "gtk_widget_grab_focus"),
                 gtk_widget_has_focus: load_opt_sym(gtk, "gtk_widget_has_focus"),
                 gtk_widget_set_hexpand: load_opt_sym(gtk, "gtk_widget_set_hexpand"),
@@ -986,6 +998,7 @@ impl WebKitApi {
                 gdk_event_free: load_opt_sym(gdk, "gdk_event_free"),
                 gdk_event_set_device: load_opt_sym(gdk, "gdk_event_set_device"),
                 gdk_window_get_origin: load_opt_sym(gdk, "gdk_window_get_origin"),
+                gdk_window_get_device_position: load_opt_sym(gdk, "gdk_window_get_device_position"),
                 gdk_window_get_window_type: load_opt_sym(gdk, "gdk_window_get_window_type"),
                 gdk_window_get_toplevel: load_opt_sym(gdk, "gdk_window_get_toplevel"),
                 gdk_pixbuf_get_from_surface: load_opt_sym(gdk, "gdk_pixbuf_get_from_surface"),

@@ -2,6 +2,12 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.9] - 2026-12-21
+
+### Fixed
+- **Eliminated Blank Left Gap & Offset Before Sidebar ([chrome.rs](crates/zenko-webkit/src/chrome.rs)):** Removed upward-propagating `gtk_widget_set_hexpand(..., 1)` from the sidebar's `url_group` / `url_entry` and explicitly locked `hexpand = 0` on `sidebar`, `sidebar_event_box`, and `sidebar_revealer` so the collapsed `GtkRevealer` occupies `0px` (viewport starts flush at the left edge on startup) and opens flush at the left edge with zero blank margin before the sidebar.
+- **Full-Height Reliable Left-Edge Hover Reveal & Geometric Stay-Open Guard ([constants.rs](crates/zenko-browser-core/src/constants.rs), [ffi.rs](crates/zenko-webkit/src/ffi.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):** Widened `#zenko-sidebar-hotedge` from `5px` to `10px` (`vexpand = 1`, flush with the curved viewport frame) so it clears CSD window-resize borders along the entire vertical left edge, wired `enter-notify-event` + `motion-notify-event` (`GDK_POINTER_MOTION_MASK`), and replaced fragile `leave-notify` flags with a live GDK3 geometric pointer/grab check (`gdk_window_get_device_position` + `gtk_widget_translate_coordinates` + `gtk_grab_get_current`) so the sidebar never closes while the cursor is anywhere inside the menu, over any button/tab/input, or interacting with a right-click popup.
+
 ## [0.1.8] - 2026-12-21
 
 ### Added

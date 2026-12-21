@@ -41,9 +41,9 @@ use crate::features::{
 };
 use crate::ffi::{
     CAIRO_FORMAT_ARGB32, CAIRO_STATUS_SUCCESS, G_PRIORITY_DEFAULT, G_SOURCE_CONTINUE,
-    G_SOURCE_REMOVE, GBoolean, GDK_CONTROL_MASK, GDK_MOD1_MASK, GDK_SHIFT_MASK, GError,
-    GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL, GdkEventKey,
-    GdkRGBA, GtkAllocation, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER, WEBKIT_CACHE_MODEL_WEB_BROWSER,
+    G_SOURCE_REMOVE, GBoolean, GDK_BUTTON1_MASK, GDK_BUTTON2_MASK, GDK_BUTTON3_MASK,
+    GDK_CONTROL_MASK, GDK_MOD1_MASK, GDK_SHIFT_MASK, GError, GTK_ORIENTATION_HORIZONTAL,
+    GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL, GdkEventKey, GdkRGBA, GtkAllocation, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER, WEBKIT_CACHE_MODEL_WEB_BROWSER,
     WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE, WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS,
     WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE, WEBKIT_FIND_OPTIONS_WRAP_AROUND,
     WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
@@ -85,7 +85,8 @@ use zenko_browser_core::{
     ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_HISTORY_FILENAME, ZBROWSER_INTERNAL_MSG_HANDLER,
     ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_READER_PAGE_URI,
     ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER,
-    ZBROWSER_SIDEBAR_HOVER_HIDE_MS, ZBROWSER_START_PAGE_URI, ZBROWSER_VAULT_ENC_FILENAME,
+    ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_HIDE_MS, ZBROWSER_SIDEBAR_WIDTH_PX,
+    ZBROWSER_START_PAGE_URI, ZBROWSER_VAULT_ENC_FILENAME,
     ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX, ZBROWSER_VAULT_MSG_HANDLER,
     ZBROWSER_VIEWPORT_CORNER_RADIUS_PX, ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB,
     ZBROWSER_WEBKIT_DEFAULT_DPI, ZBROWSER_WEBKIT_DEFAULT_USER_AGENT,
@@ -226,6 +227,7 @@ struct EngineState {
     sidebar_pinned: bool,
     sidebar_hovered: bool,
     sidebar_hover_hide_timer: c_uint,
+    sidebar_outside_ticks: u8,
     devtools_view: *mut c_void,
     devtools_ucm: *mut c_void,
     devtools_dock_bottom: bool,
@@ -767,8 +769,11 @@ fn on_sidebar_hover_enter() {
             return;
         }
         state.sidebar_hovered = true;
-        state.cancel_sidebar_hover_hide_timer();
-        set_sidebar_visible(&state.api, &state.chrome, true);
+        state.sidebar_outside_ticks = 0;
+        if !is_sidebar_visible(&state.api, &state.chrome) {
+            set_sidebar_visible(&state.api, &state.chrome, true);
+        }
+        state.ensure_sidebar_hover_watchdog();
     });
 }
 
@@ -784,24 +789,36 @@ fn on_sidebar_hover_leave() {
             return;
         }
         state.sidebar_hovered = false;
-        state.schedule_sidebar_auto_hide();
+        state.ensure_sidebar_hover_watchdog();
     });
 }
 
 extern "C" fn on_sidebar_hover_hide_timeout(_user_data: *mut c_void) -> GBoolean {
     ENGINE.with(|cell| {
         let Ok(mut borrow) = cell.try_borrow_mut() else {
-            return;
+            return G_SOURCE_CONTINUE;
         };
         let Some(state) = borrow.as_mut() else {
-            return;
+            return G_SOURCE_REMOVE;
         };
-        state.sidebar_hover_hide_timer = 0;
-        if !state.sidebar_pinned && !state.sidebar_hovered && !state.sidebar_has_focused_entry() {
-            set_sidebar_visible(&state.api, &state.chrome, false);
+        if !state.gui || state.sidebar_pinned || !is_sidebar_visible(&state.api, &state.chrome) {
+            state.sidebar_hover_hide_timer = 0;
+            state.sidebar_outside_ticks = 0;
+            return G_SOURCE_REMOVE;
         }
-    });
-    G_SOURCE_REMOVE
+        if state.is_pointer_holding_sidebar_open() {
+            state.sidebar_outside_ticks = 0;
+            return G_SOURCE_CONTINUE;
+        }
+        state.sidebar_outside_ticks = state.sidebar_outside_ticks.saturating_add(1);
+        if state.sidebar_outside_ticks >= 2 {
+            set_sidebar_visible(&state.api, &state.chrome, false);
+            state.sidebar_hover_hide_timer = 0;
+            state.sidebar_outside_ticks = 0;
+            return G_SOURCE_REMOVE;
+        }
+        G_SOURCE_CONTINUE
+    })
 }
 
 fn on_sidebar_select_tab(tab_id: &str) {
@@ -4227,6 +4244,7 @@ impl EngineState {
             unsafe { (self.api.g_source_remove)(self.sidebar_hover_hide_timer) };
             self.sidebar_hover_hide_timer = 0;
         }
+        self.sidebar_outside_ticks = 0;
     }
 
     fn sidebar_has_focused_entry(&self) -> bool {
@@ -4242,15 +4260,117 @@ impl EngineState {
         .any(|w| !w.is_null() && unsafe { has_focus(w) != 0 })
     }
 
-    fn schedule_sidebar_auto_hide(&mut self) {
-        if !self.gui || self.sidebar_pinned || self.sidebar_hovered {
+    /// Geometrically verifies via GDK3 (`gdk_window_get_device_position` + `gtk_widget_translate_coordinates`)
+    /// whether the live pointer, an active mouse drag, a focused sidebar input, or a GTK popup grab
+    /// (tab context menu / URL autocomplete) is currently holding the hover sidebar open.
+    /// Immune to GTK3 child `GdkWindow` crossing-event races.
+    fn is_pointer_holding_sidebar_open(&self) -> bool {
+        if self.sidebar_pinned || self.sidebar_has_focused_entry() {
+            return true;
+        }
+        if let Some(get_grab) = self.api.gtk_grab_get_current
+            && !unsafe { get_grab() }.is_null()
+        {
+            return true;
+        }
+        let (
+            Some(disp_fn),
+            Some(seat_fn),
+            Some(ptr_fn),
+            Some(get_win),
+            Some(get_pos),
+        ) = (
+            self.api.gdk_display_get_default,
+            self.api.gdk_display_get_default_seat,
+            self.api.gdk_seat_get_pointer,
+            self.api.gtk_widget_get_window,
+            self.api.gdk_window_get_device_position,
+        ) else {
+            return self.sidebar_hovered;
+        };
+        unsafe {
+            let disp = disp_fn();
+            if disp.is_null() || self.window.is_null() {
+                return self.sidebar_hovered;
+            }
+            let seat = seat_fn(disp);
+            if seat.is_null() {
+                return self.sidebar_hovered;
+            }
+            let pointer = ptr_fn(seat);
+            let gdk_win = get_win(self.window);
+            if pointer.is_null() || gdk_win.is_null() {
+                return self.sidebar_hovered;
+            }
+            let mut px: c_int = -1;
+            let mut py: c_int = -1;
+            let mut mask: c_uint = 0;
+            let _child = get_pos(gdk_win, pointer, &mut px, &mut py, &mut mask);
+            if (mask & (GDK_BUTTON1_MASK | GDK_BUTTON2_MASK | GDK_BUTTON3_MASK)) != 0 {
+                return true;
+            }
+            let mut win_alloc = GtkAllocation {
+                x: 0,
+                y: 0,
+                width: self.viewport_width,
+                height: self.viewport_height,
+            };
+            if let Some(get_alloc) = self.api.gtk_widget_get_allocation {
+                get_alloc(self.window, &mut win_alloc);
+            }
+            let mut left_edge: c_int = 0;
+            if !self.chrome.sidebar_hotedge.is_null()
+                && let Some(xlate) = self.api.gtk_widget_translate_coordinates
+            {
+                let mut lx: c_int = 0;
+                let mut ly: c_int = 0;
+                if xlate(self.chrome.sidebar_hotedge, self.window, 0, 0, &mut lx, &mut ly) != 0 {
+                    left_edge = lx;
+                }
+            }
+            let mut right_edge =
+                left_edge + ZBROWSER_SIDEBAR_HOTEDGE_PX + ZBROWSER_SIDEBAR_WIDTH_PX + 12;
+            if !self.chrome.sidebar_revealer.is_null()
+                && let (Some(get_alloc), Some(xlate)) = (
+                    self.api.gtk_widget_get_allocation,
+                    self.api.gtk_widget_translate_coordinates,
+                )
+            {
+                let mut ralloc = GtkAllocation {
+                    x: 0,
+                    y: 0,
+                    width: 0,
+                    height: 0,
+                };
+                get_alloc(self.chrome.sidebar_revealer, &mut ralloc);
+                let mut rx: c_int = 0;
+                let mut ry: c_int = 0;
+                if xlate(
+                    self.chrome.sidebar_revealer,
+                    self.window,
+                    ralloc.width,
+                    0,
+                    &mut rx,
+                    &mut ry,
+                ) != 0
+                {
+                    right_edge = right_edge.max(rx + 12);
+                }
+            }
+            let max_y = win_alloc.height.max(self.viewport_height);
+            px >= left_edge && px <= right_edge && py >= 0 && py <= max_y
+        }
+    }
+
+    fn ensure_sidebar_hover_watchdog(&mut self) {
+        if !self.gui || self.sidebar_pinned || self.sidebar_hover_hide_timer != 0 {
             return;
         }
-        self.cancel_sidebar_hover_hide_timer();
+        let poll_ms = (ZBROWSER_SIDEBAR_HOVER_HIDE_MS / 2).max(140);
         let sid = unsafe {
             (self.api.g_timeout_add_full)(
                 G_PRIORITY_DEFAULT,
-                ZBROWSER_SIDEBAR_HOVER_HIDE_MS,
+                poll_ms,
                 on_sidebar_hover_hide_timeout,
                 ptr::null_mut(),
                 None,
@@ -4259,13 +4379,21 @@ impl EngineState {
         self.sidebar_hover_hide_timer = sid;
     }
 
+    fn schedule_sidebar_auto_hide(&mut self) {
+        if !self.gui || self.sidebar_pinned {
+            return;
+        }
+        self.ensure_sidebar_hover_watchdog();
+    }
+
     fn reveal_sidebar_and_focus_url(&mut self) {
         if !self.gui {
             return;
         }
-        self.cancel_sidebar_hover_hide_timer();
+        self.sidebar_outside_ticks = 0;
         set_sidebar_visible(&self.api, &self.chrome, true);
         focus_url_bar(&self.api, &self.chrome);
+        self.ensure_sidebar_hover_watchdog();
     }
 
     fn toggle_sidebar_pin(&mut self) {
@@ -4292,8 +4420,9 @@ impl EngineState {
             return;
         }
         if open && !is_sidebar_visible(&self.api, &self.chrome) {
-            self.cancel_sidebar_hover_hide_timer();
+            self.sidebar_outside_ticks = 0;
             set_sidebar_visible(&self.api, &self.chrome, true);
+            self.ensure_sidebar_hover_watchdog();
         }
         self.sidebar_bookmarks_open = open;
         if !open {
@@ -7833,6 +7962,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         sidebar_pinned: false,
         sidebar_hovered: false,
         sidebar_hover_hide_timer: 0,
+        sidebar_outside_ticks: 0,
         devtools_view: ptr::null_mut(),
         devtools_ucm: ptr::null_mut(),
         devtools_dock_bottom: true,
