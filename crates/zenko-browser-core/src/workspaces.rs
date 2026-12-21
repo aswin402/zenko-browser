@@ -636,20 +636,6 @@ pub const ZBROWSER_PALETTE_COMMANDS: &[PaletteCommandDescriptor] = &[
         keywords: "clone copy tab",
     },
     PaletteCommandDescriptor {
-        id: "split_toggle",
-        label: "Toggle Split View (Side-by-Side)",
-        category: "Layout",
-        shortcut: "Ctrl+Alt+S",
-        keywords: "tile dual pane zen helium brave",
-    },
-    PaletteCommandDescriptor {
-        id: "split_flip",
-        label: "Flip Split View Orientation (Horizontal / Vertical)",
-        category: "Layout",
-        shortcut: "",
-        keywords: "stack horizontal vertical split",
-    },
-    PaletteCommandDescriptor {
         id: "compact_toggle",
         label: "Toggle Compact Mode (Auto-Hide Chrome)",
         category: "Layout",
@@ -658,10 +644,10 @@ pub const ZBROWSER_PALETTE_COMMANDS: &[PaletteCommandDescriptor] = &[
     },
     PaletteCommandDescriptor {
         id: "toggle_sidebar",
-        label: "Toggle Left Sidebar",
+        label: "Pin / Auto-Hide Left Sidebar",
         category: "Layout",
         shortcut: "Ctrl+B",
-        keywords: "panel vertical tabs",
+        keywords: "panel vertical tabs pin hover",
     },
     PaletteCommandDescriptor {
         id: "reader_toggle",
@@ -711,13 +697,6 @@ pub const ZBROWSER_PALETTE_COMMANDS: &[PaletteCommandDescriptor] = &[
         category: "Capture",
         shortcut: "",
         keywords: "fullpage scroll capture png",
-    },
-    PaletteCommandDescriptor {
-        id: "pin_essential",
-        label: "Pin / Unpin Current Site to Essentials",
-        category: "Workspace",
-        shortcut: "",
-        keywords: "zen essentials sidebar favorite",
     },
     PaletteCommandDescriptor {
         id: "container_personal",

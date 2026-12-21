@@ -2363,7 +2363,7 @@ kbd {{
         <div class="panel">
           <div class="row stack" data-search="keyboard shortcuts hotkeys ctrl sidebar bookmarks settings devtools">
             <div class="kv-grid">
-              <div class="kv-row"><span class="kv-name">Toggle left sidebar</span><kbd>Ctrl+B</kbd></div>
+              <div class="kv-row"><span class="kv-name">Pin / Auto-Hide left sidebar (or hover edge)</span><kbd>Ctrl+B</kbd></div>
               <div class="kv-row"><span class="kv-name">Bookmarks sidebar</span><kbd>Ctrl+Shift+O</kbd></div>
               <div class="kv-row"><span class="kv-name">Open Settings</span><kbd>Ctrl+,</kbd></div>
               <div class="kv-row"><span class="kv-name">Focus address bar</span><kbd>Ctrl+L</kbd></div>
@@ -2377,14 +2377,12 @@ kbd {{
               <div class="kv-row"><span class="kv-name">Command Palette &amp; @tabs</span><kbd>Ctrl+K</kbd></div>
               <div class="kv-row"><span class="kv-name">Glance link preview</span><kbd>Alt+Click</kbd></div>
               <div class="kv-row"><span class="kv-name">Native Reader Mode</span><kbd>F9</kbd></div>
-              <div class="kv-row"><span class="kv-name">Toggle Split View</span><kbd>Ctrl+Alt+S</kbd></div>
               <div class="kv-row"><span class="kv-name">Toggle Compact Mode</span><kbd>Ctrl+Alt+C</kbd></div>
               <div class="kv-row"><span class="kv-name">Copy Clean Link</span><kbd>Ctrl+Shift+C</kbd></div>
               <div class="kv-row"><span class="kv-name">Capture Screenshot</span><kbd>Ctrl+Shift+S</kbd></div>
               <div class="kv-row"><span class="kv-name">Zenko Shield Panel</span><kbd>Ctrl+Shift+E</kbd></div>
               <div class="kv-row"><span class="kv-name">Mute / Unmute Tab</span><kbd>Ctrl+M</kbd></div>
-              <div class="kv-row"><span class="kv-name">Switch Workspace 1–4</span><kbd>Ctrl+Alt+1..4</kbd></div>
-              <div class="kv-row"><span class="kv-name">Toggle DevTools</span><kbd>F12</kbd></div>
+              <div class="kv-row"><span class="kv-name">Toggle Zenko DevTools</span><kbd>F12</kbd></div>
             </div>
           </div>
         </div>
@@ -2796,7 +2794,7 @@ function hydrateControls() {{
   applyActiveIconPackDom(activeIconPackId());
   renderNav();
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.7');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.8');
 
   renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);

@@ -133,6 +133,11 @@ pub enum ChromeIcon {
     Command,
     Compact,
     Sleep,
+    Pin,
+    Globe,
+    Picker,
+    DockRight,
+    DockBottom,
 }
 
 impl ChromeIcon {
@@ -175,6 +180,11 @@ impl ChromeIcon {
             Self::Command => "command",
             Self::Compact => "compact",
             Self::Sleep => "sleep",
+            Self::Pin => "pin",
+            Self::Globe => "globe",
+            Self::Picker => "picker",
+            Self::DockRight => "dock_right",
+            Self::DockBottom => "dock_bottom",
         }
     }
 
@@ -244,6 +254,14 @@ fn extended_icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> Option<&'st
         ChromeIcon::Command => r#"<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/>"#,
         ChromeIcon::Compact => r#"<path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/>"#,
         ChromeIcon::Sleep => r#"<path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.8 6.8 0 0 0 11 11z"/>"#,
+        ChromeIcon::Pin => r#"<path d="M12 17v5"/><path d="M9 10.8V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v5.8l2 2.2v1.5H7V13l2-2.2z"/>"#,
+        ChromeIcon::Globe => match duotone {
+            true => r#"<circle cx="12" cy="12" r="9" fill="currentColor" fill-opacity="0.16"/><path d="M3 12h18"/><path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18z"/>"#,
+            false => r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18z"/>"#,
+        },
+        ChromeIcon::Picker => r#"<path d="M4 4l7 17 2.6-6.4L20 12 4 4z"/><path d="M14.5 14.5L20 20"/>"#,
+        ChromeIcon::DockRight => r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M14.5 4v16"/>"#,
+        ChromeIcon::DockBottom => r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 14.5h18"/>"#,
         _ => return None,
     })
 }

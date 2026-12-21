@@ -730,6 +730,10 @@ pub const ZBROWSER_START_PAGE_URI: &str = "zenko://home";
 pub const ZBROWSER_BOOKMARKS_PAGE_URI: &str = "zenko://bookmarks";
 pub const ZBROWSER_SETTINGS_PAGE_URI: &str = "zenko://settings";
 pub const ZBROWSER_READER_PAGE_URI: &str = "zenko://reader";
+pub const ZBROWSER_DEVTOOLS_PAGE_URI: &str = "zenko://devtools";
+pub const ZBROWSER_SIDEBAR_HOTEDGE_PX: i32 = 5;
+pub const ZBROWSER_SIDEBAR_HOVER_HIDE_MS: u32 = 280;
+pub const ZBROWSER_FAVICON_SIZE_PX: i32 = 16;
 pub const ZBROWSER_WORKSPACES_FILENAME: &str = "browser_workspaces.json";
 pub const ZBROWSER_ZOOM_FILENAME: &str = "browser_zoom.json";
 pub const ZBROWSER_CUSTOM_BANGS_FILENAME: &str = "browser_custom_bangs.json";
@@ -738,7 +742,7 @@ pub const ZBROWSER_ZOOM_STEPS: &[f64] = &[
     0.50, 0.67, 0.75, 0.80, 0.90, 1.00, 1.10, 1.25, 1.50, 1.75, 2.00, 2.50,
 ];
 pub const ZBROWSER_CLOSED_TABS_MAX: usize = 16;
-pub const ZBROWSER_SIDEBAR_WIDTH_PX: i32 = 228;
+pub const ZBROWSER_SIDEBAR_WIDTH_PX: i32 = 258;
 pub const ZBROWSER_SIDEBAR_MAX_BOOKMARKS: usize = 6;
 pub const ZBROWSER_VIEWPORT_CORNER_RADIUS_PX: u32 = 12;
 pub const ZBROWSER_URL_BAR_WIDTH_CHARS: i32 = 44;

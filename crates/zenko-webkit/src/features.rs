@@ -280,14 +280,11 @@ pub fn copy_cairo_surface_to_clipboard(api: &WebKitApi, surface: *mut c_void) ->
 /// Declarative Sidebar Right-Click Tab Power Menu action descriptor (zero hardcoded menu strings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabContextAction {
-    SplitWithTab,
-    TogglePinEssential,
     ToggleMute,
     ToggleSleep,
     Duplicate,
     CopyCleanLink,
     ReopenInContainer(&'static str),
-    MoveToWorkspace,
     CloseOthers,
     CloseTab,
 }
@@ -325,10 +322,10 @@ mod tests {
             PaletteItemKind::SwitchTab("wk-tab-1".to_string())
         );
 
-        let cmd_res = rank_palette_items("> split", &tabs, &ws.workspaces, &dir, 8);
+        let cmd_res = rank_palette_items("> reader", &tabs, &[], &dir, 8);
         assert!(cmd_res
             .iter()
-            .any(|i| matches!(i.kind, PaletteItemKind::RunCommand("split_toggle"))));
+            .any(|i| matches!(i.kind, PaletteItemKind::RunCommand("reader_toggle"))));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

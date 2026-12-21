@@ -2,6 +2,17 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.8] - 2026-12-21
+
+### Added
+- **Hover-Left-Edge Auto-Reveal Sidebar (`GtkRevealer` + `GtkEventBox`):** Added a `5px` left-edge hover trigger (`#zenko-sidebar-hotedge`) that smoothly slides open the Zen-style left sidebar (`180ms` slide-right) on hover and auto-hides (`280ms` grace timer, `GDK_CROSSING_NORMAL` & `GDK_NOTIFY_INFERIOR` flicker/menu-safe) when leaving, plus an inline **Pin / Auto-Hide** icon toggle (`Ctrl+B`) in [`chrome.rs`](crates/zenko-webkit/src/chrome.rs) and [`engine.rs`](crates/zenko-webkit/src/engine.rs).
+- **Zen-Style Sidebar Search Bar:** Moved the `[Shield] + [URL / Search / !Bang Entry] + [★ Bookmark]` bar directly to the top of the left sidebar (`258px`) with a minimal clickable page-title pill (`#zenko-page-pill`) in the top bar that slides open the sidebar and focuses the address bar (`Ctrl+L`).
+- **Live Website Favicons on Sidebar Tabs:** Enabled WebKit2GTK-4.1's native favicon database (`webkit_web_context_set_favicon_database_directory`, in-memory for private/ephemeral tabs) and `notify::favicon` listener, rendering real `16×16` scaled `GdkPixbuf` website favicons on every tab row with pack-matched vector icon fallbacks (`Home`, `Settings`, `Bookmarks`, `Globe`).
+- **Bespoke 60/30/10 Zenko DevTools Workbench (`zenko://devtools`, `F12`):** Replaced legacy unthemed WebKit Inspector chrome with an isolated, flat, distraction-free docked workbench in [`devtools.rs`](crates/zenko-webkit/src/devtools.rs) featuring a collapsible DOM tree, Promise-based Element Picker, 60/30/10 concentric Box Model, live inline style editor, Computed Styles, Console stream + JS REPL with history, Network & Zenko Shield telemetry table, Storage inspector (`localStorage`/`sessionStorage`/`Cookies` with delete), Dock Bottom/Right toggle, live theme/font/icon sync, and a 1-click escape hatch to native WebKit Inspector.
+
+### Removed
+- **Sidebar & Top Bar Clutter Cleanup:** Removed the unused `ESSENTIALS` strip and bottom `Workspaces` switcher bar from the left sidebar, removed the Split View button/pane from the top bar and Glance bar, and removed the redundant topbar sidebar toggle button now replaced by left-edge hover reveal.
+
 ## [0.1.7] - 2026-12-21
 
 ### Added

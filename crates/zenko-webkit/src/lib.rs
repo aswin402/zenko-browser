@@ -17,6 +17,8 @@ mod content_filter;
 #[cfg(target_os = "linux")]
 mod cookies;
 #[cfg(target_os = "linux")]
+pub mod devtools;
+#[cfg(target_os = "linux")]
 pub mod engine;
 #[cfg(target_os = "linux")]
 pub mod features;

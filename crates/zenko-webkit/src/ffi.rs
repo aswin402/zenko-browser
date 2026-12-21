@@ -46,6 +46,11 @@ pub const GDK_MOD1_MASK: c_uint = 1 << 3;
 pub const GDK_BUTTON1_MASK: c_uint = 1 << 8;
 pub const GDK_BUTTON2_MASK: c_uint = 1 << 9;
 pub const GDK_BUTTON3_MASK: c_uint = 1 << 10;
+pub const GDK_ENTER_NOTIFY_MASK: c_int = 1 << 12;
+pub const GDK_LEAVE_NOTIFY_MASK: c_int = 1 << 13;
+pub const GDK_CROSSING_NORMAL: c_int = 0;
+pub const GDK_NOTIFY_INFERIOR: c_int = 2;
+pub const GTK_REVEALER_TRANSITION_TYPE_SLIDE_RIGHT: c_int = 2;
 pub const GDK_SUPER_MASK: c_uint = 1 << 26;
 pub const GDK_WINDOW_OFFSCREEN: c_int = 5;
 pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND: c_int = 0;
@@ -123,6 +128,26 @@ pub struct GdkEventFocus {
     pub window: *mut c_void,
     pub send_event: i8,
     pub in_focus: i16,
+}
+
+#[repr(C)]
+pub struct GdkEventCrossing {
+    pub event_type: c_int,
+    pub _pad0: c_int,
+    pub window: *mut c_void,
+    pub send_event: i8,
+    pub _pad1: [u8; 7],
+    pub subwindow: *mut c_void,
+    pub time: u32,
+    pub _pad2: c_int,
+    pub x: f64,
+    pub y: f64,
+    pub x_root: f64,
+    pub y_root: f64,
+    pub mode: c_int,
+    pub detail: c_int,
+    pub focus: GBoolean,
+    pub state: c_uint,
 }
 
 #[repr(C)]
@@ -254,6 +279,14 @@ pub struct WebKitApi {
     pub gtk_widget_set_size_request: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int)>,
     pub gtk_widget_queue_resize: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_widget_set_can_focus: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub gtk_widget_add_events: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_event_box_new: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub gtk_event_box_set_visible_window: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub gtk_revealer_new: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub gtk_revealer_set_transition_type: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_revealer_set_transition_duration: Option<unsafe extern "C" fn(*mut c_void, c_uint)>,
+    pub gtk_revealer_set_reveal_child: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub gtk_revealer_get_reveal_child: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
     pub gtk_widget_event: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> GBoolean>,
     pub gtk_widget_show_all: unsafe extern "C" fn(*mut c_void),
     pub gtk_widget_show: unsafe extern "C" fn(*mut c_void),
@@ -497,6 +530,9 @@ pub struct WebKitApi {
         unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub webkit_web_context_set_cache_model: unsafe extern "C" fn(*mut c_void, c_int),
     pub webkit_web_context_clear_cache: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub webkit_web_context_set_favicon_database_directory:
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub webkit_web_view_get_favicon: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub webkit_user_content_manager_new: unsafe extern "C" fn() -> *mut c_void,
     pub webkit_user_content_manager_add_script: unsafe extern "C" fn(*mut c_void, *mut c_void),
     pub webkit_user_content_manager_remove_all_scripts: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -779,6 +815,23 @@ impl WebKitApi {
                 gtk_widget_set_size_request: load_opt_sym(gtk, "gtk_widget_set_size_request"),
                 gtk_widget_queue_resize: load_opt_sym(gtk, "gtk_widget_queue_resize"),
                 gtk_widget_set_can_focus: load_opt_sym(gtk, "gtk_widget_set_can_focus"),
+                gtk_widget_add_events: load_opt_sym(gtk, "gtk_widget_add_events"),
+                gtk_event_box_new: load_opt_sym(gtk, "gtk_event_box_new"),
+                gtk_event_box_set_visible_window: load_opt_sym(
+                    gtk,
+                    "gtk_event_box_set_visible_window",
+                ),
+                gtk_revealer_new: load_opt_sym(gtk, "gtk_revealer_new"),
+                gtk_revealer_set_transition_type: load_opt_sym(
+                    gtk,
+                    "gtk_revealer_set_transition_type",
+                ),
+                gtk_revealer_set_transition_duration: load_opt_sym(
+                    gtk,
+                    "gtk_revealer_set_transition_duration",
+                ),
+                gtk_revealer_set_reveal_child: load_opt_sym(gtk, "gtk_revealer_set_reveal_child"),
+                gtk_revealer_get_reveal_child: load_opt_sym(gtk, "gtk_revealer_get_reveal_child"),
                 gtk_widget_event: load_opt_sym(gtk, "gtk_widget_event"),
                 gtk_widget_show_all: load_sym(gtk, "gtk_widget_show_all")?,
                 gtk_widget_show: load_sym(gtk, "gtk_widget_show")?,
@@ -1051,6 +1104,11 @@ impl WebKitApi {
                     "webkit_web_context_set_cache_model",
                 )?,
                 webkit_web_context_clear_cache: load_opt_sym(wk, "webkit_web_context_clear_cache"),
+                webkit_web_context_set_favicon_database_directory: load_opt_sym(
+                    wk,
+                    "webkit_web_context_set_favicon_database_directory",
+                ),
+                webkit_web_view_get_favicon: load_opt_sym(wk, "webkit_web_view_get_favicon"),
                 webkit_user_content_manager_new: load_sym(wk, "webkit_user_content_manager_new")?,
                 webkit_user_content_manager_add_script: load_sym(
                     wk,

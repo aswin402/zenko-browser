@@ -17,22 +17,23 @@ use crate::chrome::{
     ChromeExtraCallbacks, ChromeHandles, SidebarBookmarksCallbacks, SidebarTabCallbacks,
     SidebarTabRenderItem, apply_chrome_icons, apply_theme_css_with_font, attach_minimal_chrome,
     build_webkit_scrollbar_user_css, focus_url_bar, hide_find_bar, hide_glance_bar,
-    hide_palette_bar, hide_shield_bar, hide_sidebar_bm_folder_bar, hide_sidebar_ws_add_bar,
-    hide_vault_prompt, is_find_bar_visible, is_glance_bar_visible, is_palette_bar_visible,
-    is_shield_bar_visible, is_sidebar_bm_folder_bar_visible, is_sidebar_visible,
-    is_sidebar_ws_add_bar_visible, is_vault_bar_visible, make_clean_tab_title,
-    normalize_human_url_input_with_bangs, refresh_url_autocomplete, set_compact_mode_chrome,
-    set_sidebar_bookmarks_mode, set_sidebar_visible, set_widget_name, show_find_bar,
-    show_glance_bar, show_palette_bar, show_shield_bar, show_sidebar_bm_folder_bar,
-    show_sidebar_ws_add_bar, show_vault_prompt, sync_palette_results,
-    sync_sidebar_bookmarks_tree, sync_sidebar_essentials, sync_sidebar_tabs,
-    sync_sidebar_workspaces, toggle_sidebar, update_bookmark_star_with_style,
-    update_download_pill, update_header_progress, update_header_title, update_shield_badge,
-    update_zoom_pill,
+    hide_palette_bar, hide_shield_bar, hide_sidebar_bm_folder_bar, hide_vault_prompt,
+    is_find_bar_visible, is_glance_bar_visible, is_palette_bar_visible, is_shield_bar_visible,
+    is_sidebar_bm_folder_bar_visible, is_sidebar_visible, is_vault_bar_visible,
+    make_clean_tab_title, normalize_human_url_input_with_bangs, refresh_url_autocomplete,
+    set_compact_mode_chrome, set_sidebar_bookmarks_mode, set_sidebar_visible, set_widget_name,
+    show_find_bar, show_glance_bar, show_palette_bar, show_shield_bar, show_sidebar_bm_folder_bar,
+    show_vault_prompt, sync_palette_results, sync_sidebar_bookmarks_tree, sync_sidebar_tabs,
+    update_bookmark_star_with_style, update_download_pill, update_header_progress,
+    update_header_title, update_shield_badge, update_zoom_pill,
 };
 use crate::content_filter::{
     build_shield_bundle_full, create_filter_store, headless_asset_filter_spec,
     load_or_compile_filter_async, update_community_filter_lists,
+};
+use crate::devtools::{
+    ZENKO_DEVTOOLS_SNAPSHOT_JS, build_element_picker_promise_js, build_highlight_node_js,
+    build_inspect_node_js, build_set_node_style_js, render_devtools_page_html,
 };
 use crate::features::{
     OpenTabSnapshot, PaletteItem, PaletteItemKind, copy_cairo_surface_to_clipboard,
@@ -42,7 +43,7 @@ use crate::ffi::{
     CAIRO_FORMAT_ARGB32, CAIRO_STATUS_SUCCESS, G_PRIORITY_DEFAULT, G_SOURCE_CONTINUE,
     G_SOURCE_REMOVE, GBoolean, GDK_CONTROL_MASK, GDK_MOD1_MASK, GDK_SHIFT_MASK, GError,
     GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL, GdkEventKey,
-    GdkRGBA, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER, WEBKIT_CACHE_MODEL_WEB_BROWSER,
+    GdkRGBA, GtkAllocation, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER, WEBKIT_CACHE_MODEL_WEB_BROWSER,
     WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE, WEBKIT_COOKIE_POLICY_ACCEPT_ALWAYS,
     WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE, WEBKIT_FIND_OPTIONS_WRAP_AROUND,
     WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
@@ -78,30 +79,30 @@ use std::ptr;
 use std::rc::Rc;
 use zenko_browser_core::{
     AdblockLevel, AdblockStats, BrowserBookmark, BrowserThemeColors, BrowserVault, CustomBang,
-    NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings, WorkspaceStore,
+    NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings,
     ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BOOKMARKS_PAGE_URI,
     ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX, ZBROWSER_CONTAINERS_DIR_NAME,
-    ZBROWSER_HISTORY_FILENAME, ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_LAST_SESSION_FILENAME,
-    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_READER_PAGE_URI, ZBROWSER_SAVED_LOGINS_FILENAME,
-    ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER, ZBROWSER_START_PAGE_URI,
-    ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
-    ZBROWSER_VAULT_MSG_HANDLER, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
-    ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB, ZBROWSER_WEBKIT_DEFAULT_DPI,
-    ZBROWSER_WEBKIT_DEFAULT_USER_AGENT, ZBROWSER_WEBKIT_DISABLE_GPU_ENV,
-    ZBROWSER_WEBKIT_DPI_PANGO_SCALE, ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV,
-    ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB, ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH,
-    ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS, ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES,
-    ZBROWSER_WEBKIT_NAV_SETTLE_MS, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI,
-    ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS, ZBROWSER_WEBKIT_RAM_LIMIT_MB,
-    ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
-    ZBROWSER_WEBKIT_RAM_STRICT_GUI, ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
-    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, ZoomMemoryStore, create_bookmark_category,
-    current_utc_rfc3339, delete_bookmark_category, delete_bookmark_item, delete_custom_bang,
-    delete_pinned_shortcut, extract_url_host, find_container_preset, generate_session_farble_seed,
-    is_domain_in_list, load_bookmark_categories, load_bookmarks_store, load_custom_bangs,
-    load_pinned_shortcuts, load_workspace_store, load_zoom_memory, parse_hex_rgb,
-    record_history_visit_with_timestamp, rename_bookmark_category, sanitize_navigation_url,
-    save_custom_adblock_rules, save_standalone_browser_settings, save_workspace_store,
+    ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_HISTORY_FILENAME, ZBROWSER_INTERNAL_MSG_HANDLER,
+    ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_READER_PAGE_URI,
+    ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER,
+    ZBROWSER_SIDEBAR_HOVER_HIDE_MS, ZBROWSER_START_PAGE_URI, ZBROWSER_VAULT_ENC_FILENAME,
+    ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX, ZBROWSER_VAULT_MSG_HANDLER,
+    ZBROWSER_VIEWPORT_CORNER_RADIUS_PX, ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB,
+    ZBROWSER_WEBKIT_DEFAULT_DPI, ZBROWSER_WEBKIT_DEFAULT_USER_AGENT,
+    ZBROWSER_WEBKIT_DISABLE_GPU_ENV, ZBROWSER_WEBKIT_DPI_PANGO_SCALE,
+    ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV, ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB,
+    ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH, ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS,
+    ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES, ZBROWSER_WEBKIT_NAV_SETTLE_MS,
+    ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
+    ZBROWSER_WEBKIT_RAM_LIMIT_MB, ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI,
+    ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS, ZBROWSER_WEBKIT_RAM_STRICT_GUI,
+    ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, ZoomMemoryStore,
+    create_bookmark_category, current_utc_rfc3339, delete_bookmark_category, delete_bookmark_item,
+    delete_custom_bang, delete_pinned_shortcut, extract_url_host, find_container_preset,
+    generate_session_farble_seed, is_domain_in_list, load_bookmark_categories,
+    load_bookmarks_store, load_custom_bangs, load_pinned_shortcuts, load_zoom_memory,
+    parse_hex_rgb, record_history_visit_with_timestamp, rename_bookmark_category,
+    sanitize_navigation_url, save_custom_adblock_rules, save_standalone_browser_settings,
     save_zoom_memory, step_zoom_level, strip_tracking_params, update_bookmark_item,
     upsert_bookmark_item, upsert_custom_bang, upsert_pinned_shortcut, write_owner_only_atomic,
 };
@@ -156,7 +157,6 @@ struct TabEntry {
     slot_box: *mut c_void,
     view: *mut c_void,
     isolated: bool,
-    workspace_id: String,
     container_id: String,
     muted: bool,
     sleeping_url: Option<String>,
@@ -215,17 +215,20 @@ struct EngineState {
     compact_mode: bool,
     forgetful_domains: Vec<String>,
     https_http_allowlist: Vec<String>,
-    workspaces: WorkspaceStore,
     zoom_memory: ZoomMemoryStore,
     custom_bangs: Vec<CustomBang>,
     containers: HashMap<String, ContainerRuntime>,
-    split_tab_id: Option<String>,
-    split_vertical: bool,
     glance_view: *mut c_void,
     glance_ephemeral_ctx: *mut c_void,
     glance_ephemeral_ucm: *mut c_void,
     glance_url: String,
     palette_items: Vec<PaletteItem>,
+    sidebar_pinned: bool,
+    sidebar_hovered: bool,
+    sidebar_hover_hide_timer: c_uint,
+    devtools_view: *mut c_void,
+    devtools_ucm: *mut c_void,
+    devtools_dock_bottom: bool,
     mute_audio: bool,
     no_focus_steal: bool,
     viewport_width: i32,
@@ -473,9 +476,16 @@ fn on_chrome_nav_action(action: &'static str) {
             return;
         };
         match action {
-            "toggle_sidebar" => {
-                toggle_sidebar(&state.api, &state.chrome);
-                state.sync_tab_bar_visibility();
+            "toggle_sidebar" | "toggle_sidebar_pin" => {
+                state.toggle_sidebar_pin();
+                return;
+            }
+            "focus_url" => {
+                state.reveal_sidebar_and_focus_url();
+                return;
+            }
+            "devtools" => {
+                state.toggle_devtools(None);
                 return;
             }
             "takeover_sync" => {
@@ -486,6 +496,7 @@ fn on_chrome_nav_action(action: &'static str) {
                     &state.icon_pack,
                     state.active_bookmarked,
                     state.sidebar_bookmarks_open,
+                    state.sidebar_pinned,
                 );
                 return;
             }
@@ -549,8 +560,8 @@ fn on_chrome_nav_action(action: &'static str) {
                 state.create_tab(None, false);
                 if state.gui {
                     state.load_start_page_on_active();
+                    state.reveal_sidebar_and_focus_url();
                 }
-                focus_url_bar(&state.api, &state.chrome);
                 return;
             }
             "bookmark" => {
@@ -639,22 +650,6 @@ fn on_chrome_nav_action(action: &'static str) {
                 hide_palette_bar(&state.api, &state.chrome);
                 return;
             }
-            "split_toggle" => {
-                state.toggle_split_view(None);
-                return;
-            }
-            "split_flip" => {
-                state.flip_split_orientation();
-                return;
-            }
-            "split_swap" => {
-                state.swap_split_tabs();
-                return;
-            }
-            "split_close" => {
-                state.close_split_view();
-                return;
-            }
             "compact_toggle" => {
                 state.set_compact_mode(!state.compact_mode, true);
                 return;
@@ -693,18 +688,6 @@ fn on_chrome_nav_action(action: &'static str) {
                 state.capture_desktop_screenshot(true);
                 return;
             }
-            "pin_essential" => {
-                state.toggle_active_essential();
-                return;
-            }
-            "ws_new_prompt" => {
-                if is_sidebar_ws_add_bar_visible(&state.api, &state.chrome) {
-                    hide_sidebar_ws_add_bar(&state.api, &state.chrome);
-                } else {
-                    show_sidebar_ws_add_bar(&state.api, &state.chrome);
-                }
-                return;
-            }
             "glance_close" => {
                 state.close_glance_preview();
                 return;
@@ -714,25 +697,6 @@ fn on_chrome_nav_action(action: &'static str) {
                 state.close_glance_preview();
                 if !u.is_empty() {
                     state.create_tab(Some(&u), false);
-                }
-                return;
-            }
-            "glance_split" => {
-                let u = state.glance_url.clone();
-                state.close_glance_preview();
-                if !u.is_empty() {
-                    let prev_active = state.active_idx;
-                    let idx = state.create_tab(Some(&u), false);
-                    if let Some(new_id) = state.tabs.get(idx).map(|t| t.id.clone()) {
-                        state.active_idx = prev_active.min(state.tabs.len().saturating_sub(1));
-                        unsafe {
-                            (state.api.gtk_notebook_set_current_page)(
-                                state.notebook,
-                                state.active_idx as c_int,
-                            );
-                        }
-                        state.toggle_split_view(Some(&new_id));
-                    }
                 }
                 return;
             }
@@ -763,8 +727,8 @@ fn on_chrome_nav_action(action: &'static str) {
                 state.create_tab_in_container(None, cid);
                 if state.gui {
                     state.load_start_page_on_active();
+                    state.reveal_sidebar_and_focus_url();
                 }
-                focus_url_bar(&state.api, &state.chrome);
                 return;
             }
             _ => {}
@@ -785,13 +749,59 @@ fn on_chrome_nav_action(action: &'static str) {
                     }
                 }
                 "reload" => (state.api.webkit_web_view_reload)(view),
-                "devtools" => {
-                    state.toggle_devtools(None);
-                }
                 _ => {}
             }
         }
     });
+}
+
+fn on_sidebar_hover_enter() {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if !state.gui {
+            return;
+        }
+        state.sidebar_hovered = true;
+        state.cancel_sidebar_hover_hide_timer();
+        set_sidebar_visible(&state.api, &state.chrome, true);
+    });
+}
+
+fn on_sidebar_hover_leave() {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if !state.gui {
+            return;
+        }
+        state.sidebar_hovered = false;
+        state.schedule_sidebar_auto_hide();
+    });
+}
+
+extern "C" fn on_sidebar_hover_hide_timeout(_user_data: *mut c_void) -> GBoolean {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        state.sidebar_hover_hide_timer = 0;
+        if !state.sidebar_pinned && !state.sidebar_hovered && !state.sidebar_has_focused_entry() {
+            set_sidebar_visible(&state.api, &state.chrome, false);
+        }
+    });
+    G_SOURCE_REMOVE
 }
 
 fn on_sidebar_select_tab(tab_id: &str) {
@@ -803,9 +813,6 @@ fn on_sidebar_select_tab(tab_id: &str) {
             return;
         };
         if let Some(idx) = state.tabs.iter().position(|t| t.id == tab_id) {
-            if state.split_tab_id.as_deref() == Some(tab_id) {
-                state.close_split_view();
-            }
             state.active_idx = idx;
             unsafe {
                 (state.api.gtk_notebook_set_current_page)(state.notebook, idx as c_int);
@@ -814,6 +821,9 @@ fn on_sidebar_select_tab(tab_id: &str) {
             state.last_header_key.clear();
             state.last_sidebar_key.clear();
             state.sync_active_header();
+            if state.devtools_open {
+                state.refresh_devtools_snapshot();
+            }
         }
     });
 }
@@ -827,38 +837,6 @@ fn on_sidebar_toggle_mute_tab(tab_id: &str) {
             return;
         };
         state.toggle_tab_mute(tab_id);
-    });
-}
-
-fn on_sidebar_select_ws(ws_id: &str) {
-    ENGINE.with(|cell| {
-        let Ok(mut borrow) = cell.try_borrow_mut() else {
-            return;
-        };
-        let Some(state) = borrow.as_mut() else {
-            return;
-        };
-        state.switch_workspace(ws_id);
-    });
-}
-
-fn on_ws_create_submit(raw_name: &str) {
-    ENGINE.with(|cell| {
-        let Ok(mut borrow) = cell.try_borrow_mut() else {
-            return;
-        };
-        let Some(state) = borrow.as_mut() else {
-            return;
-        };
-        let trimmed = raw_name.trim();
-        if !trimmed.is_empty()
-            && let Ok(ws) = state.workspaces.add_workspace(trimmed, "default")
-        {
-            let _ = save_workspace_store(&state.data_dir, &state.workspaces);
-            state.switch_workspace(&ws.id);
-        }
-        hide_sidebar_ws_add_bar(&state.api, &state.chrome);
-        state.sync_sidebar_workspaces_ui();
     });
 }
 
@@ -904,11 +882,6 @@ fn on_palette_pick(kind: PaletteItemKind) {
         match kind {
             PaletteItemKind::SwitchTab(tid) => {
                 if let Some(idx) = state.tabs.iter().position(|t| t.id == tid) {
-                    let ws_id = state.tabs[idx].workspace_id.clone();
-                    if state.workspaces.active_workspace_id != ws_id {
-                        state.workspaces.active_workspace_id = ws_id;
-                        state.sync_sidebar_workspaces_ui();
-                    }
                     state.active_idx = idx;
                     unsafe {
                         (state.api.gtk_notebook_set_current_page)(state.notebook, idx as c_int);
@@ -917,11 +890,12 @@ fn on_palette_pick(kind: PaletteItemKind) {
                     state.last_header_key.clear();
                     state.last_sidebar_key.clear();
                     state.sync_active_header();
+                    if state.devtools_open {
+                        state.refresh_devtools_snapshot();
+                    }
                 }
             }
-            PaletteItemKind::SwitchWorkspace(ws_id) => {
-                state.switch_workspace(&ws_id);
-            }
+            PaletteItemKind::SwitchWorkspace(_) => {}
             PaletteItemKind::OpenUrl(url) => {
                 if let Some(view) = state.active_view() {
                     let c = WebKitApi::cstring(&url);
@@ -949,20 +923,6 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
             return;
         };
         match action {
-            "split" => state.toggle_split_view(Some(tab_id)),
-            "pin_essential" => {
-                if let Some(tab) = state.tabs.iter().find(|t| t.id == tab_id) {
-                    let (url, title) = state.tab_url_and_title(tab.view);
-                    let pinned = state.workspaces.toggle_essential(&title, &url);
-                    let _ = save_workspace_store(&state.data_dir, &state.workspaces);
-                    state.sync_sidebar_essentials_ui();
-                    let msg = match pinned {
-                        true => "✓ Pinned to Essentials",
-                        false => "Removed from Essentials",
-                    };
-                    update_download_pill(&state.api, &state.chrome, Some(msg));
-                }
-            }
             "mute" => state.toggle_tab_mute(tab_id),
             "sleep" => state.toggle_tab_sleep(tab_id),
             "duplicate" => state.duplicate_tab_by_id(tab_id),
@@ -973,23 +933,6 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
                     if copy_text_to_clipboard(&state.api, &clean) {
                         update_download_pill(&state.api, &state.chrome, Some("✓ Clean link copied"));
                     }
-                }
-            }
-            "move_next_ws" => {
-                if state.workspaces.workspaces.len() > 1
-                    && let Some(tab) = state.tabs.iter_mut().find(|t| t.id == tab_id)
-                {
-                    let cur_pos = state
-                        .workspaces
-                        .workspaces
-                        .iter()
-                        .position(|w| w.id == tab.workspace_id)
-                        .unwrap_or(0);
-                    let next_ws = &state.workspaces.workspaces
-                        [(cur_pos + 1) % state.workspaces.workspaces.len()];
-                    tab.workspace_id = next_ws.id.clone();
-                    state.last_sidebar_key.clear();
-                    state.sync_sidebar_tabs_ui();
                 }
             }
             "container_work" | "container_dev" | "container_personal" | "container_banking"
@@ -1007,7 +950,7 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
                 let ids_to_close: Vec<String> = state
                     .tabs
                     .iter()
-                    .filter(|t| t.id != tab_id && t.workspace_id == state.workspaces.active_workspace_id)
+                    .filter(|t| t.id != tab_id)
                     .map(|t| t.id.clone())
                     .collect();
                 for cid in ids_to_close {
@@ -1044,6 +987,21 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
 }
 
 fn drop_noop_rpc(_resp: RpcResponse) {}
+
+extern "C" fn on_view_favicon_changed(_view: *mut c_void, _pspec: *mut c_void, _user: *mut c_void) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if state.gui {
+            state.last_sidebar_key.clear();
+            state.sync_sidebar_tabs_ui();
+        }
+    });
+}
 
 extern "C" fn on_view_audio_changed(_view: *mut c_void, _pspec: *mut c_void, _user: *mut c_void) {
     ENGINE.with(|cell| {
@@ -1431,6 +1389,12 @@ fn on_chrome_url_submit(raw: &str) {
             || raw_target == ZBROWSER_SETTINGS_PAGE_URI
         {
             state.load_internal_page_on_active(&raw_target);
+            if let Some(view) = state.active_view()
+                && let Some(grab) = state.api.gtk_widget_grab_focus
+            {
+                unsafe { grab(view) };
+            }
+            state.schedule_sidebar_auto_hide();
             return;
         }
         let opts = state.navigation_privacy_options();
@@ -1445,6 +1409,7 @@ fn on_chrome_url_submit(raw: &str) {
                 grab(view);
             }
         }
+        state.schedule_sidebar_auto_hide();
     });
 }
 
@@ -1484,6 +1449,9 @@ extern "C" fn on_notebook_switch_page(
             state.active_idx = idx;
             state.last_header_key.clear();
             state.sync_active_header();
+            if state.devtools_open {
+                state.refresh_devtools_snapshot();
+            }
             if let Some(view) = state.active_view()
                 && let Some(get_prog) = state.api.webkit_web_view_get_estimated_load_progress
             {
@@ -1522,12 +1490,7 @@ extern "C" fn on_window_key_press(
         (true, false, true, 0x0073 | 0x0053) => Some("screenshot_visible"),
         (true, false, true, 0x0065 | 0x0045) => Some("shield_popover"),
         (true, false, false, 0x006d | 0x004d) => Some("mute_tab"),
-        (true, true, false, 0x0073 | 0x0053) => Some("split_toggle"),
         (true, true, false, 0x0063 | 0x0043) => Some("compact_toggle"),
-        (true, true, false, 0x0031) => Some("ws_1"),
-        (true, true, false, 0x0032) => Some("ws_2"),
-        (true, true, false, 0x0033) => Some("ws_3"),
-        (true, true, false, 0x0034) => Some("ws_4"),
         (true, false, false, 0x002c) => Some("open_settings"),
         (true, false, false, 0x0062 | 0x0042) => Some("toggle_sidebar"),
         (true, false, false, 0x0066 | 0x0046) => Some("find_open"),
@@ -1558,13 +1521,13 @@ extern "C" fn on_window_key_press(
         }
         match act {
             "focus_url" => {
-                focus_url_bar(&state.api, &state.chrome);
+                state.reveal_sidebar_and_focus_url();
                 handled = true;
             }
             "new_tab" => {
                 state.create_tab(None, false);
                 state.load_start_page_on_active();
-                focus_url_bar(&state.api, &state.chrome);
+                state.reveal_sidebar_and_focus_url();
                 handled = true;
             }
             "reopen_closed_tab" => {
@@ -1640,10 +1603,6 @@ extern "C" fn on_window_key_press(
                 state.toggle_reader_mode_active();
                 handled = true;
             }
-            "split_toggle" => {
-                state.toggle_split_view(None);
-                handled = true;
-            }
             "compact_toggle" => {
                 state.set_compact_mode(!state.compact_mode, true);
                 handled = true;
@@ -1670,13 +1629,6 @@ extern "C" fn on_window_key_press(
                 }
                 handled = true;
             }
-            "ws_1" | "ws_2" | "ws_3" | "ws_4" => {
-                let idx = (act.as_bytes()[3] - b'1') as usize;
-                if let Some(ws_id) = state.workspaces.workspaces.get(idx).map(|w| w.id.clone()) {
-                    state.switch_workspace(&ws_id);
-                }
-                handled = true;
-            }
             "devtools" => {
                 state.toggle_devtools(None);
                 handled = true;
@@ -1694,8 +1646,7 @@ extern "C" fn on_window_key_press(
                 handled = true;
             }
             "toggle_sidebar" => {
-                toggle_sidebar(&state.api, &state.chrome);
-                state.sync_tab_bar_visibility();
+                state.toggle_sidebar_pin();
                 handled = true;
             }
             "find_open" => {
@@ -1712,9 +1663,6 @@ extern "C" fn on_window_key_press(
                 } else if is_glance_bar_visible(&state.api, &state.chrome) {
                     state.close_glance_preview();
                     handled = true;
-                } else if is_sidebar_ws_add_bar_visible(&state.api, &state.chrome) {
-                    hide_sidebar_ws_add_bar(&state.api, &state.chrome);
-                    handled = true;
                 } else if is_sidebar_bm_folder_bar_visible(&state.api, &state.chrome) {
                     state.sidebar_bm_renaming_cat = None;
                     hide_sidebar_bm_folder_bar(&state.api, &state.chrome);
@@ -1725,6 +1673,17 @@ extern "C" fn on_window_key_press(
                 } else if is_vault_bar_visible(&state.api, &state.chrome) {
                     state.pending_vault_login = None;
                     hide_vault_prompt(&state.api, &state.chrome);
+                    handled = true;
+                } else if !state.sidebar_pinned
+                    && is_sidebar_visible(&state.api, &state.chrome)
+                    && state.sidebar_has_focused_entry()
+                {
+                    if let Some(view) = state.active_view()
+                        && let Some(grab) = state.api.gtk_widget_grab_focus
+                    {
+                        unsafe { grab(view) };
+                    }
+                    set_sidebar_visible(&state.api, &state.chrome, false);
                     handled = true;
                 } else if let (Some(view), Some(stop_fn)) =
                     (state.active_view(), state.api.webkit_web_view_stop_loading)
@@ -1937,6 +1896,9 @@ extern "C" fn on_view_load_overlay_sync(
         }
         if state.active_view() == Some(view) {
             state.sync_shield_badge_ui();
+            if state.devtools_open {
+                state.refresh_devtools_snapshot();
+            }
         }
         if state.standalone && state.save_history && !state.private_mode {
             let isolated_tab = state
@@ -2465,6 +2427,357 @@ fn is_trusted_internal_uri(uri: &str) -> bool {
         || trimmed.starts_with(ZBROWSER_BOOKMARKS_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_SETTINGS_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_READER_PAGE_URI)
+        || trimmed.starts_with(ZBROWSER_DEVTOOLS_PAGE_URI)
+}
+
+/// Pushes a JS snippet directly to the trusted `zenko://devtools` view (no `bridge.js` guard).
+fn push_js_to_devtools_view(api: WebKitApi, dt_view: *mut c_void, body: &str) {
+    if dt_view.is_null() {
+        return;
+    }
+    let c_body = WebKitApi::cstring(body);
+    let ctx = Box::new(api);
+    unsafe {
+        (api.webkit_web_view_call_async_javascript_function)(
+            dt_view,
+            c_body.as_ptr(),
+            -1,
+            ptr::null_mut(),
+            ptr::null(),
+            ptr::null(),
+            ptr::null_mut(),
+            on_overlay_reinject_done,
+            Box::into_raw(ctx) as *mut c_void,
+        );
+    }
+}
+
+enum DevToolsProbeKind {
+    Snapshot,
+    InspectNode,
+    ElementPicker,
+    ConsoleEval(String),
+    RefreshAfterMutate,
+    InspectAfterStyle(String),
+}
+
+struct DevToolsProbeCtx {
+    api: WebKitApi,
+    kind: DevToolsProbeKind,
+}
+
+fn run_devtools_probe_async(
+    api: WebKitApi,
+    target_view: *mut c_void,
+    body_js: &str,
+    kind: DevToolsProbeKind,
+) {
+    if target_view.is_null() {
+        return;
+    }
+    let c_body = WebKitApi::cstring(body_js);
+    let ctx = Box::new(DevToolsProbeCtx { api, kind });
+    unsafe {
+        (api.webkit_web_view_call_async_javascript_function)(
+            target_view,
+            c_body.as_ptr(),
+            -1,
+            ptr::null_mut(),
+            ptr::null(),
+            ptr::null(),
+            ptr::null_mut(),
+            on_devtools_probe_done,
+            Box::into_raw(ctx) as *mut c_void,
+        );
+    }
+}
+
+extern "C" fn on_devtools_probe_done(
+    source_obj: *mut c_void,
+    res: *mut c_void,
+    user_data: *mut c_void,
+) {
+    let ctx = unsafe { Box::from_raw(user_data as *mut DevToolsProbeCtx) };
+    let mut err: *mut GError = ptr::null_mut();
+    let jsc_val = unsafe {
+        (ctx.api.webkit_web_view_call_async_javascript_function_finish)(source_obj, res, &mut err)
+    };
+    let err_msg = if !err.is_null() {
+        Some(unsafe { ctx.api.take_gerror(err) })
+    } else {
+        None
+    };
+    let raw_json: Option<String> = if !jsc_val.is_null() {
+        let out = unsafe {
+            if (ctx.api.jsc_value_is_undefined)(jsc_val) != 0 {
+                None
+            } else {
+                let p = (ctx.api.jsc_value_to_json)(jsc_val, 0);
+                if p.is_null() {
+                    None
+                } else {
+                    let s = WebKitApi::cstr_to_string(p);
+                    (ctx.api.g_free)(p as *mut c_void);
+                    Some(s)
+                }
+            }
+        };
+        unsafe { (ctx.api.g_object_unref)(jsc_val) };
+        out
+    } else {
+        None
+    };
+
+    ENGINE.with(|cell| {
+        let Ok(borrow) = cell.try_borrow() else {
+            return;
+        };
+        let Some(state) = borrow.as_ref() else {
+            return;
+        };
+        if !state.devtools_open || state.devtools_view.is_null() {
+            return;
+        }
+        match ctx.kind {
+            DevToolsProbeKind::Snapshot => {
+                let snap_val: Value = raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or(Value::Null);
+                let safe = safe_json_for_script(&snap_val);
+                let js = format!(
+                    "window.__zenkoDevtoolsSync && window.__zenkoDevtoolsSync({safe}, {});",
+                    state.shield_blocked_count
+                );
+                push_js_to_devtools_view(state.api, state.devtools_view, &js);
+            }
+            DevToolsProbeKind::InspectNode => {
+                let det_val: Value = raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or(Value::Null);
+                let safe = safe_json_for_script(&det_val);
+                let js = format!(
+                    "window.__zenkoDevtoolsNode && window.__zenkoDevtoolsNode({safe});"
+                );
+                push_js_to_devtools_view(state.api, state.devtools_view, &js);
+            }
+            DevToolsProbeKind::ElementPicker => {
+                let picked_path: Option<String> = raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .and_then(|v| v.as_str().map(String::from));
+                match picked_path {
+                    Some(path) if !path.is_empty() => {
+                        if let Some(av) = state.active_view() {
+                            let body = format!("return ({});", build_inspect_node_js(&path));
+                            run_devtools_probe_async(
+                                state.api,
+                                av,
+                                &body,
+                                DevToolsProbeKind::InspectNode,
+                            );
+                        }
+                    }
+                    _ => {
+                        push_js_to_devtools_view(
+                            state.api,
+                            state.devtools_view,
+                            "window.__zenkoDevtoolsNode && window.__zenkoDevtoolsNode(null);",
+                        );
+                    }
+                }
+            }
+            DevToolsProbeKind::ConsoleEval(expr) => {
+                let parsed: Option<Value> = raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok());
+                let (ok, text) = match (err_msg, parsed) {
+                    (Some(em), _) => (false, em),
+                    (None, Some(v)) => (
+                        v.get("ok").and_then(Value::as_bool).unwrap_or(true),
+                        v.get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or("undefined")
+                            .to_string(),
+                    ),
+                    (None, None) => (true, "undefined".to_string()),
+                };
+                let e_js = safe_json_for_script(&json!(expr));
+                let t_js = safe_json_for_script(&json!(text));
+                let is_err = !ok;
+                let js = format!(
+                    "window.__zenkoDevtoolsEvalResult && window.__zenkoDevtoolsEvalResult({e_js}, {t_js}, {is_err});"
+                );
+                push_js_to_devtools_view(state.api, state.devtools_view, &js);
+            }
+            DevToolsProbeKind::RefreshAfterMutate => {
+                state.refresh_devtools_snapshot();
+            }
+            DevToolsProbeKind::InspectAfterStyle(path) => {
+                if let Some(av) = state.active_view() {
+                    let body = format!("return ({});", build_inspect_node_js(&path));
+                    run_devtools_probe_async(state.api, av, &body, DevToolsProbeKind::InspectNode);
+                }
+            }
+        }
+    });
+}
+
+/// Dedicated script message handler bound ONLY to `devtools_ucm` (`zenko://devtools`), ensuring
+/// untrusted web pages can never invoke DevTools inspection or eval operations.
+extern "C" fn on_devtools_script_message(
+    _ucm: *mut c_void,
+    js_result: *mut c_void,
+    _user_data: *mut c_void,
+) {
+    if js_result.is_null() {
+        return;
+    }
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if !state.gui || state.devtools_view.is_null() {
+            return;
+        }
+        let Some(get_val) = state.api.webkit_javascript_result_get_js_value else {
+            return;
+        };
+        let parsed: Option<Value> = unsafe {
+            let jsc_val = get_val(js_result);
+            if jsc_val.is_null() || (state.api.jsc_value_is_undefined)(jsc_val) != 0 {
+                None
+            } else {
+                let raw_ptr = (state.api.jsc_value_to_json)(jsc_val, 0);
+                if raw_ptr.is_null() {
+                    None
+                } else {
+                    let s = WebKitApi::cstr_to_string(raw_ptr);
+                    (state.api.g_free)(raw_ptr as *mut c_void);
+                    serde_json::from_str::<Value>(&s).ok()
+                }
+            }
+        };
+        let Some(obj) = parsed.as_ref().and_then(Value::as_object) else {
+            return;
+        };
+        let op = obj.get("op").and_then(Value::as_str).unwrap_or("").trim();
+
+        match op {
+            "devtools_refresh" => state.refresh_devtools_snapshot(),
+            "devtools_inspect_node" => {
+                let path = obj.get("path").and_then(Value::as_str).unwrap_or("r");
+                if let Some(av) = state.active_view() {
+                    let body = format!("return ({});", build_inspect_node_js(path));
+                    run_devtools_probe_async(state.api, av, &body, DevToolsProbeKind::InspectNode);
+                }
+            }
+            "devtools_highlight" => {
+                let path = obj.get("path").and_then(Value::as_str);
+                if let Some(av) = state.active_view() {
+                    let body = format!(
+                        "return ({});",
+                        build_highlight_node_js(path, &state.theme.accent)
+                    );
+                    push_js_to_devtools_view(state.api, av, &body);
+                }
+            }
+            "devtools_set_style" => {
+                let path = obj
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("r")
+                    .to_string();
+                let style = obj.get("style").and_then(Value::as_str).unwrap_or("");
+                if let Some(av) = state.active_view() {
+                    let body = format!("return ({});", build_set_node_style_js(&path, style));
+                    run_devtools_probe_async(
+                        state.api,
+                        av,
+                        &body,
+                        DevToolsProbeKind::InspectAfterStyle(path),
+                    );
+                }
+            }
+            "devtools_pick_start" => {
+                if let Some(av) = state.active_view() {
+                    let body = build_element_picker_promise_js(&state.theme.accent);
+                    run_devtools_probe_async(
+                        state.api,
+                        av,
+                        &body,
+                        DevToolsProbeKind::ElementPicker,
+                    );
+                }
+            }
+            "devtools_eval" => {
+                let expr = obj.get("expr").and_then(Value::as_str).unwrap_or("").trim();
+                if !expr.is_empty()
+                    && let Some(av) = state.active_view()
+                {
+                    let expr_json = serde_json::to_string(expr).unwrap_or_else(|_| "\"\"".into());
+                    let body = format!(
+                        r#"try {{
+  var __v = (0, eval)({expr_json});
+  var __out;
+  if (__v === undefined) __out = 'undefined';
+  else if (__v === null) __out = 'null';
+  else if (typeof __v === 'string') __out = __v;
+  else {{ try {{ __out = JSON.stringify(__v, null, 2); }} catch (_) {{ __out = String(__v); }} }}
+  return {{ ok: true, text: String(__out).slice(0, 4000) }};
+}} catch (e) {{
+  return {{ ok: false, text: String((e && e.stack) || e) }};
+}}"#
+                    );
+                    run_devtools_probe_async(
+                        state.api,
+                        av,
+                        &body,
+                        DevToolsProbeKind::ConsoleEval(expr.to_string()),
+                    );
+                }
+            }
+            "devtools_storage_delete" => {
+                let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("");
+                let key = obj.get("key").and_then(Value::as_str).unwrap_or("");
+                if !key.is_empty()
+                    && let Some(av) = state.active_view()
+                {
+                    let k_json = serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into());
+                    let body = match kind {
+                        "local" => format!("try {{ localStorage.removeItem({k_json}); }} catch(_) {{}} return true;"),
+                        "session" => format!("try {{ sessionStorage.removeItem({k_json}); }} catch(_) {{}} return true;"),
+                        "cookies" => format!(
+                            "try {{ document.cookie = {k_json} + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/'; }} catch(_) {{}} return true;"
+                        ),
+                        _ => String::new(),
+                    };
+                    if !body.is_empty() {
+                        run_devtools_probe_async(
+                            state.api,
+                            av,
+                            &body,
+                            DevToolsProbeKind::RefreshAfterMutate,
+                        );
+                    }
+                }
+            }
+            "devtools_dock_flip" => {
+                state.flip_devtools_dock();
+            }
+            "devtools_native_webkit" => {
+                state.open_native_webkit_inspector();
+            }
+            "devtools_close" => {
+                state.toggle_devtools(Some(false));
+            }
+            _ => {}
+        }
+    });
 }
 
 extern "C" fn on_shield_script_message(
@@ -3279,7 +3592,8 @@ fn create_container_window(
                 ChromeExtraCallbacks {
                     on_palette_change: on_palette_query_change,
                     on_palette_submit,
-                    on_ws_create_submit,
+                    on_sidebar_hover_enter,
+                    on_sidebar_hover_leave,
                 },
             )
         } else {
@@ -3512,9 +3826,13 @@ impl EngineState {
             &self.icon_pack,
             self.active_bookmarked,
             self.sidebar_bookmarks_open,
+            self.sidebar_pinned,
         );
         unsafe {
             apply_scrollbar_user_stylesheet(&self.api, self.user_content, &theme);
+            if !self.devtools_ucm.is_null() {
+                apply_scrollbar_user_stylesheet(&self.api, self.devtools_ucm, &theme);
+            }
         }
         let scheme = match theme.mode.trim().eq_ignore_ascii_case("light") {
             true => "light",
@@ -3563,7 +3881,13 @@ impl EngineState {
                 }
             }
         }
+        if !self.devtools_view.is_null() {
+            apply_webview_background(&self.api, self.devtools_view, &theme);
+            push_js_to_devtools_view(self.api, self.devtools_view, &css_expr);
+        }
         self.theme = theme;
+        self.last_sidebar_key.clear();
+        self.sync_sidebar_tabs_ui();
     }
 
     fn refresh_autocomplete(&self) {
@@ -3662,11 +3986,6 @@ impl EngineState {
     fn close_tab_at_index(&mut self, idx: usize) {
         if idx >= self.tabs.len() {
             return;
-        }
-        // If the tab being closed is currently docked in Split View, restore it first.
-        let closing_id = self.tabs[idx].id.clone();
-        if self.split_tab_id.as_deref() == Some(closing_id.as_str()) {
-            self.close_split_view();
         }
         // Brave-style Forgetful Browsing: purge cookies & web storage when last tab for domain closes.
         let (closing_url, _) = self.tab_url_and_title(self.tabs[idx].view);
@@ -3903,11 +4222,77 @@ impl EngineState {
         }
     }
 
+    fn cancel_sidebar_hover_hide_timer(&mut self) {
+        if self.sidebar_hover_hide_timer != 0 {
+            unsafe { (self.api.g_source_remove)(self.sidebar_hover_hide_timer) };
+            self.sidebar_hover_hide_timer = 0;
+        }
+    }
+
+    fn sidebar_has_focused_entry(&self) -> bool {
+        let Some(has_focus) = self.api.gtk_widget_has_focus else {
+            return false;
+        };
+        [
+            self.chrome.url_entry,
+            self.chrome.sidebar_bm_search,
+            self.chrome.sidebar_bm_folder_entry,
+        ]
+        .into_iter()
+        .any(|w| !w.is_null() && unsafe { has_focus(w) != 0 })
+    }
+
+    fn schedule_sidebar_auto_hide(&mut self) {
+        if !self.gui || self.sidebar_pinned || self.sidebar_hovered {
+            return;
+        }
+        self.cancel_sidebar_hover_hide_timer();
+        let sid = unsafe {
+            (self.api.g_timeout_add_full)(
+                G_PRIORITY_DEFAULT,
+                ZBROWSER_SIDEBAR_HOVER_HIDE_MS,
+                on_sidebar_hover_hide_timeout,
+                ptr::null_mut(),
+                None,
+            )
+        };
+        self.sidebar_hover_hide_timer = sid;
+    }
+
+    fn reveal_sidebar_and_focus_url(&mut self) {
+        if !self.gui {
+            return;
+        }
+        self.cancel_sidebar_hover_hide_timer();
+        set_sidebar_visible(&self.api, &self.chrome, true);
+        focus_url_bar(&self.api, &self.chrome);
+    }
+
+    fn toggle_sidebar_pin(&mut self) {
+        if !self.gui {
+            return;
+        }
+        self.cancel_sidebar_hover_hide_timer();
+        self.sidebar_pinned = !self.sidebar_pinned;
+        set_sidebar_visible(&self.api, &self.chrome, self.sidebar_pinned);
+        apply_chrome_icons(
+            &self.api,
+            &self.chrome,
+            &self.theme,
+            &self.icon_pack,
+            self.active_bookmarked,
+            self.sidebar_bookmarks_open,
+            self.sidebar_pinned,
+        );
+        self.sync_tab_bar_visibility();
+    }
+
     fn set_sidebar_bookmarks_open(&mut self, open: bool) {
         if !self.gui {
             return;
         }
         if open && !is_sidebar_visible(&self.api, &self.chrome) {
+            self.cancel_sidebar_hover_hide_timer();
             set_sidebar_visible(&self.api, &self.chrome, true);
         }
         self.sidebar_bookmarks_open = open;
@@ -3922,6 +4307,7 @@ impl EngineState {
             &self.icon_pack,
             self.active_bookmarked,
             open,
+            self.sidebar_pinned,
         );
         if open {
             self.sync_sidebar_bookmarks_tree_ui();
@@ -3969,16 +4355,17 @@ impl EngineState {
         if !self.gui || self.chrome.sidebar_tabs_box.is_null() {
             return;
         }
-        let active_ws = self.workspaces.active_workspace_id.clone();
         let mut items: Vec<SidebarTabRenderItem> = Vec::with_capacity(self.tabs.len());
-        let mut key = format!("{}|{}|", self.active_idx, active_ws);
+        let mut key = format!("{}|{}|", self.active_idx, self.icon_pack);
         for (idx, tab) in self.tabs.iter().enumerate() {
-            if tab.workspace_id != active_ws && idx != self.active_idx {
-                continue;
-            }
             let (raw_url, title) = self.tab_url_and_title(tab.view);
             let url = tab.sleeping_url.clone().unwrap_or(raw_url);
             let clean = make_clean_tab_title(&title, &url);
+            let favicon_surface = self
+                .api
+                .webkit_web_view_get_favicon
+                .map(|f| unsafe { f(tab.view) })
+                .unwrap_or(ptr::null_mut());
             let is_playing_audio = self
                 .api
                 .webkit_web_view_is_playing_audio
@@ -3990,6 +4377,8 @@ impl EngineState {
             key.push_str(&clean);
             key.push(':');
             key.push_str(&tab.container_id);
+            key.push(':');
+            key.push_str(&(favicon_surface as usize).to_string());
             key.push(if is_sleeping { 'S' } else { 'A' });
             key.push(if is_playing_audio { 'P' } else { 'Q' });
             key.push(if tab.muted { 'M' } else { 'U' });
@@ -3998,6 +4387,7 @@ impl EngineState {
                 id: tab.id.clone(),
                 title,
                 url,
+                favicon_surface,
                 is_active: idx == self.active_idx,
                 is_sleeping,
                 is_playing_audio,
@@ -4013,39 +4403,14 @@ impl EngineState {
             &self.api,
             &self.chrome,
             &items,
+            &self.theme,
+            &self.icon_pack,
             SidebarTabCallbacks {
                 on_select_tab: on_sidebar_select_tab,
                 on_close_tab: on_sidebar_close_tab,
                 on_toggle_mute_tab: on_sidebar_toggle_mute_tab,
                 on_context_action: on_sidebar_tab_context_action,
             },
-        );
-    }
-
-    fn sync_sidebar_essentials_ui(&self) {
-        if !self.gui {
-            return;
-        }
-        sync_sidebar_essentials(
-            &self.api,
-            &self.chrome,
-            &self.workspaces.essentials,
-            on_chrome_url_submit,
-            on_chrome_nav_action,
-        );
-    }
-
-    fn sync_sidebar_workspaces_ui(&self) {
-        if !self.gui {
-            return;
-        }
-        sync_sidebar_workspaces(
-            &self.api,
-            &self.chrome,
-            &self.workspaces.workspaces,
-            &self.workspaces.active_workspace_id,
-            on_sidebar_select_ws,
-            on_chrome_nav_action,
         );
     }
 
@@ -4183,14 +4548,14 @@ impl EngineState {
         for (idx, tab) in self.tabs.iter().enumerate() {
             let (raw_u, title) = self.tab_url_and_title(tab.view);
             let url = tab.sleeping_url.clone().unwrap_or(raw_u);
-            let ws_name = self
-                .workspaces
-                .workspaces
-                .iter()
-                .find(|w| w.id == tab.workspace_id)
-                .map(|w| w.name.clone())
-                .unwrap_or_else(|| "Space".into());
-            snaps.push((tab.id.clone(), title, url, ws_name, idx == self.active_idx));
+            let container_label = find_container_preset(&tab.container_id).label.to_string();
+            snaps.push((
+                tab.id.clone(),
+                title,
+                url,
+                container_label,
+                idx == self.active_idx,
+            ));
         }
         let borrowed: Vec<OpenTabSnapshot<'_>> = snaps
             .iter()
@@ -4202,13 +4567,7 @@ impl EngineState {
                 is_active: *active,
             })
             .collect();
-        let items = rank_palette_items(
-            query,
-            &borrowed,
-            &self.workspaces.workspaces,
-            &self.data_dir,
-            9,
-        );
+        let items = rank_palette_items(query, &borrowed, &[], &self.data_dir, 9);
         sync_palette_results(&self.api, &self.chrome, &items, on_palette_pick);
         self.palette_items = items;
     }
@@ -4285,50 +4644,6 @@ impl EngineState {
         }
     }
 
-    fn toggle_active_essential(&mut self) {
-        let Some(view) = self.active_view() else {
-            return;
-        };
-        let (url, title) = self.tab_url_and_title(view);
-        let pinned = self.workspaces.toggle_essential(&title, &url);
-        let _ = save_workspace_store(&self.data_dir, &self.workspaces);
-        self.sync_sidebar_essentials_ui();
-        let msg = match pinned {
-            true => "✓ Pinned to Essentials",
-            false => "Removed from Essentials",
-        };
-        update_download_pill(&self.api, &self.chrome, Some(msg));
-    }
-
-    fn switch_workspace(&mut self, ws_id: &str) {
-        if !self.workspaces.workspaces.iter().any(|w| w.id == ws_id) {
-            return;
-        }
-        self.workspaces.active_workspace_id = ws_id.to_string();
-        let _ = save_workspace_store(&self.data_dir, &self.workspaces);
-        if let Some(idx) = self.tabs.iter().position(|t| t.workspace_id == ws_id) {
-            self.active_idx = idx;
-            unsafe {
-                (self.api.gtk_notebook_set_current_page)(self.notebook, idx as c_int);
-            }
-            self.wake_tab_if_sleeping(idx);
-        } else {
-            let def_container = self
-                .workspaces
-                .active_workspace()
-                .map(|w| w.default_container.clone())
-                .unwrap_or_else(|| "default".to_string());
-            self.create_tab_in_container(None, &def_container);
-            if self.gui {
-                self.load_start_page_on_active();
-            }
-        }
-        self.last_header_key.clear();
-        self.last_sidebar_key.clear();
-        self.sync_sidebar_workspaces_ui();
-        self.sync_active_header();
-    }
-
     fn ensure_container_runtime(
         &mut self,
         container_id: &str,
@@ -4346,8 +4661,10 @@ impl EngineState {
             .join(preset.id);
         let data_dir = base.join("webkit_data");
         let cache_dir = base.join("webkit_cache");
+        let fav_dir = base.join("webkit_favicons");
         let _ = std::fs::create_dir_all(&data_dir);
         let _ = std::fs::create_dir_all(&cache_dir);
+        let _ = std::fs::create_dir_all(&fav_dir);
         let cookies_path = data_dir.join("cookies.sqlite");
         let k_data = WebKitApi::cstring("base-data-directory");
         let k_cache = WebKitApi::cstring("base-cache-directory");
@@ -4396,6 +4713,10 @@ impl EngineState {
                 return None;
             }
             (self.api.webkit_web_context_set_cache_model)(ctx, WEBKIT_CACHE_MODEL_WEB_BROWSER);
+            if let Some(set_fav) = self.api.webkit_web_context_set_favicon_database_directory {
+                let c_fav = WebKitApi::cstring(&fav_dir.to_string_lossy());
+                set_fav(ctx, c_fav.as_ptr());
+            }
             let sig_dl = WebKitApi::cstring("download-started");
             (self.api.g_signal_connect_data)(
                 ctx,
@@ -4532,159 +4853,6 @@ impl EngineState {
             }
         }
         self.glance_url.clear();
-    }
-
-    fn close_split_view(&mut self) {
-        let Some(split_id) = self.split_tab_id.take() else {
-            return;
-        };
-        if let Some(tab) = self.tabs.iter().find(|t| t.id == split_id)
-            && !self.chrome.split_view_host.is_null()
-            && !tab.slot_box.is_null()
-            && let (Some(g_ref), Some(rem), Some(pack)) = (
-                self.api.g_object_ref,
-                self.api.gtk_container_remove,
-                self.api.gtk_box_pack_start,
-            )
-        {
-            unsafe {
-                let _ = g_ref(tab.view);
-                rem(self.chrome.split_view_host, tab.view);
-                pack(tab.slot_box, tab.view, 1, 1, 0);
-                (self.api.g_object_unref)(tab.view);
-                (self.api.gtk_widget_show)(tab.view);
-            }
-        }
-        if !self.chrome.split_pane_box.is_null()
-            && let Some(hide_fn) = self.api.gtk_widget_hide
-        {
-            unsafe { hide_fn(self.chrome.split_pane_box) };
-        }
-    }
-
-    fn toggle_split_view(&mut self, target_tab_id: Option<&str>) {
-        if !self.gui
-            || self.chrome.viewport_paned.is_null()
-            || self.chrome.split_pane_box.is_null()
-            || self.chrome.split_view_host.is_null()
-        {
-            return;
-        }
-        if target_tab_id.is_none() && self.split_tab_id.is_some() {
-            self.close_split_view();
-            return;
-        }
-        if self.split_tab_id.is_some() {
-            self.close_split_view();
-        }
-        let active_id = self
-            .tabs
-            .get(self.active_idx)
-            .map(|t| t.id.clone())
-            .unwrap_or_default();
-
-        let secondary_idx = match target_tab_id {
-            Some(tid) if tid != active_id => self.tabs.iter().position(|t| t.id == tid),
-            _ => self
-                .tabs
-                .iter()
-                .enumerate()
-                .find(|(i, t)| *i != self.active_idx && t.workspace_id == self.workspaces.active_workspace_id)
-                .map(|(i, _)| i)
-                .or_else(|| {
-                    let prev_active = self.active_idx;
-                    let created = self.create_tab(None, false);
-                    self.load_start_page_on_active();
-                    self.active_idx = prev_active.min(self.tabs.len().saturating_sub(1));
-                    unsafe {
-                        (self.api.gtk_notebook_set_current_page)(
-                            self.notebook,
-                            self.active_idx as c_int,
-                        );
-                    }
-                    Some(created)
-                }),
-        };
-        let Some(sidx) = secondary_idx else {
-            return;
-        };
-        if sidx == self.active_idx {
-            return;
-        }
-        self.wake_tab_if_sleeping(sidx);
-        let tab_id = self.tabs[sidx].id.clone();
-        let view = self.tabs[sidx].view;
-        let slot = self.tabs[sidx].slot_box;
-        if slot.is_null() {
-            return;
-        }
-        let (Some(g_ref), Some(rem), Some(pack)) = (
-            self.api.g_object_ref,
-            self.api.gtk_container_remove,
-            self.api.gtk_box_pack_start,
-        ) else {
-            return;
-        };
-        let (url, title) = self.tab_url_and_title(view);
-        let clean = make_clean_tab_title(&title, &url);
-        unsafe {
-            let _ = g_ref(view);
-            rem(slot, view);
-            pack(self.chrome.split_view_host, view, 1, 1, 0);
-            (self.api.g_object_unref)(view);
-            (self.api.gtk_widget_show)(view);
-            if !self.chrome.split_header_label.is_null()
-                && let Some(set_txt) = self.api.gtk_label_set_text
-            {
-                let c = WebKitApi::cstring(&format!("Split · {clean}"));
-                set_txt(self.chrome.split_header_label, c.as_ptr());
-            }
-            (self.api.gtk_widget_show)(self.chrome.split_pane_box);
-            if let Some(set_pos) = self.api.gtk_paned_set_position {
-                let half = match self.split_vertical {
-                    true => (self.viewport_height / 2).max(220),
-                    false => (self.viewport_width / 2).max(320),
-                };
-                set_pos(self.chrome.viewport_paned, half);
-            }
-        }
-        self.split_tab_id = Some(tab_id);
-        self.sync_active_header();
-    }
-
-    fn flip_split_orientation(&mut self) {
-        if self.chrome.viewport_paned.is_null() {
-            return;
-        }
-        self.split_vertical = !self.split_vertical;
-        if let Some(set_ori) = self.api.gtk_orientable_set_orientation {
-            let ori = match self.split_vertical {
-                true => GTK_ORIENTATION_VERTICAL,
-                false => GTK_ORIENTATION_HORIZONTAL,
-            };
-            unsafe { set_ori(self.chrome.viewport_paned, ori) };
-        }
-    }
-
-    fn swap_split_tabs(&mut self) {
-        let Some(prev_split_id) = self.split_tab_id.clone() else {
-            return;
-        };
-        let prev_active_id = self
-            .tabs
-            .get(self.active_idx)
-            .map(|t| t.id.clone())
-            .unwrap_or_default();
-        self.close_split_view();
-        if let Some(new_active_idx) = self.tabs.iter().position(|t| t.id == prev_split_id) {
-            self.active_idx = new_active_idx;
-            unsafe {
-                (self.api.gtk_notebook_set_current_page)(self.notebook, new_active_idx as c_int);
-            }
-        }
-        if !prev_active_id.is_empty() && prev_active_id != prev_split_id {
-            self.toggle_split_view(Some(&prev_active_id));
-        }
     }
 
     fn set_compact_mode(&mut self, enabled: bool, persist: bool) {
@@ -4890,27 +5058,224 @@ impl EngineState {
         }
     }
 
-    fn toggle_devtools(&mut self, desired: Option<bool>) -> bool {
-        let Some(view) = self.active_view() else {
-            return self.devtools_open;
+    fn ensure_devtools_view(&mut self) -> bool {
+        if !self.devtools_view.is_null() {
+            return true;
+        }
+        if !self.gui || self.chrome.devtools_pane_box.is_null() {
+            return false;
+        }
+        unsafe {
+            let dt_ucm = (self.api.webkit_user_content_manager_new)();
+            if dt_ucm.is_null() {
+                return false;
+            }
+            apply_scrollbar_user_stylesheet(&self.api, dt_ucm, &self.theme);
+            if let Some(reg_fn) = self.api.webkit_user_content_manager_register_script_message_handler
+            {
+                let int_name = WebKitApi::cstring(ZBROWSER_INTERNAL_MSG_HANDLER);
+                if reg_fn(dt_ucm, int_name.as_ptr()) != 0 {
+                    let sig = WebKitApi::cstring(&format!(
+                        "script-message-received::{ZBROWSER_INTERNAL_MSG_HANDLER}"
+                    ));
+                    (self.api.g_signal_connect_data)(
+                        dt_ucm,
+                        sig.as_ptr(),
+                        on_devtools_script_message as *const c_void,
+                        ptr::null_mut(),
+                        ptr::null(),
+                        0,
+                    );
+                }
+            }
+            let p_ctx = WebKitApi::cstring("web-context");
+            let p_ucm = WebKitApi::cstring("user-content-manager");
+            let p_set = WebKitApi::cstring("settings");
+            let vtype = (self.api.webkit_web_view_get_type)();
+            let dt_view = (self.api.g_object_new)(
+                vtype,
+                p_ctx.as_ptr(),
+                self.web_context,
+                p_ucm.as_ptr(),
+                dt_ucm,
+                p_set.as_ptr(),
+                self.settings,
+                ptr::null::<c_void>(),
+            );
+            if dt_view.is_null() {
+                (self.api.g_object_unref)(dt_ucm);
+                return false;
+            }
+            apply_webview_background(&self.api, dt_view, &self.theme);
+            if let Some(set_req) = self.api.gtk_widget_set_size_request {
+                set_req(dt_view, 260, 200);
+            }
+            if let Some(pack) = self.api.gtk_box_pack_start {
+                pack(self.chrome.devtools_pane_box, dt_view, 1, 1, 0);
+            }
+            (self.api.gtk_widget_show)(dt_view);
+            self.devtools_ucm = dt_ucm;
+            self.devtools_view = dt_view;
+        }
+        true
+    }
+
+    fn destroy_devtools_view(&mut self) {
+        self.devtools_open = false;
+        unsafe {
+            if !self.devtools_view.is_null() {
+                (self.api.gtk_widget_destroy)(self.devtools_view);
+                self.devtools_view = ptr::null_mut();
+            }
+            if !self.devtools_ucm.is_null() {
+                (self.api.g_object_unref)(self.devtools_ucm);
+                self.devtools_ucm = ptr::null_mut();
+            }
+        }
+    }
+
+    fn apply_devtools_paned_layout(&self) {
+        if self.chrome.viewport_paned.is_null() {
+            return;
+        }
+        if let Some(set_ori) = self.api.gtk_orientable_set_orientation {
+            let ori = match self.devtools_dock_bottom {
+                true => GTK_ORIENTATION_VERTICAL,
+                false => GTK_ORIENTATION_HORIZONTAL,
+            };
+            unsafe { set_ori(self.chrome.viewport_paned, ori) };
+        }
+        if let Some(set_pos) = self.api.gtk_paned_set_position {
+            let mut alloc = GtkAllocation {
+                x: 0,
+                y: 0,
+                width: self.viewport_width,
+                height: self.viewport_height,
+            };
+            if let Some(get_alloc) = self.api.gtk_widget_get_allocation {
+                unsafe { get_alloc(self.chrome.viewport_paned, &mut alloc) };
+            }
+            let pos = match self.devtools_dock_bottom {
+                true => {
+                    let h = alloc.height.max(self.viewport_height).max(420);
+                    ((h as f64) * 0.58) as c_int
+                }
+                false => {
+                    let w = alloc.width.max(self.viewport_width).max(600);
+                    ((w as f64) * 0.60) as c_int
+                }
+            };
+            unsafe { set_pos(self.chrome.viewport_paned, pos.max(220)) };
+        }
+    }
+
+    fn refresh_devtools_snapshot(&self) {
+        if !self.devtools_open || self.devtools_view.is_null() {
+            return;
+        }
+        let Some(av) = self.active_view() else {
+            return;
         };
-        let (Some(get_insp), Some(show_fn), Some(close_fn)) = (
+        let body = format!("return ({ZENKO_DEVTOOLS_SNAPSHOT_JS});");
+        run_devtools_probe_async(self.api, av, &body, DevToolsProbeKind::Snapshot);
+    }
+
+    fn flip_devtools_dock(&mut self) {
+        self.devtools_dock_bottom = !self.devtools_dock_bottom;
+        self.apply_devtools_paned_layout();
+        if self.devtools_open
+            && !self.devtools_view.is_null()
+            && let Some(load_html) = self.api.webkit_web_view_load_html
+        {
+            let html = render_devtools_page_html(
+                &self.theme,
+                &self.font_preset,
+                &self.icon_pack,
+                self.shield_blocked_count,
+                self.devtools_dock_bottom,
+            );
+            let c_html = WebKitApi::cstring(&html);
+            let c_base = WebKitApi::cstring(ZBROWSER_DEVTOOLS_PAGE_URI);
+            unsafe { load_html(self.devtools_view, c_html.as_ptr(), c_base.as_ptr()) };
+        }
+    }
+
+    fn open_native_webkit_inspector(&self) {
+        let Some(view) = self.active_view() else {
+            return;
+        };
+        if let (Some(get_insp), Some(show_fn)) = (
             self.api.webkit_web_view_get_inspector,
             self.api.webkit_web_inspector_show,
-            self.api.webkit_web_inspector_close,
-        ) else {
-            return self.devtools_open;
-        };
-        let next = desired.unwrap_or(!self.devtools_open);
-        unsafe {
-            let insp = get_insp(view);
-            if !insp.is_null() {
-                match next {
-                    true => show_fn(insp),
-                    false => close_fn(insp),
+        ) {
+            unsafe {
+                let insp = get_insp(view);
+                if !insp.is_null() {
+                    show_fn(insp);
                 }
-                self.devtools_open = next;
             }
+        }
+    }
+
+    fn toggle_devtools(&mut self, desired: Option<bool>) -> bool {
+        let next = desired.unwrap_or(!self.devtools_open);
+        if !self.gui || self.chrome.devtools_pane_box.is_null() {
+            let Some(view) = self.active_view() else {
+                return self.devtools_open;
+            };
+            if let (Some(get_insp), Some(show_fn), Some(close_fn)) = (
+                self.api.webkit_web_view_get_inspector,
+                self.api.webkit_web_inspector_show,
+                self.api.webkit_web_inspector_close,
+            ) {
+                unsafe {
+                    let insp = get_insp(view);
+                    if !insp.is_null() {
+                        match next {
+                            true => show_fn(insp),
+                            false => close_fn(insp),
+                        }
+                        self.devtools_open = next;
+                    }
+                }
+            }
+            return self.devtools_open;
+        }
+
+        if next {
+            if !self.ensure_devtools_view() {
+                return self.devtools_open;
+            }
+            if let Some(load_html) = self.api.webkit_web_view_load_html {
+                let html = render_devtools_page_html(
+                    &self.theme,
+                    &self.font_preset,
+                    &self.icon_pack,
+                    self.shield_blocked_count,
+                    self.devtools_dock_bottom,
+                );
+                let c_html = WebKitApi::cstring(&html);
+                let c_base = WebKitApi::cstring(ZBROWSER_DEVTOOLS_PAGE_URI);
+                unsafe { load_html(self.devtools_view, c_html.as_ptr(), c_base.as_ptr()) };
+            }
+            self.apply_devtools_paned_layout();
+            unsafe {
+                (self.api.gtk_widget_show)(self.chrome.devtools_pane_box);
+                (self.api.gtk_widget_show)(self.devtools_view);
+            }
+            self.devtools_open = true;
+        } else {
+            if let Some(av) = self.active_view() {
+                let clear_js = format!(
+                    "return ({});",
+                    build_highlight_node_js(None, &self.theme.accent)
+                );
+                push_js_to_devtools_view(self.api, av, &clear_js);
+            }
+            if let Some(hide_fn) = self.api.gtk_widget_hide {
+                unsafe { hide_fn(self.chrome.devtools_pane_box) };
+            }
+            self.devtools_open = false;
         }
         self.devtools_open
     }
@@ -4953,8 +5318,9 @@ impl EngineState {
             return false;
         }
 
-        if self.split_tab_id.is_some() {
-            self.close_split_view();
+        self.cancel_sidebar_hover_hide_timer();
+        if !self.devtools_view.is_null() {
+            self.destroy_devtools_view();
         }
         if !self.glance_view.is_null() {
             self.close_glance_preview();
@@ -5031,10 +5397,9 @@ impl EngineState {
             self.last_sidebar_key.clear();
             self.sync_headless_asset_filter();
             if self.gui {
+                set_sidebar_visible(&self.api, &self.chrome, self.sidebar_pinned);
                 set_sidebar_bookmarks_mode(&self.api, &self.chrome, self.sidebar_bookmarks_open);
                 self.sync_sidebar_bookmarks_tree_ui();
-                self.sync_sidebar_essentials_ui();
-                self.sync_sidebar_workspaces_ui();
                 if self.compact_mode {
                     set_compact_mode_chrome(&self.api, &self.chrome, true);
                 }
@@ -5122,14 +5487,10 @@ impl EngineState {
 
     fn create_tab(&mut self, initial_url: Option<&str>, isolated: bool) -> usize {
         let cid = match isolated {
-            true => "ephemeral".to_string(),
-            false => self
-                .workspaces
-                .active_workspace()
-                .map(|w| w.default_container.clone())
-                .unwrap_or_else(|| "default".to_string()),
+            true => "ephemeral",
+            false => "default",
         };
-        self.create_tab_in_container(initial_url, &cid)
+        self.create_tab_in_container(initial_url, cid)
     }
 
     fn create_tab_in_container(&mut self, initial_url: Option<&str>, container_id: &str) -> usize {
@@ -5187,6 +5548,11 @@ impl EngineState {
                             ectx,
                             WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER,
                         );
+                        if let Some(set_fav) =
+                            self.api.webkit_web_context_set_favicon_database_directory
+                        {
+                            set_fav(ectx, ptr::null());
+                        }
                         let sig_dl = WebKitApi::cstring("download-started");
                         (self.api.g_signal_connect_data)(
                             ectx,
@@ -5294,6 +5660,7 @@ impl EngineState {
         }
         let sig_title = WebKitApi::cstring("notify::title");
         let sig_uri = WebKitApi::cstring("notify::uri");
+        let sig_fav = WebKitApi::cstring("notify::favicon");
         let sig_prog = WebKitApi::cstring("notify::estimated-load-progress");
         let sig_audio = WebKitApi::cstring("notify::is-playing-audio");
         let sig_policy = WebKitApi::cstring("decide-policy");
@@ -5313,6 +5680,14 @@ impl EngineState {
                 view,
                 sig_uri.as_ptr(),
                 on_view_title_changed as *const c_void,
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+            );
+            (self.api.g_signal_connect_data)(
+                view,
+                sig_fav.as_ptr(),
+                on_view_favicon_changed as *const c_void,
                 ptr::null_mut(),
                 ptr::null(),
                 0,
@@ -5373,13 +5748,11 @@ impl EngineState {
             let c_url = WebKitApi::cstring(url);
             unsafe { (self.api.webkit_web_view_load_uri)(view, c_url.as_ptr()) };
         }
-        let ws_id = self.workspaces.active_workspace_id.clone();
         self.tabs.push(TabEntry {
             id,
             slot_box,
             view,
             isolated: is_isolated,
-            workspace_id: ws_id,
             container_id: resolved_container,
             muted: false,
             sleeping_url: None,
@@ -7244,8 +7617,10 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
 
     let data_dir = cfg.profile_dir.join("webkit_data");
     let cache_dir = cfg.profile_dir.join("webkit_cache");
+    let favicons_dir = cfg.profile_dir.join("webkit_favicons");
     let _ = std::fs::create_dir_all(&data_dir);
     let _ = std::fs::create_dir_all(&cache_dir);
+    let _ = std::fs::create_dir_all(&favicons_dir);
     let _ = std::fs::create_dir_all(&cfg.downloads_dir);
     let cookies_path = data_dir.join("cookies.sqlite");
 
@@ -7311,6 +7686,14 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             false => WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER,
         };
         (api.webkit_web_context_set_cache_model)(web_context, initial_cache_model);
+        if let Some(set_fav) = api.webkit_web_context_set_favicon_database_directory {
+            if cfg.private_mode {
+                set_fav(web_context, ptr::null());
+            } else {
+                let c_fav = WebKitApi::cstring(&favicons_dir.to_string_lossy());
+                set_fav(web_context, c_fav.as_ptr());
+            }
+        }
         let sig_dl = WebKitApi::cstring("download-started");
         (api.g_signal_connect_data)(
             web_context,
@@ -7414,7 +7797,6 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
     let (headless_filter_id, headless_filter_rules) =
         headless_asset_filter_spec(cfg.block_images);
 
-    let workspaces = load_workspace_store(&cfg.data_dir);
     let zoom_memory = load_zoom_memory(&cfg.data_dir);
     let custom_bangs = load_custom_bangs(&cfg.data_dir);
 
@@ -7440,17 +7822,20 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         compact_mode: cfg.compact_mode,
         forgetful_domains: cfg.forgetful_domains,
         https_http_allowlist: cfg.https_http_allowlist,
-        workspaces,
         zoom_memory,
         custom_bangs,
         containers: HashMap::new(),
-        split_tab_id: None,
-        split_vertical: false,
         glance_view: ptr::null_mut(),
         glance_ephemeral_ctx: ptr::null_mut(),
         glance_ephemeral_ucm: ptr::null_mut(),
         glance_url: String::new(),
         palette_items: Vec::new(),
+        sidebar_pinned: false,
+        sidebar_hovered: false,
+        sidebar_hover_hide_timer: 0,
+        devtools_view: ptr::null_mut(),
+        devtools_ucm: ptr::null_mut(),
+        devtools_dock_bottom: true,
         mute_audio: cfg.mute_audio,
         no_focus_steal: cfg.no_focus_steal,
         viewport_width: cfg.width.max(320),
@@ -7540,8 +7925,6 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
     if state.gui {
         state.refresh_autocomplete();
         state.sync_sidebar_bookmarks_tree_ui();
-        state.sync_sidebar_essentials_ui();
-        state.sync_sidebar_workspaces_ui();
         state.sync_sidebar_tabs_ui();
         state.sync_shield_badge_ui();
         state.sync_tab_bar_visibility();
@@ -7642,11 +8025,16 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
 
     ENGINE.with(|cell| {
         if let Some(mut st) = cell.borrow_mut().take() {
+            st.cancel_sidebar_hover_hide_timer();
             st.pending_vault_login = None;
             if st.gui && !st.private_mode {
                 st.save_session_urls();
             }
             unsafe {
+                if !st.devtools_ucm.is_null() {
+                    (st.api.g_object_unref)(st.devtools_ucm);
+                    st.devtools_ucm = ptr::null_mut();
+                }
                 if let Some(dlg) = st.pending_dialog.take() {
                     if let Some(close_fn) = st.api.webkit_script_dialog_close {
                         close_fn(dlg.ptr);
@@ -7849,6 +8237,7 @@ mod tests {
         assert!(is_trusted_internal_uri("zenko://home"));
         assert!(is_trusted_internal_uri("zenko://bookmarks"));
         assert!(is_trusted_internal_uri("zenko://settings"));
+        assert!(is_trusted_internal_uri("zenko://devtools"));
         assert!(!is_trusted_internal_uri("https://example.com/zenko://settings"));
         assert!(!is_trusted_internal_uri("http://localhost:3000/"));
         assert!(!is_trusted_internal_uri("about:blank"));
