@@ -5,10 +5,11 @@
 
 #![cfg(target_os = "linux")]
 
+use crate::features::{PaletteItem, PaletteItemKind};
 use crate::ffi::{
-    GDK_INTERP_BILINEAR, GList, GTK_ALIGN_CENTER, GTK_ALIGN_START, GTK_ORIENTATION_HORIZONTAL,
-    GTK_ORIENTATION_VERTICAL, GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER,
-    GTK_STYLE_PROVIDER_PRIORITY_USER, GtkTreeIter, PANGO_ELLIPSIZE_END, WebKitApi,
+    GDK_BUTTON_PRESS, GDK_INTERP_BILINEAR, GList, GTK_ALIGN_CENTER, GTK_ALIGN_START,
+    GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER,
+    GTK_STYLE_PROVIDER_PRIORITY_USER, GdkEventButton, GtkTreeIter, PANGO_ELLIPSIZE_END, WebKitApi,
 };
 use crate::icons::{ChromeIcon, render_gtk_icon_svg};
 use libc::{c_int, c_void};
@@ -17,14 +18,15 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use zenko_browser_core::{
-    BrowserBookmark, BrowserThemeColors, ZBROWSER_APP_ID, ZBROWSER_APP_NAME,
-    ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_DEFAULT_FONT_PRESET, ZBROWSER_DEFAULT_ICON_PACK,
-    ZBROWSER_DESKTOP_BINARY, ZBROWSER_DESKTOP_CATEGORIES, ZBROWSER_DESKTOP_COMMENT,
-    ZBROWSER_DESKTOP_GENERIC_NAME, ZBROWSER_DESKTOP_MIME_TYPES, ZBROWSER_SCROLLBAR_THUMB_MAX_PX,
-    ZBROWSER_SCROLLBAR_THUMB_MIN_PX, ZBROWSER_SCROLLBAR_WIDTH_PX, ZBROWSER_SETTINGS_PAGE_URI,
-    ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI, ZBROWSER_URL_BAR_MAX_WIDTH_CHARS,
-    ZBROWSER_URL_BAR_WIDTH_CHARS, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX, find_browser_bang,
-    find_browser_search_engine, find_font_preset,
+    BrowserBookmark, BrowserThemeColors, BrowserWorkspace, CustomBang, WorkspaceEssential,
+    ZBROWSER_APP_ID, ZBROWSER_APP_NAME, ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_CONTAINER_PRESETS,
+    ZBROWSER_DEFAULT_FONT_PRESET, ZBROWSER_DEFAULT_ICON_PACK, ZBROWSER_DESKTOP_BINARY,
+    ZBROWSER_DESKTOP_CATEGORIES, ZBROWSER_DESKTOP_COMMENT, ZBROWSER_DESKTOP_GENERIC_NAME,
+    ZBROWSER_DESKTOP_MIME_TYPES, ZBROWSER_SCROLLBAR_THUMB_MAX_PX, ZBROWSER_SCROLLBAR_THUMB_MIN_PX,
+    ZBROWSER_SCROLLBAR_WIDTH_PX, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SIDEBAR_WIDTH_PX,
+    ZBROWSER_START_PAGE_URI, ZBROWSER_URL_BAR_MAX_WIDTH_CHARS, ZBROWSER_URL_BAR_WIDTH_CHARS,
+    ZBROWSER_VIEWPORT_CORNER_RADIUS_PX, find_browser_search_engine, find_container_preset,
+    find_font_preset, resolve_bang_template,
 };
 #[cfg(test)]
 use zenko_browser_core::ZBROWSER_DEFAULT_SEARCH_ENGINE;
@@ -562,6 +564,11 @@ pub fn apply_chrome_icons(
         None,
     );
     set_button_svg_icon(api, handles.devtools_btn, icon_pack_id, ChromeIcon::DevTools, nav_color, &bg, 15, "</>", None);
+    set_button_svg_icon(api, handles.shield_btn, icon_pack_id, ChromeIcon::Shield, &accent, &bg, 14, "◈", None);
+    set_button_svg_icon(api, handles.reader_btn, icon_pack_id, ChromeIcon::Reader, nav_color, &bg, 14, "▤", None);
+    set_button_svg_icon(api, handles.split_btn, icon_pack_id, ChromeIcon::Split, nav_color, &bg, 14, "◫", None);
+    set_button_svg_icon(api, handles.screenshot_btn, icon_pack_id, ChromeIcon::Camera, nav_color, &bg, 14, "◎", None);
+    set_button_svg_icon(api, handles.compact_btn, icon_pack_id, ChromeIcon::Compact, nav_color, &bg, 14, "⛶", None);
 
     let takeover_active = !handles.takeover_btn.is_null()
         && api
@@ -627,7 +634,7 @@ pub fn apply_chrome_icons(
         "★",
         None,
     );
-    set_button_svg_icon(api, handles.sidebar_find_btn, icon_pack_id, ChromeIcon::Search, nav_color, &bg, 15, "⌕", None);
+    set_button_svg_icon(api, handles.sidebar_find_btn, icon_pack_id, ChromeIcon::Command, nav_color, &bg, 15, "⌘", None);
     set_button_svg_icon(
         api,
         handles.sidebar_settings_btn,
@@ -680,7 +687,12 @@ fn apply_window_app_icon(api: &WebKitApi, window: *mut c_void) -> *mut c_void {
 pub struct ChromeHandles {
     pub css_provider: *mut c_void,
     pub window: *mut c_void,
+    pub headerbar: *mut c_void,
     pub content_box: *mut c_void,
+    pub viewport_paned: *mut c_void,
+    pub split_pane_box: *mut c_void,
+    pub split_header_label: *mut c_void,
+    pub split_view_host: *mut c_void,
     pub sidebar: *mut c_void,
     pub sidebar_home_btn: *mut c_void,
     pub sidebar_new_tab_btn: *mut c_void,
@@ -688,7 +700,11 @@ pub struct ChromeHandles {
     pub sidebar_find_btn: *mut c_void,
     pub sidebar_settings_btn: *mut c_void,
     pub sidebar_tabs_pane: *mut c_void,
+    pub sidebar_essentials_box: *mut c_void,
     pub sidebar_tabs_box: *mut c_void,
+    pub sidebar_workspaces_box: *mut c_void,
+    pub sidebar_ws_add_bar: *mut c_void,
+    pub sidebar_ws_add_entry: *mut c_void,
     pub sidebar_bm_pane: *mut c_void,
     pub sidebar_bm_search: *mut c_void,
     pub sidebar_bm_tree_box: *mut c_void,
@@ -700,6 +716,12 @@ pub struct ChromeHandles {
     pub forward_btn: *mut c_void,
     pub reload_btn: *mut c_void,
     pub new_tab_btn: *mut c_void,
+    pub shield_btn: *mut c_void,
+    pub zoom_pill_btn: *mut c_void,
+    pub reader_btn: *mut c_void,
+    pub split_btn: *mut c_void,
+    pub screenshot_btn: *mut c_void,
+    pub compact_btn: *mut c_void,
     pub devtools_btn: *mut c_void,
     pub takeover_btn: *mut c_void,
     pub win_min_btn: *mut c_void,
@@ -710,6 +732,18 @@ pub struct ChromeHandles {
     pub url_completion_store: *mut c_void,
     pub bookmark_btn: *mut c_void,
     pub download_pill: *mut c_void,
+    pub shield_bar: *mut c_void,
+    pub shield_label: *mut c_void,
+    pub shield_site_btn: *mut c_void,
+    pub shield_level_btn: *mut c_void,
+    pub shield_cookie_btn: *mut c_void,
+    pub shield_clean_btn: *mut c_void,
+    pub palette_bar: *mut c_void,
+    pub palette_entry: *mut c_void,
+    pub palette_results_box: *mut c_void,
+    pub glance_bar: *mut c_void,
+    pub glance_label: *mut c_void,
+    pub glance_view_box: *mut c_void,
     pub find_bar: *mut c_void,
     pub find_entry: *mut c_void,
     pub vault_bar: *mut c_void,
@@ -721,7 +755,12 @@ impl Default for ChromeHandles {
         Self {
             css_provider: ptr::null_mut(),
             window: ptr::null_mut(),
+            headerbar: ptr::null_mut(),
             content_box: ptr::null_mut(),
+            viewport_paned: ptr::null_mut(),
+            split_pane_box: ptr::null_mut(),
+            split_header_label: ptr::null_mut(),
+            split_view_host: ptr::null_mut(),
             sidebar: ptr::null_mut(),
             sidebar_home_btn: ptr::null_mut(),
             sidebar_new_tab_btn: ptr::null_mut(),
@@ -729,7 +768,11 @@ impl Default for ChromeHandles {
             sidebar_find_btn: ptr::null_mut(),
             sidebar_settings_btn: ptr::null_mut(),
             sidebar_tabs_pane: ptr::null_mut(),
+            sidebar_essentials_box: ptr::null_mut(),
             sidebar_tabs_box: ptr::null_mut(),
+            sidebar_workspaces_box: ptr::null_mut(),
+            sidebar_ws_add_bar: ptr::null_mut(),
+            sidebar_ws_add_entry: ptr::null_mut(),
             sidebar_bm_pane: ptr::null_mut(),
             sidebar_bm_search: ptr::null_mut(),
             sidebar_bm_tree_box: ptr::null_mut(),
@@ -741,6 +784,12 @@ impl Default for ChromeHandles {
             forward_btn: ptr::null_mut(),
             reload_btn: ptr::null_mut(),
             new_tab_btn: ptr::null_mut(),
+            shield_btn: ptr::null_mut(),
+            zoom_pill_btn: ptr::null_mut(),
+            reader_btn: ptr::null_mut(),
+            split_btn: ptr::null_mut(),
+            screenshot_btn: ptr::null_mut(),
+            compact_btn: ptr::null_mut(),
             devtools_btn: ptr::null_mut(),
             takeover_btn: ptr::null_mut(),
             win_min_btn: ptr::null_mut(),
@@ -751,6 +800,18 @@ impl Default for ChromeHandles {
             url_completion_store: ptr::null_mut(),
             bookmark_btn: ptr::null_mut(),
             download_pill: ptr::null_mut(),
+            shield_bar: ptr::null_mut(),
+            shield_label: ptr::null_mut(),
+            shield_site_btn: ptr::null_mut(),
+            shield_level_btn: ptr::null_mut(),
+            shield_cookie_btn: ptr::null_mut(),
+            shield_clean_btn: ptr::null_mut(),
+            palette_bar: ptr::null_mut(),
+            palette_entry: ptr::null_mut(),
+            palette_results_box: ptr::null_mut(),
+            glance_bar: ptr::null_mut(),
+            glance_label: ptr::null_mut(),
+            glance_view_box: ptr::null_mut(),
             find_bar: ptr::null_mut(),
             find_entry: ptr::null_mut(),
             vault_bar: ptr::null_mut(),
@@ -781,9 +842,9 @@ fn percent_encode_query(raw: &str) -> String {
     encoded
 }
 
-/// Helium-inspired zero-regex `!bang` parser supporting leading (`!yt lo-fi`), trailing
-/// (`lo-fi !yt`), and bare (`!gh` -> `https://github.com/`) quick-jump shortcuts.
-fn resolve_bang_shortcut(trimmed: &str) -> Option<String> {
+/// Helium-inspired zero-regex `!bang` parser supporting custom user bangs + 100+ built-in
+/// bangs in leading (`!yt lo-fi`), trailing (`lo-fi !yt`), and bare (`!gh`) positions.
+fn resolve_bang_shortcut_with_custom(trimmed: &str, custom_bangs: &[CustomBang]) -> Option<String> {
     if !trimmed.contains('!') {
         return None;
     }
@@ -792,37 +853,43 @@ fn resolve_bang_shortcut(trimmed: &str) -> Option<String> {
         return None;
     }
     if let Some(first) = parts.first().copied().filter(|s| s.starts_with('!') && s.len() > 1)
-        && let Some(bang) = find_browser_bang(first)
+        && let Some((tpl, home)) = resolve_bang_template(first, custom_bangs)
     {
         let rest = parts[1..].join(" ");
         return Some(match rest.is_empty() {
-            true => bang.home_url.to_string(),
-            false => bang.query_template.replace("{query}", &percent_encode_query(&rest)),
+            true => home,
+            false => tpl.replace("{query}", &percent_encode_query(&rest)),
         });
     }
     if parts.len() >= 2
         && let Some(last) = parts.last().copied().filter(|s| s.starts_with('!') && s.len() > 1)
-        && let Some(bang) = find_browser_bang(last)
+        && let Some((tpl, home)) = resolve_bang_template(last, custom_bangs)
     {
         let rest = parts[..parts.len() - 1].join(" ");
         return Some(match rest.is_empty() {
-            true => bang.home_url.to_string(),
-            false => bang.query_template.replace("{query}", &percent_encode_query(&rest)),
+            true => home,
+            false => tpl.replace("{query}", &percent_encode_query(&rest)),
         });
     }
     None
 }
 
 /// Normalizes human-typed address bar input into a navigable URL (zero regex).
-/// Accepts full URLs, `about:` pages, `localhost:PORT`, IP/domain shortcuts, Helium-style `!bang`
-/// quick-jumps (`!yt`, `!gh`, `!w`, `!rs`, etc.), or search queries routed to the configured
-/// free search engine (`duckduckgo`, `brave`, `startpage`, etc.).
 pub fn normalize_human_url_input_with_engine(raw: &str, search_engine_id: &str) -> Option<String> {
+    normalize_human_url_input_with_bangs(raw, search_engine_id, &[])
+}
+
+/// Same as [`normalize_human_url_input_with_engine`], also honoring user-defined custom `!bangs`.
+pub fn normalize_human_url_input_with_bangs(
+    raw: &str,
+    search_engine_id: &str,
+    custom_bangs: &[CustomBang],
+) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
-    if let Some(bang_url) = resolve_bang_shortcut(trimmed) {
+    if let Some(bang_url) = resolve_bang_shortcut_with_custom(trimmed, custom_bangs) {
         return Some(bang_url);
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -1111,6 +1178,231 @@ headerbar#zenko-topbar box#zenko-url-group button#zenko-bookmark:hover {{
 }}
 headerbar#zenko-topbar box#zenko-url-group button#zenko-bookmark-active {{
     color: {accent};
+}}
+headerbar#zenko-topbar box#zenko-url-group button#zenko-shield-btn,
+headerbar#zenko-topbar box#zenko-url-group button#zenko-shield-btn-paused {{
+    min-width: 28px;
+    min-height: {btn_min_h};
+    padding: 0 8px 0 10px;
+    margin: 0;
+    border-radius: 999px 0 0 999px;
+    border: none;
+    border-right: 1px solid {border};
+    background-color: transparent;
+    font-size: 10.5px;
+    font-weight: 600;
+}}
+headerbar#zenko-topbar box#zenko-url-group button#zenko-shield-btn {{
+    color: {accent};
+}}
+headerbar#zenko-topbar box#zenko-url-group button#zenko-shield-btn-paused {{
+    color: {muted};
+}}
+headerbar#zenko-topbar box#zenko-url-group button#zenko-shield-btn:hover,
+headerbar#zenko-topbar box#zenko-url-group button#zenko-shield-btn-paused:hover {{
+    background-color: {bg};
+}}
+headerbar#zenko-topbar box#zenko-url-group button#zenko-zoom-pill {{
+    min-height: 20px;
+    min-width: 34px;
+    padding: 0 7px;
+    margin: 3px 3px;
+    border-radius: 999px;
+    border: 1px solid {border};
+    background-color: {bg};
+    color: {accent};
+    font-size: 10.5px;
+    font-weight: 600;
+}}
+headerbar#zenko-topbar box#zenko-url-group button#zenko-url-tool {{
+    min-width: 26px;
+    min-height: {btn_min_h};
+    padding: 0 6px;
+    margin: 0;
+    border-radius: 0;
+    border: none;
+    border-left: 1px solid {border};
+    background-color: transparent;
+    color: {muted};
+}}
+headerbar#zenko-topbar box#zenko-url-group button#zenko-url-tool:hover {{
+    color: {text};
+    background-color: {bg};
+}}
+box#zenko-shield-bar,
+box#zenko-palette-bar,
+box#zenko-glance-bar {{
+    background-color: {surface};
+    border-bottom: 1px solid {border};
+    padding: 6px 12px;
+}}
+box#zenko-shield-bar button#zenko-shield-pill,
+box#zenko-shield-bar button#zenko-shield-pill-on,
+box#zenko-glance-bar button#zenko-glance-btn,
+box#zenko-split-head button#zenko-split-btn-mini {{
+    min-height: 22px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background-image: none;
+    box-shadow: none;
+    text-shadow: none;
+    font-size: 11px;
+    font-weight: 500;
+}}
+box#zenko-shield-bar button#zenko-shield-pill,
+box#zenko-glance-bar button#zenko-glance-btn,
+box#zenko-split-head button#zenko-split-btn-mini {{
+    background-color: {bg};
+    color: {muted};
+    border: 1px solid {border};
+}}
+box#zenko-shield-bar button#zenko-shield-pill:hover,
+box#zenko-glance-bar button#zenko-glance-btn:hover,
+box#zenko-split-head button#zenko-split-btn-mini:hover {{
+    color: {text};
+    border-color: {accent};
+}}
+box#zenko-shield-bar button#zenko-shield-pill-on {{
+    background-color: {accent};
+    color: {bg};
+    border: 1px solid {accent};
+    font-weight: 600;
+}}
+entry#zenko-palette-entry {{
+    min-height: 30px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background-color: {bg};
+    background-image: none;
+    color: {text};
+    border: 1px solid {accent};
+    caret-color: {accent};
+    font-size: 12.5px;
+}}
+box#zenko-palette-results {{
+    margin-top: 6px;
+}}
+box#zenko-palette-bar button#zenko-palette-row {{
+    min-height: 28px;
+    padding: 4px 10px;
+    margin: 1px 0;
+    border-radius: 8px;
+    background-color: transparent;
+    background-image: none;
+    border: 1px solid transparent;
+    box-shadow: none;
+    text-shadow: none;
+    color: {text};
+    font-size: 11.5px;
+}}
+box#zenko-palette-bar button#zenko-palette-row:hover,
+box#zenko-palette-bar button#zenko-palette-row:focus {{
+    background-color: {bg};
+    border-color: {accent};
+}}
+box#zenko-glance-head,
+box#zenko-split-head {{
+    padding: 4px 8px;
+    background-color: {surface};
+    border-bottom: 1px solid {border};
+}}
+box#zenko-glance-view-host {{
+    background-color: {bg};
+    border: 1px solid {border};
+    border-radius: 10px;
+    margin-top: 6px;
+}}
+paned#zenko-paned > separator {{
+    min-width: 3px;
+    min-height: 3px;
+    background-color: {border};
+}}
+paned#zenko-paned > separator:hover {{
+    background-color: {accent};
+}}
+box#zenko-split-pane {{
+    background-color: {bg};
+    border-left: 1px solid {border};
+}}
+box#zenko-essentials-grid {{
+    padding: 2px 0 6px 0;
+    margin-bottom: 4px;
+    border-bottom: 1px solid {border};
+}}
+box#zenko-sidebar button#zenko-essential-btn {{
+    min-height: 26px;
+    min-width: 28px;
+    padding: 2px 6px;
+    border-radius: 9px;
+    background-color: {surface};
+    background-image: none;
+    color: {text};
+    border: 1px solid {border};
+    box-shadow: none;
+    text-shadow: none;
+    font-size: 10.5px;
+    font-weight: 600;
+}}
+box#zenko-sidebar button#zenko-essential-btn:hover {{
+    border-color: {accent};
+    color: {accent};
+}}
+box#zenko-workspaces-bar {{
+    padding: 5px 0 4px 0;
+    border-top: 1px solid {border};
+    margin-top: 4px;
+}}
+box#zenko-sidebar button#zenko-ws-pill,
+box#zenko-sidebar button#zenko-ws-pill-active {{
+    min-height: 23px;
+    min-width: 24px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    background-image: none;
+    box-shadow: none;
+    text-shadow: none;
+    font-size: 10.5px;
+    font-weight: 600;
+}}
+box#zenko-sidebar button#zenko-ws-pill {{
+    background-color: transparent;
+    color: {muted};
+    border: 1px solid transparent;
+}}
+box#zenko-sidebar button#zenko-ws-pill:hover {{
+    background-color: {surface};
+    color: {text};
+    border-color: {border};
+}}
+box#zenko-sidebar button#zenko-ws-pill-active {{
+    background-color: {surface};
+    color: {accent};
+    border: 1px solid {accent};
+}}
+label#zenko-tab-badge {{
+    color: {accent};
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 0 3px;
+}}
+box#zenko-sidebar-tab-sleeping button#zenko-sidebar-tab-btn {{
+    opacity: 0.55;
+}}
+box#zenko-sidebar button#zenko-tab-audio {{
+    min-height: 20px;
+    min-width: 20px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    text-shadow: none;
+    color: {accent};
+    font-size: 10.5px;
+}}
+box#zenko-sidebar button#zenko-tab-audio:hover {{
+    background-color: {bg};
 }}
 headerbar#zenko-topbar button#zenko-download-pill {{
     background-color: {surface};
@@ -2130,14 +2422,171 @@ fn style_left_ellipsized_button(api: &WebKitApi, btn: *mut c_void) {
     }
 }
 
-/// Rebuilds the vertical tab list inside the Zen-style left sidebar.
-/// Each tuple is `(tab_id, title, url, is_active)`.
+/// Rich sidebar tab descriptor supporting Workspaces, Containers, Sleeping state, Audio/Mute,
+/// and Right-Click Power Menu.
+pub struct SidebarTabRenderItem {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub is_active: bool,
+    pub is_sleeping: bool,
+    pub is_playing_audio: bool,
+    pub is_muted: bool,
+    pub container_id: String,
+}
+
+#[derive(Clone, Copy)]
+pub struct SidebarTabCallbacks {
+    pub on_select_tab: fn(&str),
+    pub on_close_tab: fn(&str),
+    pub on_toggle_mute_tab: fn(&str),
+    pub on_context_action: fn(&str, &'static str),
+}
+
+struct TabContextMenuCtx {
+    api: WebKitApi,
+    tab_id: String,
+    is_sleeping: bool,
+    is_muted: bool,
+    on_context_action: fn(&str, &'static str),
+}
+
+struct MenuItemDispatchCtx {
+    tab_id: String,
+    action: &'static str,
+    callback: fn(&str, &'static str),
+}
+
+extern "C" fn on_tab_menu_item_activate(_item: *mut c_void, user_data: *mut c_void) {
+    if user_data.is_null() {
+        return;
+    }
+    let ctx = unsafe { &*(user_data as *const MenuItemDispatchCtx) };
+    (ctx.callback)(&ctx.tab_id, ctx.action);
+}
+
+extern "C" fn drop_menu_item_dispatch_ctx(user_data: *mut c_void) {
+    if !user_data.is_null() {
+        unsafe {
+            let _ = Box::from_raw(user_data as *mut MenuItemDispatchCtx);
+        }
+    }
+}
+
+extern "C" fn drop_tab_context_menu_ctx(user_data: *mut c_void) {
+    if !user_data.is_null() {
+        unsafe {
+            let _ = Box::from_raw(user_data as *mut TabContextMenuCtx);
+        }
+    }
+}
+
+extern "C" fn on_sidebar_tab_button_press(
+    _widget: *mut c_void,
+    event_ptr: *mut c_void,
+    user_data: *mut c_void,
+) -> libc::c_int {
+    if event_ptr.is_null() || user_data.is_null() {
+        return 0;
+    }
+    let ev = unsafe { &*(event_ptr as *const GdkEventButton) };
+    if ev.event_type != GDK_BUTTON_PRESS || ev.button != 3 {
+        return 0;
+    }
+    let ctx = unsafe { &*(user_data as *const TabContextMenuCtx) };
+    let (
+        Some(menu_new),
+        Some(item_new),
+        Some(sep_new),
+        Some(shell_append),
+        Some(popup_ptr),
+    ) = (
+        ctx.api.gtk_menu_new,
+        ctx.api.gtk_menu_item_new_with_label,
+        ctx.api.gtk_separator_menu_item_new,
+        ctx.api.gtk_menu_shell_append,
+        ctx.api.gtk_menu_popup_at_pointer,
+    ) else {
+        return 0;
+    };
+
+    let mute_label = match ctx.is_muted {
+        true => "Unmute Tab (Ctrl+M)",
+        false => "Mute Tab (Ctrl+M)",
+    };
+    let sleep_label = match ctx.is_sleeping {
+        true => "Wake Sleeping Tab",
+        false => "Sleep / Unload Tab (Free RAM)",
+    };
+    let mut entries: Vec<Option<(String, &'static str)>> = vec![
+        Some(("Split View with this Tab".into(), "split")),
+        Some(("Pin / Unpin to Essentials".into(), "pin_essential")),
+        Some((mute_label.into(), "mute")),
+        Some((sleep_label.into(), "sleep")),
+        Some(("Duplicate Tab".into(), "duplicate")),
+        Some(("Copy Clean Link".into(), "copy_clean")),
+        None,
+        Some(("Move to Next Workspace".into(), "move_next_ws")),
+    ];
+    for preset in ZBROWSER_CONTAINER_PRESETS {
+        let act: Option<&'static str> = match preset.id {
+            "personal" => Some("container_personal"),
+            "work" => Some("container_work"),
+            "dev" => Some("container_dev"),
+            "banking" => Some("container_banking"),
+            "ephemeral" => Some("container_ephemeral"),
+            _ => None,
+        };
+        if let Some(a) = act {
+            entries.push(Some((format!("Reopen in {} Container", preset.label), a)));
+        }
+    }
+    entries.push(None);
+    entries.push(Some(("Close Other Tabs".into(), "close_others")));
+    entries.push(Some(("Close Tab".into(), "close")));
+
+    let sig_activate = WebKitApi::cstring("activate");
+    unsafe {
+        let menu = menu_new();
+        for entry in entries {
+            match entry {
+                None => {
+                    let sep = sep_new();
+                    shell_append(menu, sep);
+                }
+                Some((label, action)) => {
+                    let c_lbl = WebKitApi::cstring(&label);
+                    let item = item_new(c_lbl.as_ptr());
+                    let dctx = Box::new(MenuItemDispatchCtx {
+                        tab_id: ctx.tab_id.clone(),
+                        action,
+                        callback: ctx.on_context_action,
+                    });
+                    (ctx.api.g_signal_connect_data)(
+                        item,
+                        sig_activate.as_ptr(),
+                        on_tab_menu_item_activate as *const c_void,
+                        Box::into_raw(dctx) as *mut c_void,
+                        drop_menu_item_dispatch_ctx as *const c_void,
+                        0,
+                    );
+                    shell_append(menu, item);
+                }
+            }
+        }
+        (ctx.api.gtk_widget_show_all)(menu);
+        popup_ptr(menu, event_ptr);
+    }
+    1
+}
+
+/// Rebuilds the vertical tab list inside the Zen-style left sidebar with container badges,
+/// sleeping state, per-tab audio/mute controls, and Firefox/Zen right-click power menus.
 pub fn sync_sidebar_tabs(
     api: &WebKitApi,
     handles: &ChromeHandles,
-    tabs: &[(String, String, String, bool)],
-    on_select_tab: fn(&str),
-    on_close_tab: fn(&str),
+    tabs: &[SidebarTabRenderItem],
+    callbacks: SidebarTabCallbacks,
 ) {
     if handles.sidebar_tabs_box.is_null() {
         return;
@@ -2152,33 +2601,46 @@ pub fn sync_sidebar_tabs(
 
     clear_container_children(api, handles.sidebar_tabs_box);
     let sig_clicked = WebKitApi::cstring("clicked");
+    let sig_btn_press = WebKitApi::cstring("button-press-event");
 
     unsafe {
-        for (tab_id, title, url, is_active) in tabs {
+        for tab in tabs {
             let row = box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-            set_widget_name(
-                api,
-                row,
-                match is_active {
-                    true => "zenko-sidebar-tab-active",
-                    false => "zenko-sidebar-tab",
-                },
-            );
+            let row_name = match (tab.is_active, tab.is_sleeping) {
+                (true, _) => "zenko-sidebar-tab-active",
+                (false, true) => "zenko-sidebar-tab-sleeping",
+                (false, false) => "zenko-sidebar-tab",
+            };
+            set_widget_name(api, row, row_name);
 
-            let display = make_clean_tab_title(title, url);
+            let c_preset = find_container_preset(&tab.container_id);
+            if !c_preset.badge.is_empty() {
+                let badge_txt = format!("[{}]", c_preset.badge);
+                let b_c = WebKitApi::cstring(&badge_txt);
+                let blbl = (api.gtk_label_new)(b_c.as_ptr());
+                set_widget_name(api, blbl, "zenko-tab-badge");
+                set_tooltip(api, blbl, &format!("Container: {}", c_preset.label));
+                box_pack_start(row, blbl, 0, 0, 0);
+            }
+
+            let raw_display = make_clean_tab_title(&tab.title, &tab.url);
+            let display = match tab.is_sleeping {
+                true => format!("☾ {raw_display}"),
+                false => raw_display,
+            };
             let lbl_c = WebKitApi::cstring(&display);
             let sel_btn = btn_new(lbl_c.as_ptr());
             set_widget_name(api, sel_btn, "zenko-sidebar-tab-btn");
             style_left_ellipsized_button(api, sel_btn);
-            let tip = match url.trim().is_empty() {
-                true => display,
-                false => format!("{display}\n{}", url.trim()),
+            let tip = match tab.url.trim().is_empty() {
+                true => format!("{display}\nRight-click for tab actions"),
+                false => format!("{display}\n{}\nRight-click for tab actions", tab.url.trim()),
             };
             set_tooltip(api, sel_btn, &tip);
 
             let sel_ctx = Box::new(SidebarValueCtx {
-                value: tab_id.clone(),
-                callback: on_select_tab,
+                value: tab.id.clone(),
+                callback: callbacks.on_select_tab,
             });
             (api.g_signal_connect_data)(
                 sel_btn,
@@ -2188,15 +2650,61 @@ pub fn sync_sidebar_tabs(
                 drop_sidebar_value_ctx as *const c_void,
                 0,
             );
+            let menu_ctx = Box::new(TabContextMenuCtx {
+                api: *api,
+                tab_id: tab.id.clone(),
+                is_sleeping: tab.is_sleeping,
+                is_muted: tab.is_muted,
+                on_context_action: callbacks.on_context_action,
+            });
+            (api.g_signal_connect_data)(
+                sel_btn,
+                sig_btn_press.as_ptr(),
+                on_sidebar_tab_button_press as *const c_void,
+                Box::into_raw(menu_ctx) as *mut c_void,
+                drop_tab_context_menu_ctx as *const c_void,
+                0,
+            );
             box_pack_start(row, sel_btn, 1, 1, 0);
+
+            if tab.is_playing_audio || tab.is_muted {
+                let aglyph = match tab.is_muted {
+                    true => "✕♪",
+                    false => "♪",
+                };
+                let ac = WebKitApi::cstring(aglyph);
+                let abtn = btn_new(ac.as_ptr());
+                set_widget_name(api, abtn, "zenko-tab-audio");
+                set_tooltip(
+                    api,
+                    abtn,
+                    match tab.is_muted {
+                        true => "Unmute tab audio (Ctrl+M)",
+                        false => "Mute tab audio (Ctrl+M)",
+                    },
+                );
+                let actx = Box::new(SidebarValueCtx {
+                    value: tab.id.clone(),
+                    callback: callbacks.on_toggle_mute_tab,
+                });
+                (api.g_signal_connect_data)(
+                    abtn,
+                    sig_clicked.as_ptr(),
+                    on_sidebar_value_clicked as *const c_void,
+                    Box::into_raw(actx) as *mut c_void,
+                    drop_sidebar_value_ctx as *const c_void,
+                    0,
+                );
+                box_pack_start(row, abtn, 0, 0, 0);
+            }
 
             let close_c = WebKitApi::cstring("×");
             let close_btn = btn_new(close_c.as_ptr());
             set_widget_name(api, close_btn, "zenko-sidebar-tab-close");
             set_tooltip(api, close_btn, "Close tab (Ctrl+W)");
             let close_ctx = Box::new(SidebarValueCtx {
-                value: tab_id.clone(),
-                callback: on_close_tab,
+                value: tab.id.clone(),
+                callback: callbacks.on_close_tab,
             });
             (api.g_signal_connect_data)(
                 close_btn,
@@ -2210,6 +2718,491 @@ pub fn sync_sidebar_tabs(
 
             box_pack_start(handles.sidebar_tabs_box, row, 0, 0, 0);
             (api.gtk_widget_show_all)(row);
+        }
+    }
+}
+
+/// Rebuilds the Zen-style permanent Essentials pinned icon strip at the top of the sidebar.
+pub fn sync_sidebar_essentials(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    essentials: &[WorkspaceEssential],
+    on_open_url: fn(&str),
+    on_pin_current: fn(&'static str),
+) {
+    if handles.sidebar_essentials_box.is_null() {
+        return;
+    }
+    let (Some(box_pack_start), Some(btn_new)) = (api.gtk_box_pack_start, api.gtk_button_new_with_label)
+    else {
+        return;
+    };
+    clear_container_children(api, handles.sidebar_essentials_box);
+    let sig_clicked = WebKitApi::cstring("clicked");
+    unsafe {
+        for ess in essentials.iter().take(4) {
+            let short: String = ess.title.chars().take(6).collect();
+            let lbl_c = WebKitApi::cstring(&short);
+            let btn = btn_new(lbl_c.as_ptr());
+            set_widget_name(api, btn, "zenko-essential-btn");
+            set_tooltip(api, btn, &format!("{}\n{}", ess.title, ess.url));
+            let ctx = Box::new(SidebarValueCtx {
+                value: ess.url.clone(),
+                callback: on_open_url,
+            });
+            (api.g_signal_connect_data)(
+                btn,
+                sig_clicked.as_ptr(),
+                on_sidebar_value_clicked as *const c_void,
+                Box::into_raw(ctx) as *mut c_void,
+                drop_sidebar_value_ctx as *const c_void,
+                0,
+            );
+            box_pack_start(handles.sidebar_essentials_box, btn, 1, 1, 0);
+            (api.gtk_widget_show_all)(btn);
+        }
+        let pin_c = WebKitApi::cstring("+");
+        let pin_btn = btn_new(pin_c.as_ptr());
+        set_widget_name(api, pin_btn, "zenko-essential-btn");
+        set_tooltip(api, pin_btn, "Pin / unpin active site to Essentials");
+        let pctx = Box::new(NavActionCtx {
+            on_action: on_pin_current,
+            action: "pin_essential",
+        });
+        (api.g_signal_connect_data)(
+            pin_btn,
+            sig_clicked.as_ptr(),
+            on_nav_clicked as *const c_void,
+            Box::into_raw(pctx) as *mut c_void,
+            ptr::null(),
+            0,
+        );
+        box_pack_start(handles.sidebar_essentials_box, pin_btn, 0, 0, 0);
+        (api.gtk_widget_show_all)(pin_btn);
+    }
+}
+
+/// Rebuilds the Zen-style bottom Workspace switcher strip (`Personal`, `Work`, `Dev`, `Research`, `+`).
+pub fn sync_sidebar_workspaces(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    workspaces: &[BrowserWorkspace],
+    active_ws_id: &str,
+    on_select_ws: fn(&str),
+    on_add_ws: fn(&'static str),
+) {
+    if handles.sidebar_workspaces_box.is_null() {
+        return;
+    }
+    let (Some(box_pack_start), Some(btn_new)) = (api.gtk_box_pack_start, api.gtk_button_new_with_label)
+    else {
+        return;
+    };
+    clear_container_children(api, handles.sidebar_workspaces_box);
+    let sig_clicked = WebKitApi::cstring("clicked");
+    unsafe {
+        for ws in workspaces.iter().take(6) {
+            let short: String = ws.name.chars().take(5).collect();
+            let lbl_c = WebKitApi::cstring(&short);
+            let btn = btn_new(lbl_c.as_ptr());
+            let active = ws.id == active_ws_id;
+            set_widget_name(
+                api,
+                btn,
+                match active {
+                    true => "zenko-ws-pill-active",
+                    false => "zenko-ws-pill",
+                },
+            );
+            set_tooltip(
+                api,
+                btn,
+                &format!("Workspace: {} (Container: {})", ws.name, ws.default_container),
+            );
+            let ctx = Box::new(SidebarValueCtx {
+                value: ws.id.clone(),
+                callback: on_select_ws,
+            });
+            (api.g_signal_connect_data)(
+                btn,
+                sig_clicked.as_ptr(),
+                on_sidebar_value_clicked as *const c_void,
+                Box::into_raw(ctx) as *mut c_void,
+                drop_sidebar_value_ctx as *const c_void,
+                0,
+            );
+            box_pack_start(handles.sidebar_workspaces_box, btn, 1, 1, 0);
+            (api.gtk_widget_show_all)(btn);
+        }
+        let add_c = WebKitApi::cstring("+");
+        let add_btn = btn_new(add_c.as_ptr());
+        set_widget_name(api, add_btn, "zenko-ws-pill");
+        set_tooltip(api, add_btn, "Create new Workspace");
+        let actx = Box::new(NavActionCtx {
+            on_action: on_add_ws,
+            action: "ws_new_prompt",
+        });
+        (api.g_signal_connect_data)(
+            add_btn,
+            sig_clicked.as_ptr(),
+            on_nav_clicked as *const c_void,
+            Box::into_raw(actx) as *mut c_void,
+            ptr::null(),
+            0,
+        );
+        box_pack_start(handles.sidebar_workspaces_box, add_btn, 0, 0, 0);
+        (api.gtk_widget_show_all)(add_btn);
+    }
+}
+
+/// Updates the URL bar Zenko Shield button icon, color, and live blocked count badge.
+pub fn update_shield_badge(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    theme: &BrowserThemeColors,
+    icon_pack_id: &str,
+    shield_active: bool,
+    blocked_count: u64,
+    site_host: &str,
+) {
+    if handles.shield_btn.is_null() {
+        return;
+    }
+    let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
+    let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
+    let accent = sanitize_css_color(&theme.accent, "#ea5829");
+    let count_lbl = match (shield_active, blocked_count) {
+        (true, n) if n > 0 => Some(format!(" {n}")),
+        _ => None,
+    };
+    set_button_svg_icon(
+        api,
+        handles.shield_btn,
+        icon_pack_id,
+        match shield_active {
+            true => ChromeIcon::Shield,
+            false => ChromeIcon::ShieldOff,
+        },
+        match shield_active {
+            true => &accent,
+            false => &muted,
+        },
+        &bg,
+        14,
+        match shield_active {
+            true => "◈",
+            false => "◇",
+        },
+        count_lbl.as_deref(),
+    );
+    set_widget_name(
+        api,
+        handles.shield_btn,
+        match shield_active {
+            true => "zenko-shield-btn",
+            false => "zenko-shield-btn-paused",
+        },
+    );
+    let tip = match (shield_active, site_host.is_empty()) {
+        (true, false) => format!("Zenko Shield active on {site_host} ({blocked_count} blocked) — click for controls"),
+        (false, false) => format!("Zenko Shield paused on {site_host} — click to resume"),
+        (true, true) => format!("Zenko Shield active ({blocked_count} blocked)"),
+        (false, true) => "Zenko Shield paused — click to enable".to_string(),
+    };
+    set_tooltip(api, handles.shield_btn, &tip);
+}
+
+/// Updates the URL bar per-site zoom pill (auto-hidden at 100%, click resets to 100%).
+pub fn update_zoom_pill(api: &WebKitApi, handles: &ChromeHandles, zoom_level: f64) {
+    if handles.zoom_pill_btn.is_null() {
+        return;
+    }
+    let pct = (zoom_level * 100.0).round() as i32;
+    if (pct - 100).abs() <= 1 {
+        if let Some(hide_fn) = api.gtk_widget_hide {
+            unsafe { hide_fn(handles.zoom_pill_btn) };
+        }
+    } else {
+        if let Some(set_lbl) = api.gtk_button_set_label {
+            let txt = format!("{pct}%");
+            let c = WebKitApi::cstring(&txt);
+            unsafe { set_lbl(handles.zoom_pill_btn, c.as_ptr()) };
+        }
+        unsafe { (api.gtk_widget_show)(handles.zoom_pill_btn) };
+    }
+}
+
+pub fn is_shield_bar_visible(api: &WebKitApi, handles: &ChromeHandles) -> bool {
+    !handles.shield_bar.is_null()
+        && api
+            .gtk_widget_get_visible
+            .map(|f| unsafe { f(handles.shield_bar) != 0 })
+            .unwrap_or(false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn show_shield_bar(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    host: &str,
+    site_paused: bool,
+    global_enabled: bool,
+    aggressive: bool,
+    cookie_banners: bool,
+    clean_links: bool,
+    blocked_count: u64,
+) {
+    if handles.shield_bar.is_null() {
+        return;
+    }
+    if !handles.shield_label.is_null()
+        && let Some(set_txt) = api.gtk_label_set_text
+    {
+        let target = match host.is_empty() {
+            true => "Global",
+            false => host,
+        };
+        let status = match (global_enabled, site_paused) {
+            (false, _) => "Disabled",
+            (true, true) => "Paused on site",
+            (true, false) => "Active",
+        };
+        let msg = format!("Zenko Shield · {target} · {status} ({blocked_count} blocked)");
+        let c = WebKitApi::cstring(&msg);
+        unsafe { set_txt(handles.shield_label, c.as_ptr()) };
+    }
+    if !handles.shield_site_btn.is_null()
+        && let Some(set_lbl) = api.gtk_button_set_label
+    {
+        let lbl = match site_paused {
+            true => "Resume Site",
+            false => "Pause Site",
+        };
+        let c = WebKitApi::cstring(lbl);
+        unsafe { set_lbl(handles.shield_site_btn, c.as_ptr()) };
+        set_widget_name(
+            api,
+            handles.shield_site_btn,
+            match site_paused {
+                true => "zenko-shield-pill-on",
+                false => "zenko-shield-pill",
+            },
+        );
+    }
+    if !handles.shield_level_btn.is_null()
+        && let Some(set_lbl) = api.gtk_button_set_label
+    {
+        let lbl = match aggressive {
+            true => "Level: Aggressive",
+            false => "Level: Standard",
+        };
+        let c = WebKitApi::cstring(lbl);
+        unsafe { set_lbl(handles.shield_level_btn, c.as_ptr()) };
+    }
+    if !handles.shield_cookie_btn.is_null()
+        && let Some(set_lbl) = api.gtk_button_set_label
+    {
+        let c = WebKitApi::cstring(match cookie_banners {
+            true => "Cookies: Blocked",
+            false => "Cookies: Off",
+        });
+        unsafe { set_lbl(handles.shield_cookie_btn, c.as_ptr()) };
+    }
+    if !handles.shield_clean_btn.is_null()
+        && let Some(set_lbl) = api.gtk_button_set_label
+    {
+        let c = WebKitApi::cstring(match clean_links {
+            true => "Clean Links: On",
+            false => "Clean Links: Off",
+        });
+        unsafe { set_lbl(handles.shield_clean_btn, c.as_ptr()) };
+    }
+    unsafe { (api.gtk_widget_show)(handles.shield_bar) };
+}
+
+pub fn hide_shield_bar(api: &WebKitApi, handles: &ChromeHandles) {
+    if !handles.shield_bar.is_null()
+        && let Some(hide_fn) = api.gtk_widget_hide
+    {
+        unsafe { hide_fn(handles.shield_bar) };
+    }
+}
+
+pub fn is_palette_bar_visible(api: &WebKitApi, handles: &ChromeHandles) -> bool {
+    !handles.palette_bar.is_null()
+        && api
+            .gtk_widget_get_visible
+            .map(|f| unsafe { f(handles.palette_bar) != 0 })
+            .unwrap_or(false)
+}
+
+pub fn show_palette_bar(api: &WebKitApi, handles: &ChromeHandles) {
+    if handles.palette_bar.is_null() {
+        return;
+    }
+    if !handles.palette_entry.is_null()
+        && let Some(set_txt) = api.gtk_entry_set_text
+    {
+        let empty = WebKitApi::cstring("");
+        unsafe { set_txt(handles.palette_entry, empty.as_ptr()) };
+    }
+    unsafe { (api.gtk_widget_show)(handles.palette_bar) };
+    if !handles.palette_entry.is_null()
+        && let Some(grab) = api.gtk_widget_grab_focus
+    {
+        unsafe { grab(handles.palette_entry) };
+    }
+}
+
+pub fn hide_palette_bar(api: &WebKitApi, handles: &ChromeHandles) {
+    if !handles.palette_bar.is_null()
+        && let Some(hide_fn) = api.gtk_widget_hide
+    {
+        unsafe { hide_fn(handles.palette_bar) };
+    }
+}
+
+struct PalettePickCtx {
+    kind: PaletteItemKind,
+    callback: fn(PaletteItemKind),
+}
+
+extern "C" fn on_palette_row_clicked(_btn: *mut c_void, user_data: *mut c_void) {
+    if user_data.is_null() {
+        return;
+    }
+    let ctx = unsafe { &*(user_data as *const PalettePickCtx) };
+    (ctx.callback)(ctx.kind.clone());
+}
+
+extern "C" fn drop_palette_pick_ctx(user_data: *mut c_void) {
+    if !user_data.is_null() {
+        unsafe {
+            let _ = Box::from_raw(user_data as *mut PalettePickCtx);
+        }
+    }
+}
+
+pub fn sync_palette_results(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    items: &[PaletteItem],
+    on_pick: fn(PaletteItemKind),
+) {
+    if handles.palette_results_box.is_null() {
+        return;
+    }
+    let (Some(box_pack_start), Some(btn_new)) = (api.gtk_box_pack_start, api.gtk_button_new_with_label)
+    else {
+        return;
+    };
+    clear_container_children(api, handles.palette_results_box);
+    let sig_clicked = WebKitApi::cstring("clicked");
+    unsafe {
+        for item in items.iter().take(9) {
+            let row_text = match item.shortcut.is_empty() {
+                true => format!("[{}]  {}", item.badge, item.title),
+                false => format!("[{}]  {}  ({})", item.badge, item.title, item.shortcut),
+            };
+            let lbl_c = WebKitApi::cstring(&row_text);
+            let btn = btn_new(lbl_c.as_ptr());
+            set_widget_name(api, btn, "zenko-palette-row");
+            style_left_ellipsized_button(api, btn);
+            if !item.subtitle.is_empty() {
+                set_tooltip(api, btn, &item.subtitle);
+            }
+            let ctx = Box::new(PalettePickCtx {
+                kind: item.kind.clone(),
+                callback: on_pick,
+            });
+            (api.g_signal_connect_data)(
+                btn,
+                sig_clicked.as_ptr(),
+                on_palette_row_clicked as *const c_void,
+                Box::into_raw(ctx) as *mut c_void,
+                drop_palette_pick_ctx as *const c_void,
+                0,
+            );
+            box_pack_start(handles.palette_results_box, btn, 0, 0, 0);
+            (api.gtk_widget_show_all)(btn);
+        }
+    }
+}
+
+pub fn is_glance_bar_visible(api: &WebKitApi, handles: &ChromeHandles) -> bool {
+    !handles.glance_bar.is_null()
+        && api
+            .gtk_widget_get_visible
+            .map(|f| unsafe { f(handles.glance_bar) != 0 })
+            .unwrap_or(false)
+}
+
+pub fn show_glance_bar(api: &WebKitApi, handles: &ChromeHandles, title_text: &str) {
+    if handles.glance_bar.is_null() {
+        return;
+    }
+    if !handles.glance_label.is_null()
+        && let Some(set_txt) = api.gtk_label_set_text
+    {
+        let c = WebKitApi::cstring(title_text);
+        unsafe { set_txt(handles.glance_label, c.as_ptr()) };
+    }
+    unsafe { (api.gtk_widget_show)(handles.glance_bar) };
+}
+
+pub fn hide_glance_bar(api: &WebKitApi, handles: &ChromeHandles) {
+    if !handles.glance_bar.is_null()
+        && let Some(hide_fn) = api.gtk_widget_hide
+    {
+        unsafe { hide_fn(handles.glance_bar) };
+    }
+}
+
+pub fn is_sidebar_ws_add_bar_visible(api: &WebKitApi, handles: &ChromeHandles) -> bool {
+    !handles.sidebar_ws_add_bar.is_null()
+        && api
+            .gtk_widget_get_visible
+            .map(|f| unsafe { f(handles.sidebar_ws_add_bar) != 0 })
+            .unwrap_or(false)
+}
+
+pub fn show_sidebar_ws_add_bar(api: &WebKitApi, handles: &ChromeHandles) {
+    if handles.sidebar_ws_add_bar.is_null() {
+        return;
+    }
+    if !handles.sidebar_ws_add_entry.is_null()
+        && let Some(set_txt) = api.gtk_entry_set_text
+    {
+        let empty = WebKitApi::cstring("");
+        unsafe { set_txt(handles.sidebar_ws_add_entry, empty.as_ptr()) };
+    }
+    unsafe { (api.gtk_widget_show)(handles.sidebar_ws_add_bar) };
+    if !handles.sidebar_ws_add_entry.is_null()
+        && let Some(grab) = api.gtk_widget_grab_focus
+    {
+        unsafe { grab(handles.sidebar_ws_add_entry) };
+    }
+}
+
+pub fn hide_sidebar_ws_add_bar(api: &WebKitApi, handles: &ChromeHandles) {
+    if !handles.sidebar_ws_add_bar.is_null()
+        && let Some(hide_fn) = api.gtk_widget_hide
+    {
+        unsafe { hide_fn(handles.sidebar_ws_add_bar) };
+    }
+}
+
+/// Applies Zen-style Compact Mode by collapsing the left sidebar & top headerbar cleanly.
+pub fn set_compact_mode_chrome(api: &WebKitApi, handles: &ChromeHandles, compact: bool) {
+    set_sidebar_visible(api, handles, !compact);
+    if !handles.headerbar.is_null() {
+        match compact {
+            true => {
+                if let Some(hide_fn) = api.gtk_widget_hide {
+                    unsafe { hide_fn(handles.headerbar) };
+                }
+            }
+            false => unsafe { (api.gtk_widget_show)(handles.headerbar) },
         }
     }
 }
@@ -2857,6 +3850,14 @@ extern "C" fn on_nav_clicked(_btn: *mut c_void, user_data: *mut c_void) {
     (ctx.on_action)(ctx.action);
 }
 
+#[derive(Clone, Copy)]
+pub struct ChromeExtraCallbacks {
+    pub on_palette_change: fn(&str),
+    pub on_palette_submit: fn(&str),
+    pub on_ws_create_submit: fn(&str),
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn attach_minimal_chrome(
     api: &WebKitApi,
     window: *mut c_void,
@@ -2869,6 +3870,7 @@ pub fn attach_minimal_chrome(
     on_find_change: fn(&str),
     on_bm_search_change: fn(&str),
     on_bm_folder_submit: fn(&str),
+    extra: ChromeExtraCallbacks,
 ) -> ChromeHandles {
     set_widget_name(api, window, "zenko-window");
     let css_provider = install_global_css_provider_with_font(api, theme, font_preset_id);
@@ -2980,7 +3982,7 @@ pub fn attach_minimal_chrome(
         }
         hb_pack_start(hb, left_box);
 
-        // Center: compact centered URL search bar + right-side Bookmark star inside a unified pill
+        // Center: [Zenko Shield button] + [URL bar] + [Zoom Pill] + [Reader Mode] + [Bookmark Star]
         let center_box = box_new(GTK_ORIENTATION_HORIZONTAL, 0);
         set_widget_name(api, center_box, "zenko-url-group");
         if let Some(set_hexp) = api.gtk_widget_set_hexpand {
@@ -2989,6 +3991,25 @@ pub fn attach_minimal_chrome(
         if let Some(set_halign) = api.gtk_widget_set_halign {
             set_halign(center_box, GTK_ALIGN_CENTER);
         }
+
+        let sh_lbl = WebKitApi::cstring("◈");
+        let shield_btn = btn_new(sh_lbl.as_ptr());
+        set_widget_name(api, shield_btn, "zenko-shield-btn");
+        set_tooltip(api, shield_btn, "Zenko Shield — Site ad/tracker controls (Ctrl+Shift+E)");
+        let sh_ctx = Box::new(NavActionCtx {
+            on_action: on_nav_action,
+            action: "shield_popover",
+        });
+        (api.g_signal_connect_data)(
+            shield_btn,
+            sig_clicked.as_ptr(),
+            on_nav_clicked as *const c_void,
+            Box::into_raw(sh_ctx) as *mut c_void,
+            ptr::null(),
+            0,
+        );
+        box_pack_start(center_box, shield_btn, 0, 0, 0);
+
         let mut title_label = ptr::null_mut();
         let mut url_entry = ptr::null_mut();
         let mut url_completion_store = ptr::null_mut();
@@ -3073,6 +4094,51 @@ pub fn attach_minimal_chrome(
             title_label = lbl;
         }
 
+        // Per-site Zoom pill (hidden at 100%, click resets to 100%)
+        let zm_lbl = WebKitApi::cstring("100%");
+        let zoom_pill_btn = btn_new(zm_lbl.as_ptr());
+        set_widget_name(api, zoom_pill_btn, "zenko-zoom-pill");
+        set_tooltip(api, zoom_pill_btn, "Per-site zoom level — click to reset to 100% (Ctrl+0)");
+        (api.gtk_widget_show_all)(zoom_pill_btn);
+        if let Some(hide_fn) = api.gtk_widget_hide {
+            hide_fn(zoom_pill_btn);
+        }
+        if let Some(no_show) = api.gtk_widget_set_no_show_all {
+            no_show(zoom_pill_btn, 1);
+        }
+        let zm_ctx = Box::new(NavActionCtx {
+            on_action: on_nav_action,
+            action: "zoom_reset",
+        });
+        (api.g_signal_connect_data)(
+            zoom_pill_btn,
+            sig_clicked.as_ptr(),
+            on_nav_clicked as *const c_void,
+            Box::into_raw(zm_ctx) as *mut c_void,
+            ptr::null(),
+            0,
+        );
+        box_pack_start(center_box, zoom_pill_btn, 0, 0, 0);
+
+        // Native Reader Mode button (F9)
+        let rd_lbl = WebKitApi::cstring("▤");
+        let reader_btn = btn_new(rd_lbl.as_ptr());
+        set_widget_name(api, reader_btn, "zenko-url-tool");
+        set_tooltip(api, reader_btn, "Toggle Native Reader Mode (F9)");
+        let rd_ctx = Box::new(NavActionCtx {
+            on_action: on_nav_action,
+            action: "reader_toggle",
+        });
+        (api.g_signal_connect_data)(
+            reader_btn,
+            sig_clicked.as_ptr(),
+            on_nav_clicked as *const c_void,
+            Box::into_raw(rd_ctx) as *mut c_void,
+            ptr::null(),
+            0,
+        );
+        box_pack_start(center_box, reader_btn, 0, 0, 0);
+
         // Bookmark button attached on the right side of the search bar
         let bm_lbl = WebKitApi::cstring("☆");
         let bookmark_btn = btn_new(bm_lbl.as_ptr());
@@ -3096,8 +4162,59 @@ pub fn attach_minimal_chrome(
             set_custom(hb, center_box);
         }
 
-        // Right: Downloads pill + DevTools (`</>`) + Take-Over icon (`⏸`/`▶`) + Window Controls
+        // Right: Downloads/Toast pill + Split + Screenshot + Compact + DevTools + Take-Over + Window Controls
         let win_box = box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+
+        let sp_lbl = WebKitApi::cstring("◫");
+        let split_btn = btn_new(sp_lbl.as_ptr());
+        set_widget_name(api, split_btn, "zenko-nav");
+        set_tooltip(api, split_btn, "Toggle Split View (Ctrl+Alt+S)");
+        let sp_ctx = Box::new(NavActionCtx {
+            on_action: on_nav_action,
+            action: "split_toggle",
+        });
+        (api.g_signal_connect_data)(
+            split_btn,
+            sig_clicked.as_ptr(),
+            on_nav_clicked as *const c_void,
+            Box::into_raw(sp_ctx) as *mut c_void,
+            ptr::null(),
+            0,
+        );
+
+        let sc_lbl = WebKitApi::cstring("◎");
+        let screenshot_btn = btn_new(sc_lbl.as_ptr());
+        set_widget_name(api, screenshot_btn, "zenko-nav");
+        set_tooltip(api, screenshot_btn, "Capture Screenshot to File & Clipboard (Ctrl+Shift+S)");
+        let sc_ctx = Box::new(NavActionCtx {
+            on_action: on_nav_action,
+            action: "screenshot_visible",
+        });
+        (api.g_signal_connect_data)(
+            screenshot_btn,
+            sig_clicked.as_ptr(),
+            on_nav_clicked as *const c_void,
+            Box::into_raw(sc_ctx) as *mut c_void,
+            ptr::null(),
+            0,
+        );
+
+        let cm_lbl = WebKitApi::cstring("⛶");
+        let compact_btn = btn_new(cm_lbl.as_ptr());
+        set_widget_name(api, compact_btn, "zenko-nav");
+        set_tooltip(api, compact_btn, "Toggle Compact Mode (Ctrl+Alt+C)");
+        let cm_ctx = Box::new(NavActionCtx {
+            on_action: on_nav_action,
+            action: "compact_toggle",
+        });
+        (api.g_signal_connect_data)(
+            compact_btn,
+            sig_clicked.as_ptr(),
+            on_nav_clicked as *const c_void,
+            Box::into_raw(cm_ctx) as *mut c_void,
+            ptr::null(),
+            0,
+        );
 
         let dt_lbl = WebKitApi::cstring("</>");
         let devtools_btn = btn_new(dt_lbl.as_ptr());
@@ -3201,12 +4318,19 @@ pub fn attach_minimal_chrome(
         );
 
         box_pack_start(win_box, download_pill, 0, 0, 2);
+        box_pack_start(win_box, split_btn, 0, 0, 0);
+        box_pack_start(win_box, screenshot_btn, 0, 0, 0);
+        box_pack_start(win_box, compact_btn, 0, 0, 0);
         box_pack_start(win_box, devtools_btn, 0, 0, 1);
         box_pack_start(win_box, takeover_btn, 0, 0, 2);
         box_pack_start(win_box, min_btn, 0, 0, 0);
         box_pack_start(win_box, max_btn, 0, 0, 0);
         box_pack_start(win_box, close_btn, 0, 0, 0);
         hb_pack_end(hb, win_box);
+        (api.gtk_widget_show_all)(hb);
+        if let Some(no_show) = api.gtk_widget_set_no_show_all {
+            no_show(hb, 1);
+        }
         win_titlebar(window, hb);
 
         // Root horizontal container: [Zen-style Left Sidebar, Main Content Box]
@@ -3230,7 +4354,7 @@ pub fn attach_minimal_chrome(
             ("⌂", "home", "Start Page (zenko://home)"),
             ("+", "new_tab", "New Tab (Ctrl+T)"),
             ("★", "toggle_bookmarks_panel", "Bookmarks Sidebar (Ctrl+Shift+O)"),
-            ("⌕", "find_open", "Find in Page (Ctrl+F)"),
+            ("⌘", "palette_open", "Command Palette & Tab Switcher (Ctrl+K)"),
         ] {
             let l = WebKitApi::cstring(glyph);
             let b = btn_new(l.as_ptr());
@@ -3252,19 +4376,31 @@ pub fn attach_minimal_chrome(
                 "home" => sidebar_home_btn = b,
                 "new_tab" => sidebar_new_tab_btn = b,
                 "toggle_bookmarks_panel" => sidebar_bm_action_btn = b,
-                "find_open" => sidebar_find_btn = b,
+                "palette_open" => sidebar_find_btn = b,
                 _ => {}
             }
             box_pack_start(sb_actions, b, 1, 1, 0);
         }
         box_pack_start(sidebar, sb_actions, 0, 0, 0);
 
-        // Pane A (default): Vertical Tabs list
+        // Pane A (default): Essentials Grid + Vertical Workspace Tabs list
         let sidebar_tabs_pane = box_new(GTK_ORIENTATION_VERTICAL, 2);
         set_widget_name(api, sidebar_tabs_pane, "zenko-sidebar-tabs-pane");
         if let Some(set_vexp) = api.gtk_widget_set_vexpand {
             set_vexp(sidebar_tabs_pane, 1);
         }
+        let ess_hdr_c = WebKitApi::cstring("ESSENTIALS");
+        let ess_hdr = (api.gtk_label_new)(ess_hdr_c.as_ptr());
+        set_widget_name(api, ess_hdr, "zenko-sidebar-section");
+        if let Some(set_halign) = api.gtk_widget_set_halign {
+            set_halign(ess_hdr, GTK_ALIGN_START);
+        }
+        box_pack_start(sidebar_tabs_pane, ess_hdr, 0, 0, 0);
+
+        let sidebar_essentials_box = box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+        set_widget_name(api, sidebar_essentials_box, "zenko-essentials-grid");
+        box_pack_start(sidebar_tabs_pane, sidebar_essentials_box, 0, 0, 0);
+
         let tabs_hdr_c = WebKitApi::cstring("TABS");
         let tabs_hdr = (api.gtk_label_new)(tabs_hdr_c.as_ptr());
         set_widget_name(api, tabs_hdr, "zenko-sidebar-section");
@@ -3495,7 +4631,70 @@ pub fn attach_minimal_chrome(
         }
         box_pack_start(sidebar, sidebar_bm_pane, 1, 1, 0);
 
-        // Bottom footer of left sidebar: Settings button only (`zenko://settings`, Ctrl+,)
+        // Zen-style Workspaces Switcher Strip + inline "+ Workspace" input bar
+        let mut sidebar_ws_add_bar = ptr::null_mut();
+        let mut sidebar_ws_add_entry = ptr::null_mut();
+        if let Some(entry_new) = api.gtk_entry_new {
+            let ws_bar = box_new(GTK_ORIENTATION_HORIZONTAL, 3);
+            set_widget_name(api, ws_bar, "zenko-bm-folder-bar");
+            let ws_entry = entry_new();
+            set_widget_name(api, ws_entry, "zenko-bm-folder-entry");
+            if let Some(set_ph) = api.gtk_entry_set_placeholder_text {
+                let ph = WebKitApi::cstring("New workspace...");
+                set_ph(ws_entry, ph.as_ptr());
+            }
+            if let Some(set_wc) = api.gtk_entry_set_width_chars {
+                set_wc(ws_entry, 10);
+            }
+            let sig_act = WebKitApi::cstring("activate");
+            let wctx = Box::new(EntrySubmitCtx {
+                api: *api,
+                entry: ws_entry,
+                on_submit: extra.on_ws_create_submit,
+            });
+            (api.g_signal_connect_data)(
+                ws_entry,
+                sig_act.as_ptr(),
+                on_entry_submit_signal as *const c_void,
+                Box::into_raw(wctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+            box_pack_start(ws_bar, ws_entry, 1, 1, 0);
+            let ok_c = WebKitApi::cstring("Add");
+            let ok_btn = btn_new(ok_c.as_ptr());
+            set_widget_name(api, ok_btn, "zenko-bm-folder-ok");
+            let ok_ctx = Box::new(EntrySubmitCtx {
+                api: *api,
+                entry: ws_entry,
+                on_submit: extra.on_ws_create_submit,
+            });
+            (api.g_signal_connect_data)(
+                ok_btn,
+                sig_clicked.as_ptr(),
+                on_entry_submit_signal as *const c_void,
+                Box::into_raw(ok_ctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+            box_pack_start(ws_bar, ok_btn, 0, 0, 0);
+            (api.gtk_widget_show_all)(ws_bar);
+            if let Some(hide_fn) = api.gtk_widget_hide {
+                hide_fn(ws_bar);
+            }
+            if let Some(no_show) = api.gtk_widget_set_no_show_all {
+                no_show(ws_bar, 1);
+            }
+            box_pack_start(sidebar, ws_bar, 0, 0, 0);
+            sidebar_ws_add_bar = ws_bar;
+            sidebar_ws_add_entry = ws_entry;
+        }
+
+        let sidebar_workspaces_box = box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+        set_widget_name(api, sidebar_workspaces_box, "zenko-workspaces-bar");
+        box_pack_start(sidebar, sidebar_workspaces_box, 0, 0, 0);
+
+        // Bottom footer of left sidebar: Settings button (`zenko://settings`, Ctrl+,)
         let sb_footer = box_new(GTK_ORIENTATION_VERTICAL, 0);
         set_widget_name(api, sb_footer, "zenko-sidebar-footer");
         let set_lbl = WebKitApi::cstring("⚙  Settings");
@@ -3525,7 +4724,8 @@ pub fn attach_minimal_chrome(
         }
         box_pack_start(root_box, sidebar, 0, 0, 0);
 
-        // Vertical main content card with curved viewport framing: [Find Bar, Vault Bar, GtkNotebook]
+        // Vertical main content card with curved viewport framing:
+        // [Shield Bar, Palette Bar, Find Bar, Vault Bar, Glance Bar, GtkPaned(Notebook | Split Pane)]
         let content_box = box_new(GTK_ORIENTATION_VERTICAL, 0);
         set_widget_name(api, content_box, "zenko-viewport-frame");
         if let Some(set_hexp) = api.gtk_widget_set_hexpand {
@@ -3534,6 +4734,145 @@ pub fn attach_minimal_chrome(
         if let Some(set_vexp) = api.gtk_widget_set_vexpand {
             set_vexp(content_box, 1);
         }
+
+        // 1. Hidden-by-default Zenko Shield Per-Site Quick Controls bar
+        let shield_bar = box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        set_widget_name(api, shield_bar, "zenko-shield-bar");
+        let sh_txt_c = WebKitApi::cstring("Zenko Shield · Active");
+        let shield_label = (api.gtk_label_new)(sh_txt_c.as_ptr());
+        set_widget_name(api, shield_label, "zenko-vault-label");
+        if let Some(ell) = api.gtk_label_set_ellipsize {
+            ell(shield_label, PANGO_ELLIPSIZE_END);
+        }
+        box_pack_start(shield_bar, shield_label, 1, 1, 2);
+
+        let mut shield_site_btn = ptr::null_mut();
+        let mut shield_level_btn = ptr::null_mut();
+        let mut shield_cookie_btn = ptr::null_mut();
+        let mut shield_clean_btn = ptr::null_mut();
+        for (lbl, act, tip) in [
+            ("Pause Site", "shield_toggle_site", "Pause/resume Zenko Shield on current site"),
+            ("Level: Standard", "shield_toggle_level", "Switch Standard / Aggressive filtering"),
+            ("Cookies: Blocked", "shield_toggle_cookies", "Toggle GDPR cookie banner blocker"),
+            ("Clean Links: On", "shield_toggle_clean", "Toggle tracking param stripping & debouncing"),
+            ("Settings", "open_settings", "Open full Zenko Shield settings"),
+            ("×", "shield_close", "Close Shield panel (Esc)"),
+        ] {
+            let lc = WebKitApi::cstring(lbl);
+            let b = btn_new(lc.as_ptr());
+            set_widget_name(api, b, "zenko-shield-pill");
+            set_tooltip(api, b, tip);
+            let bctx = Box::new(NavActionCtx {
+                on_action: on_nav_action,
+                action: act,
+            });
+            (api.g_signal_connect_data)(
+                b,
+                sig_clicked.as_ptr(),
+                on_nav_clicked as *const c_void,
+                Box::into_raw(bctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+            match act {
+                "shield_toggle_site" => shield_site_btn = b,
+                "shield_toggle_level" => shield_level_btn = b,
+                "shield_toggle_cookies" => shield_cookie_btn = b,
+                "shield_toggle_clean" => shield_clean_btn = b,
+                _ => {}
+            }
+            box_pack_start(shield_bar, b, 0, 0, 0);
+        }
+        (api.gtk_widget_show_all)(shield_bar);
+        if let Some(hide_fn) = api.gtk_widget_hide {
+            hide_fn(shield_bar);
+        }
+        if let Some(no_show) = api.gtk_widget_set_no_show_all {
+            no_show(shield_bar, 1);
+        }
+        box_pack_start(content_box, shield_bar, 0, 0, 0);
+
+        // 2. Hidden-by-default Floating Command Palette (`Ctrl+K`) with fuzzy ranking + `@tabs`
+        let mut palette_bar = ptr::null_mut();
+        let mut palette_entry = ptr::null_mut();
+        let mut palette_results_box = ptr::null_mut();
+        if let Some(entry_new) = api.gtk_entry_new {
+            let pbar = box_new(GTK_ORIENTATION_VERTICAL, 4);
+            set_widget_name(api, pbar, "zenko-palette-bar");
+            let prow = box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+            let pentry = entry_new();
+            set_widget_name(api, pentry, "zenko-palette-entry");
+            if let Some(set_ph) = api.gtk_entry_set_placeholder_text {
+                let ph = WebKitApi::cstring(
+                    "Command Palette — type command, @tabs, @bm, @history, !bang, or URL (Esc to close)",
+                );
+                set_ph(pentry, ph.as_ptr());
+            }
+            let sig_changed = WebKitApi::cstring("changed");
+            let ch_ctx = Box::new(FindQueryCtx {
+                api: *api,
+                on_query: extra.on_palette_change,
+            });
+            (api.g_signal_connect_data)(
+                pentry,
+                sig_changed.as_ptr(),
+                on_find_entry_changed as *const c_void,
+                Box::into_raw(ch_ctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+            let sig_act = WebKitApi::cstring("activate");
+            let sub_ctx = Box::new(EntrySubmitCtx {
+                api: *api,
+                entry: pentry,
+                on_submit: extra.on_palette_submit,
+            });
+            (api.g_signal_connect_data)(
+                pentry,
+                sig_act.as_ptr(),
+                on_entry_submit_signal as *const c_void,
+                Box::into_raw(sub_ctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+            box_pack_start(prow, pentry, 1, 1, 0);
+
+            let pclose_c = WebKitApi::cstring("×");
+            let pclose = btn_new(pclose_c.as_ptr());
+            set_widget_name(api, pclose, "zenko-find-btn");
+            set_tooltip(api, pclose, "Close Command Palette (Esc)");
+            let pclose_ctx = Box::new(NavActionCtx {
+                on_action: on_nav_action,
+                action: "palette_close",
+            });
+            (api.g_signal_connect_data)(
+                pclose,
+                sig_clicked.as_ptr(),
+                on_nav_clicked as *const c_void,
+                Box::into_raw(pclose_ctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+            box_pack_start(prow, pclose, 0, 0, 0);
+            box_pack_start(pbar, prow, 0, 0, 0);
+
+            let pres = box_new(GTK_ORIENTATION_VERTICAL, 2);
+            set_widget_name(api, pres, "zenko-palette-results");
+            box_pack_start(pbar, pres, 0, 0, 0);
+
+            (api.gtk_widget_show_all)(pbar);
+            if let Some(hide_fn) = api.gtk_widget_hide {
+                hide_fn(pbar);
+            }
+            if let Some(no_show) = api.gtk_widget_set_no_show_all {
+                no_show(pbar, 1);
+            }
+            box_pack_start(content_box, pbar, 0, 0, 0);
+            palette_bar = pbar;
+            palette_entry = pentry;
+            palette_results_box = pres;
+        }
+
         let mut find_bar = ptr::null_mut();
         let mut find_entry = ptr::null_mut();
         if let Some(entry_new) = api.gtk_entry_new {
@@ -3653,13 +4992,147 @@ pub fn attach_minimal_chrome(
             no_show(vbar, 1);
         }
         box_pack_start(content_box, vbar, 0, 0, 0);
+
+        // 5. Hidden-by-default Zen-style Glance (`Alt+Click`) Floating Link Preview pane
+        let glance_bar = box_new(GTK_ORIENTATION_VERTICAL, 0);
+        set_widget_name(api, glance_bar, "zenko-glance-bar");
+        let ghead = box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+        set_widget_name(api, ghead, "zenko-glance-head");
+        let gl_c = WebKitApi::cstring("Glance Preview");
+        let glance_label = (api.gtk_label_new)(gl_c.as_ptr());
+        set_widget_name(api, glance_label, "zenko-vault-label");
+        if let Some(ell) = api.gtk_label_set_ellipsize {
+            ell(glance_label, PANGO_ELLIPSIZE_END);
+        }
+        box_pack_start(ghead, glance_label, 1, 1, 2);
+        for (lbl, act, tip) in [
+            ("Expand to Tab", "glance_expand", "Promote Glance preview into a full tab"),
+            ("Split", "glance_split", "Open Glance preview in Split View"),
+            ("Copy Clean Link", "glance_copy", "Copy tracking-free URL"),
+            ("×", "glance_close", "Dismiss Glance preview (Esc)"),
+        ] {
+            let lc = WebKitApi::cstring(lbl);
+            let b = btn_new(lc.as_ptr());
+            set_widget_name(api, b, "zenko-glance-btn");
+            set_tooltip(api, b, tip);
+            let ctx = Box::new(NavActionCtx {
+                on_action: on_nav_action,
+                action: act,
+            });
+            (api.g_signal_connect_data)(
+                b,
+                sig_clicked.as_ptr(),
+                on_nav_clicked as *const c_void,
+                Box::into_raw(ctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+            box_pack_start(ghead, b, 0, 0, 0);
+        }
+        box_pack_start(glance_bar, ghead, 0, 0, 0);
+
+        let glance_view_box = box_new(GTK_ORIENTATION_VERTICAL, 0);
+        set_widget_name(api, glance_view_box, "zenko-glance-view-host");
+        if let Some(set_sz) = api.gtk_widget_set_size_request {
+            set_sz(glance_view_box, -1, 340);
+        }
+        box_pack_start(glance_bar, glance_view_box, 1, 1, 0);
+        (api.gtk_widget_show_all)(glance_bar);
+        if let Some(hide_fn) = api.gtk_widget_hide {
+            hide_fn(glance_bar);
+        }
+        if let Some(no_show) = api.gtk_widget_set_no_show_all {
+            no_show(glance_bar, 1);
+        }
+        box_pack_start(content_box, glance_bar, 0, 0, 0);
+
+        // 6. Native `GtkPaned` hosting Primary `GtkNotebook` (child1) & Split View secondary pane (child2)
+        let mut viewport_paned = ptr::null_mut();
+        let mut split_pane_box = ptr::null_mut();
+        let mut split_header_label = ptr::null_mut();
+        let mut split_view_host = ptr::null_mut();
+        if let (Some(paned_new), Some(paned_pack2)) = (api.gtk_paned_new, api.gtk_paned_pack2) {
+            let paned = paned_new(GTK_ORIENTATION_HORIZONTAL);
+            set_widget_name(api, paned, "zenko-paned");
+            if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+                set_hexp(paned, 1);
+            }
+            if let Some(set_vexp) = api.gtk_widget_set_vexpand {
+                set_vexp(paned, 1);
+            }
+            let sp_box = box_new(GTK_ORIENTATION_VERTICAL, 0);
+            set_widget_name(api, sp_box, "zenko-split-pane");
+            let sp_head = box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+            set_widget_name(api, sp_head, "zenko-split-head");
+            let sp_lbl_c = WebKitApi::cstring("Split View");
+            let sp_lbl = (api.gtk_label_new)(sp_lbl_c.as_ptr());
+            set_widget_name(api, sp_lbl, "zenko-vault-label");
+            if let Some(ell) = api.gtk_label_set_ellipsize {
+                ell(sp_lbl, PANGO_ELLIPSIZE_END);
+            }
+            box_pack_start(sp_head, sp_lbl, 1, 1, 2);
+            for (lbl, act, tip) in [
+                ("⇄ Flip", "split_flip", "Flip Horizontal / Vertical split layout"),
+                ("Swap", "split_swap", "Swap primary and secondary split tabs"),
+                ("×", "split_close", "Close Split View (Ctrl+Alt+S)"),
+            ] {
+                let lc = WebKitApi::cstring(lbl);
+                let b = btn_new(lc.as_ptr());
+                set_widget_name(api, b, "zenko-split-btn-mini");
+                set_tooltip(api, b, tip);
+                let ctx = Box::new(NavActionCtx {
+                    on_action: on_nav_action,
+                    action: act,
+                });
+                (api.g_signal_connect_data)(
+                    b,
+                    sig_clicked.as_ptr(),
+                    on_nav_clicked as *const c_void,
+                    Box::into_raw(ctx) as *mut c_void,
+                    ptr::null(),
+                    0,
+                );
+                box_pack_start(sp_head, b, 0, 0, 0);
+            }
+            box_pack_start(sp_box, sp_head, 0, 0, 0);
+
+            let sp_host = box_new(GTK_ORIENTATION_VERTICAL, 0);
+            if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+                set_hexp(sp_host, 1);
+            }
+            if let Some(set_vexp) = api.gtk_widget_set_vexpand {
+                set_vexp(sp_host, 1);
+            }
+            box_pack_start(sp_box, sp_host, 1, 1, 0);
+
+            (api.gtk_widget_show_all)(sp_box);
+            if let Some(hide_fn) = api.gtk_widget_hide {
+                hide_fn(sp_box);
+            }
+            if let Some(no_show) = api.gtk_widget_set_no_show_all {
+                no_show(sp_box, 1);
+            }
+            paned_pack2(paned, sp_box, 1, 0);
+            box_pack_start(content_box, paned, 1, 1, 0);
+
+            viewport_paned = paned;
+            split_pane_box = sp_box;
+            split_header_label = sp_lbl;
+            split_view_host = sp_host;
+        }
+
         box_pack_start(root_box, content_box, 1, 1, 0);
         (api.gtk_container_add)(window, root_box);
 
         let handles = ChromeHandles {
             css_provider,
             window,
+            headerbar: hb,
             content_box,
+            viewport_paned,
+            split_pane_box,
+            split_header_label,
+            split_view_host,
             sidebar,
             sidebar_home_btn,
             sidebar_new_tab_btn,
@@ -3667,7 +5140,11 @@ pub fn attach_minimal_chrome(
             sidebar_find_btn,
             sidebar_settings_btn: settings_btn,
             sidebar_tabs_pane,
+            sidebar_essentials_box,
             sidebar_tabs_box,
+            sidebar_workspaces_box,
+            sidebar_ws_add_bar,
+            sidebar_ws_add_entry,
             sidebar_bm_pane,
             sidebar_bm_search,
             sidebar_bm_tree_box,
@@ -3679,6 +5156,12 @@ pub fn attach_minimal_chrome(
             forward_btn,
             reload_btn,
             new_tab_btn,
+            shield_btn,
+            zoom_pill_btn,
+            reader_btn,
+            split_btn,
+            screenshot_btn,
+            compact_btn,
             devtools_btn,
             takeover_btn,
             win_min_btn: min_btn,
@@ -3689,6 +5172,18 @@ pub fn attach_minimal_chrome(
             url_completion_store,
             bookmark_btn,
             download_pill,
+            shield_bar,
+            shield_label,
+            shield_site_btn,
+            shield_level_btn,
+            shield_cookie_btn,
+            shield_clean_btn,
+            palette_bar,
+            palette_entry,
+            palette_results_box,
+            glance_bar,
+            glance_label,
+            glance_view_box,
             find_bar,
             find_entry,
             vault_bar: vbar,

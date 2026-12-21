@@ -2,6 +2,17 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.7] - 2026-12-21
+
+### Added
+- **Pure-Rust Navigation Privacy & Fingerprint Farbling ([`privacy.rs`](crates/zenko-browser-core/src/privacy.rs)):** Added zero-regex, strictly sorted binary-search (`O(log N)`) tracking query parameter stripping (`utm_*`, `fbclid`, `gclid`, `si`, ...), bounded multi-hop anti-bounce redirector debouncing (`l.facebook.com`, `google.com/url`, `out.reddit.com`, `youtube.com/redirect`, SafeLinks), pure-arithmetic RFC1918/loopback-safe HTTPS-First upgrade, Brave-style per-session/per-origin deterministic **Fingerprint Farbling** (`Canvas`, `AudioBuffer`, `hardwareConcurrency`), and **Forgetful Browsing** (automatic cookie & storage purge when the last tab for a domain closes).
+- **Cookie Consent Banner Blocker & URL Bar Zenko Shield Panel:** Added built-in EasyList Cookie / CMP blocking rules in [`adblock.rs`](crates/zenko-browser-core/src/adblock.rs) and a live URL bar Shield badge + quick per-site toggle bar (`Ctrl+Shift+E` — Pause on Site, Standard/Aggressive, Cookie Banners, Clean Links) in [`chrome.rs`](crates/zenko-webkit/src/chrome.rs) and [`engine.rs`](crates/zenko-webkit/src/engine.rs).
+- **Zen-Style Split View, Glance Preview, Compact Mode, Workspaces & Essentials:** Added native `GtkPaned` side-by-side / vertical Split View (`Ctrl+Alt+S`, Flip, Swap) with a `slot_box` notebook invariant, `Alt+Click` floating ephemeral **Glance** link preview (`Expand to Tab`, `Split`, `Copy Clean Link`, `Esc`), distraction-free **Compact Mode** (`Ctrl+Alt+C`), switchable **Workspaces** (`Personal`, `Work`, `Dev`, `Research`, `Ctrl+Alt+1..4`, `+` inline creator), and permanent sidebar **Essentials** pins persisted atomically (`0o600`) in [`workspaces.rs`](crates/zenko-browser-core/src/workspaces.rs).
+- **Floating Command Palette (`Ctrl+K`) & Firefox Awesomebar Prefix Engine:** Added deterministic weighted subsequence fuzzy scoring (`fuzzy_match_score`) + `@tabs` / `%`, `@bm`, `@history`, `@settings`, and `>` filters across open tabs, commands, workspaces, bookmarks, and history in [`workspaces.rs`](crates/zenko-browser-core/src/workspaces.rs) and [`features.rs`](crates/zenko-webkit/src/features.rs).
+- **Multi-Account Containers (`Personal`, `Work`, `Dev`, `Banking`, `Temporary`):** Backed natively by isolated `WebKitWebsiteDataManager` cookie jars (`<profile_dir>/containers/<id>/` + ephemeral in-memory containers) with sidebar container badges and per-container clear controls in Settings → Privacy.
+- **Native Reader Mode (`F9`):** Added [`reader.rs`](crates/zenko-webkit/src/reader.rs) with a pure-DOM Readability density scoring algorithm and safe Rust-escaped 60/30/10 renderer inheriting active `BrowserThemeColors` and the 14 Typography presets.
+- **Firefox / Helium Daily QoL Pack & 104+ Local `!Bangs`:** Added per-tab live audio indicator & WebKit2GTK 2.52-safe DOM media mute (`Ctrl+M`), per-site zoom memory (`browser_zoom.json`, URL bar pill, binary-step `ZBROWSER_ZOOM_STEPS`), right-click GTK3 Tab Power Menu, manual Tab Sleep/Hibernate, native visible & full-page PNG screenshot tool (`Ctrl+Shift+S` — saves PNG & copies to GTK clipboard), `Ctrl+Shift+C` Copy Clean Link, and 104+ sorted binary-searched built-in `!bangs` plus a Custom `!Bangs` CRUD editor in `zenko://settings`.
+
 ## [0.1.6] - 2026-12-21
 
 ### Added

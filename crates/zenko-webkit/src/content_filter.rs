@@ -18,7 +18,7 @@ use zenko_browser_core::{
     ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_WEBKIT_CONTENT_FILTER_DIR_NAME,
     ZBROWSER_WEBKIT_CONTENT_FILTER_ID, ZBROWSER_WEBKIT_CONTENT_FILTER_TMP_PREFIX,
     ZBROWSER_WEBKIT_HEADLESS_ASSET_FILTER_ID, ZBROWSER_WEBKIT_HEADLESS_BLOCKED_RESOURCE_TYPES,
-    build_active_adblock_ruleset, save_cached_filter_list,
+    build_active_adblock_ruleset_with_options, compile_farbling_script, save_cached_filter_list,
 };
 
 /// Compiled Zenko Shield bundle combining WebKit C++ DFA filter rules + `DOCUMENT_START`
@@ -42,14 +42,30 @@ pub fn fnv1a64_hex(bytes: &[u8]) -> String {
 }
 
 /// Builds a full Zenko Shield bundle from built-in rules + cached community lists
-/// (`~/.zenko/adblock_lists/`) + user custom rules (`~/.zenko/adblock_custom.txt`).
+/// (`~/.zenko/adblock_lists/`) + user custom rules (`~/.zenko/adblock_custom.txt`),
+/// optionally including cookie consent banner blocking and Brave-style Fingerprint Farbling.
+#[cfg(test)]
 pub fn build_shield_bundle(
     data_dir: &Path,
     level: AdblockLevel,
     youtube_ad_shield: bool,
     allowlist: &[String],
 ) -> CompiledShieldBundle {
-    let (ruleset, cached_lists, custom_rules) = build_active_adblock_ruleset(data_dir, level);
+    build_shield_bundle_full(data_dir, level, youtube_ad_shield, true, false, 0, allowlist)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_shield_bundle_full(
+    data_dir: &Path,
+    level: AdblockLevel,
+    youtube_ad_shield: bool,
+    cookie_banner_block: bool,
+    fingerprint_farbling: bool,
+    farble_seed: u64,
+    allowlist: &[String],
+) -> CompiledShieldBundle {
+    let (ruleset, cached_lists, custom_rules) =
+        build_active_adblock_ruleset_with_options(data_dir, level, cookie_banner_block);
     let compiled = ruleset.compile_webkit_content_blocker_json(
         allowlist,
         ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES,
@@ -60,7 +76,11 @@ pub fn build_shield_bundle(
         "{ZBROWSER_WEBKIT_CONTENT_FILTER_ID}-{}",
         fnv1a64_hex(compiled.rules_json.as_bytes())
     );
-    let shield_script_js = ruleset.compile_shield_script(youtube_ad_shield, allowlist);
+    let mut shield_script_js = ruleset.compile_shield_script(youtube_ad_shield, allowlist);
+    if fingerprint_farbling {
+        shield_script_js.push('\n');
+        shield_script_js.push_str(&compile_farbling_script(farble_seed, allowlist));
+    }
     CompiledShieldBundle {
         filter_id,
         rules_json: compiled.rules_json,

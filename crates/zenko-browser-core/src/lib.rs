@@ -8,10 +8,12 @@ pub mod config;
 pub mod constants;
 pub mod error;
 pub mod history;
+pub mod privacy;
 pub mod redact;
 pub mod registry;
 pub mod types;
 pub mod vault;
+pub mod workspaces;
 
 pub use adblock::*;
 pub use bookmarks::*;
@@ -22,10 +24,12 @@ pub use history::{
     current_utc_rfc3339, format_unix_secs_rfc3339, record_history_visit_with_timestamp,
     sanitize_history_url,
 };
+pub use privacy::*;
 pub use redact::{sanitize_untrusted_markup, scrub_json, scrub_secrets};
 pub use registry::*;
 pub use types::*;
 pub use vault::{BrowserSecretStore, BrowserVault, write_owner_only_atomic};
+pub use workspaces::*;
 
 /// Generates a time-sortable lowercase ULID string.
 pub fn new_id() -> String {

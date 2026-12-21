@@ -5020,8 +5020,48 @@
     };
   }
 
+  let tabMutedState = false;
+  let tabMuteObserver = null;
+  function applyMediaMuteToEl(el, muted) {
+    try {
+      if (muted) {
+        if (el.dataset.zenkoPrevMuted === undefined) {
+          el.dataset.zenkoPrevMuted = el.muted ? '1' : '0';
+        }
+        el.muted = true;
+      } else if (el.dataset.zenkoPrevMuted !== undefined) {
+        el.muted = el.dataset.zenkoPrevMuted === '1';
+        delete el.dataset.zenkoPrevMuted;
+      } else {
+        el.muted = false;
+      }
+    } catch (_) {}
+  }
+  function setTabMuted(muted) {
+    tabMutedState = Boolean(muted);
+    try {
+      document.querySelectorAll('video, audio').forEach((el) => applyMediaMuteToEl(el, tabMutedState));
+      if (tabMutedState && !tabMuteObserver && typeof MutationObserver !== 'undefined') {
+        tabMuteObserver = new MutationObserver(() => {
+          if (!tabMutedState) return;
+          document.querySelectorAll('video, audio').forEach((el) => {
+            if (!el.muted) applyMediaMuteToEl(el, true);
+          });
+        });
+        if (document.documentElement) {
+          tabMuteObserver.observe(document.documentElement, { childList: true, subtree: true });
+        }
+      } else if (!tabMutedState && tabMuteObserver) {
+        tabMuteObserver.disconnect();
+        tabMuteObserver = null;
+      }
+    } catch (_) {}
+    return { ok: true, muted: tabMutedState };
+  }
+
   window.__zbrowser = {
     __v: 20,
+    setTabMuted,
     tree: snapshotTree,
     extract: extractMarkdown,
     extractStructured,

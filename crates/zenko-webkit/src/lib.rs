@@ -19,6 +19,8 @@ mod cookies;
 #[cfg(target_os = "linux")]
 pub mod engine;
 #[cfg(target_os = "linux")]
+pub mod features;
+#[cfg(target_os = "linux")]
 pub mod ffi;
 #[cfg(target_os = "linux")]
 pub mod icons;
@@ -29,6 +31,8 @@ pub mod internal_pages;
 #[cfg(target_os = "linux")]
 pub mod ipc;
 pub mod protocol;
+#[cfg(target_os = "linux")]
+pub mod reader;
 #[cfg(target_os = "linux")]
 pub mod start_page;
 #[cfg(target_os = "linux")]
@@ -457,6 +461,14 @@ pub fn run_cli(default_standalone: bool) {
         let adblock_level = zcfg.browser.adblock_level.clone();
         let youtube_ad_shield = zcfg.browser.youtube_ad_shield;
         let adblock_allowlist = zcfg.browser.adblock_allowlist.clone();
+        let cookie_banner_block = zcfg.browser.cookie_banner_block;
+        let strip_tracking_params = zcfg.browser.strip_tracking_params;
+        let debounce_redirects = zcfg.browser.debounce_redirects;
+        let https_first = zcfg.browser.https_first;
+        let fingerprint_farbling = zcfg.browser.fingerprint_farbling;
+        let compact_mode = zcfg.browser.compact_mode;
+        let forgetful_domains = zcfg.browser.forgetful_domains.clone();
+        let https_http_allowlist = zcfg.browser.https_http_allowlist.clone();
 
         let res = engine::run_sidecar(engine::SidecarLaunchConfig {
             gui,
@@ -474,6 +486,14 @@ pub fn run_cli(default_standalone: bool) {
             adblock_level,
             youtube_ad_shield,
             adblock_allowlist,
+            cookie_banner_block,
+            strip_tracking_params,
+            debounce_redirects,
+            https_first,
+            fingerprint_farbling,
+            compact_mode,
+            forgetful_domains,
+            https_http_allowlist,
             mute_audio,
             no_focus_steal,
             search_engine,

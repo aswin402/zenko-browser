@@ -203,6 +203,30 @@ pub struct BrowserConfig {
     /// User-allowlisted sites where Zenko Shield pauses filtering (e.g. `["example.com"]`).
     #[serde(default)]
     pub adblock_allowlist: Vec<String>,
+    /// Block GDPR & cookie consent banners automatically via native C++ cosmetic/CMP rules.
+    #[serde(default = "default_true")]
+    pub cookie_banner_block: bool,
+    /// Strip tracking query parameters (`utm_*`, `fbclid`, `gclid`, `si`, ...) on navigation & copy.
+    #[serde(default = "default_true")]
+    pub strip_tracking_params: bool,
+    /// Unwrap bounce-tracking redirectors (`l.facebook.com`, `google.com/url`, `out.reddit.com`, ...).
+    #[serde(default = "default_true")]
+    pub debounce_redirects: bool,
+    /// Automatically upgrade public `http://` navigations to `https://` (excludes localhost/LAN).
+    #[serde(default = "default_true")]
+    pub https_first: bool,
+    /// Enable Brave-style per-session, per-origin Fingerprint Protection ("Farbling").
+    #[serde(default = "default_true")]
+    pub fingerprint_farbling: bool,
+    /// Enable Zen-style Compact Mode (auto-hide sidebar & topbar for distraction-free viewport).
+    #[serde(default)]
+    pub compact_mode: bool,
+    /// Forgetful Browsing domains: automatically purge cookies & storage when their last tab closes.
+    #[serde(default)]
+    pub forgetful_domains: Vec<String>,
+    /// Domains allowed to stay on plain `http://` when HTTPS-First is enabled.
+    #[serde(default)]
+    pub https_http_allowlist: Vec<String>,
     /// Keep audio muted when launching visible GUI browser windows (default `false` so video/music playback is audible).
     #[serde(default)]
     pub mute_audio_in_gui: bool,
@@ -285,6 +309,14 @@ impl Default for BrowserConfig {
             adblock_level: default_adblock_level(),
             youtube_ad_shield: true,
             adblock_allowlist: Vec::new(),
+            cookie_banner_block: true,
+            strip_tracking_params: true,
+            debounce_redirects: true,
+            https_first: true,
+            fingerprint_farbling: true,
+            compact_mode: false,
+            forgetful_domains: Vec::new(),
+            https_http_allowlist: Vec::new(),
             mute_audio_in_gui: false,
             auto_escalate_spa: true,
             no_focus_steal: true,

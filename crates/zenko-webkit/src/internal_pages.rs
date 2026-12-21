@@ -14,10 +14,11 @@ use zenko_browser_core::{
     AdblockLevel, AdblockRuleSet, AdblockStats, BrowserConfig, BrowserThemeColors, SavedLoginMeta,
     StandaloneBrowserSettings, ZBROWSER_ADBLOCK_LEVELS, ZBROWSER_ADBLOCK_LIST_SOURCES,
     ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME, ZBROWSER_CHROME_STYLES,
-    ZBROWSER_ENGINE_DESCRIPTORS, ZBROWSER_FONT_PRESETS, ZBROWSER_ICON_PACKS,
-    ZBROWSER_IPC_SOCKET_NAME, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS,
-    ZBROWSER_SEARCH_ENGINES, ZBROWSER_THEME_PRESETS, ZBROWSER_WINDOW_CONTROL_STYLES,
-    find_font_preset, load_bookmark_categories, load_bookmarks_store, load_custom_adblock_rules,
+    ZBROWSER_CONTAINER_PRESETS, ZBROWSER_ENGINE_DESCRIPTORS, ZBROWSER_FONT_PRESETS,
+    ZBROWSER_ICON_PACKS, ZBROWSER_IPC_SOCKET_NAME, ZBROWSER_SAVED_LOGINS_FILENAME,
+    ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES, ZBROWSER_THEME_PRESETS,
+    ZBROWSER_WINDOW_CONTROL_STYLES, find_font_preset, load_bookmark_categories,
+    load_bookmarks_store, load_custom_adblock_rules, load_custom_bangs, load_workspace_store,
 };
 
 fn sanitize_css_token(raw: &str, fallback: &str) -> String {
@@ -114,6 +115,8 @@ pub fn build_settings_state_payload_with_shield(
         }
     };
     let custom_adblock_rules = load_custom_adblock_rules(data_dir);
+    let custom_bangs = load_custom_bangs(data_dir);
+    let workspaces = load_workspace_store(data_dir);
     let search_engines: Vec<Value> = ZBROWSER_SEARCH_ENGINES
         .iter()
         .map(|e| {
@@ -158,6 +161,9 @@ pub fn build_settings_state_payload_with_shield(
         "icon_packs": ZBROWSER_ICON_PACKS,
         "icon_svgs": build_icon_packs_svg_payload(),
         "chrome_styles": ZBROWSER_CHROME_STYLES,
+        "custom_bangs": custom_bangs,
+        "containers": ZBROWSER_CONTAINER_PRESETS,
+        "workspaces": workspaces,
         "window_controls": ZBROWSER_WINDOW_CONTROL_STYLES,
         "adblock_levels": ZBROWSER_ADBLOCK_LEVELS,
         "adblock_list_sources": ZBROWSER_ADBLOCK_LIST_SOURCES,
@@ -1929,9 +1935,22 @@ kbd {{
           <div class="row" data-search="address bar bangs quick search yt gh rs mdn">
             <div class="row-copy">
               <div class="row-label">Quick !bang shortcuts</div>
-              <div class="row-hint">Type a !bang in the URL bar or zenko://home to search a site directly.</div>
+              <div class="row-hint">Type a !bang in the URL bar or zenko://home (104+ built-in + custom).</div>
             </div>
             <div class="bang-inline" id="genBangs"></div>
+          </div>
+          <div class="row stack" data-search="custom bangs add shortcut helium template url">
+            <div class="row-copy">
+              <div class="row-label">Custom !bangs</div>
+              <div class="row-hint">Add your own zero-redirect !bang templates using {{query}} as placeholder.</div>
+            </div>
+            <div class="btn-row" style="width:100%;flex-wrap:wrap">
+              <input class="text-in" id="cbTag" type="text" placeholder="!docs" style="width:86px" aria-label="Bang tag" />
+              <input class="text-in" id="cbLabel" type="text" placeholder="Label" style="width:120px" aria-label="Bang label" />
+              <input class="text-in" id="cbTpl" type="text" placeholder="https://example.com/search?q={{query}}" style="flex:1;min-width:180px" aria-label="Bang URL template" />
+              <button class="btn primary" id="btnAddBang" type="button">Add !bang</button>
+            </div>
+            <div class="login-list" id="customBangsList"></div>
           </div>
           <div class="row" data-search="unix ipc socket zenko agent attach 0600">
             <div class="row-copy">
@@ -2059,6 +2078,13 @@ kbd {{
               <div class="dd-menu" role="listbox" aria-label="Window controls"></div>
             </div>
           </div>
+          <div class="row row-toggle" data-search="compact mode zen auto hide sidebar topbar focus frameless">
+            <div class="row-copy">
+              <div class="row-label">Compact mode</div>
+              <div class="row-hint">Hide the left sidebar and top bar for maximum reading space (toggle anytime with Ctrl+Alt+C).</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgCompactMode" aria-label="Compact mode" /><span class="slider"></span></label>
+          </div>
         </div>
       </div>
     </section>
@@ -2098,6 +2124,48 @@ kbd {{
               <div class="row-hint">Prunes adPlacements, playerAds, adSlots, and Shorts ads at DOCUMENT_START with SSAI skip fallback.</div>
             </div>
             <label class="switch"><input type="checkbox" id="cfgYoutubeShield" aria-label="YouTube Ad Shield" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="cookie consent banner blocker gdpr onetrust cookiebot annoyances brave">
+            <div class="row-copy">
+              <div class="row-label">Block cookie consent banners</div>
+              <div class="row-hint">Automatically hides GDPR/cookie overlays and blocks third-party CMP scripts in WebKit C++.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgCookieBanners" aria-label="Block cookie consent banners" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="strip tracking query params utm fbclid gclid clean link helium firefox">
+            <div class="row-copy">
+              <div class="row-label">Clean links (strip tracking params)</div>
+              <div class="row-hint">Deterministically strips utm_*, fbclid, gclid, si, and marketing parameters on navigation &amp; Ctrl+Shift+C.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgStripTracking" aria-label="Strip tracking params" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="debounce anti bounce redirect tracking facebook google reddit brave">
+            <div class="row-copy">
+              <div class="row-label">Anti-bounce redirect debouncing</div>
+              <div class="row-hint">Skips tracking redirectors (l.facebook.com, google.com/url, out.reddit.com) straight to the target URL.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgDebounce" aria-label="Anti-bounce redirect debouncing" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="https first upgrade encryption http secure brave">
+            <div class="row-copy">
+              <div class="row-label">HTTPS-First upgrade</div>
+              <div class="row-hint">Automatically upgrades public http:// navigations to https:// while preserving localhost and LAN hosts.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHttpsFirst" aria-label="HTTPS-First upgrade" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="fingerprint protection farbling canvas audio webgl randomization brave">
+            <div class="row-copy">
+              <div class="row-label">Fingerprint protection (Farbling)</div>
+              <div class="row-hint">Per-session, per-origin deterministic jitter on Canvas, Audio, and hardware signals to block tracking.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgFarbling" aria-label="Fingerprint protection" /><span class="slider"></span></label>
+          </div>
+          <div class="row" data-search="forgetful browsing auto clear site cookies storage on tab close brave">
+            <div class="row-copy">
+              <div class="row-label">Forgetful Browsing domains</div>
+              <div class="row-hint">Comma-separated domains whose cookies &amp; storage clear automatically when their last tab closes.</div>
+            </div>
+            <input class="text-in" id="cfgForgetful" type="text" placeholder="example.com, news.site" aria-label="Forgetful browsing domains" />
           </div>
           <div class="row stack" data-search="filter lists ublock quick fixes peter lowe easylist update stats rules">
             <div class="row-head">
@@ -2149,6 +2217,13 @@ kbd {{
               <div class="row-hint">Store sanitized URLs (sensitive query tokens stripped) for address bar autocomplete.</div>
             </div>
             <label class="switch"><input type="checkbox" id="cfgHistory" aria-label="Record browsing history" /><span class="slider"></span></label>
+          </div>
+          <div class="row stack" data-search="multi account containers isolated cookie jars personal work dev banking ephemeral firefox">
+            <div class="row-copy">
+              <div class="row-label">Multi-Account Containers</div>
+              <div class="row-hint">Each container owns an isolated WebKitWebsiteDataManager cookie jar. Right-click any sidebar tab to reopen in a container.</div>
+            </div>
+            <div class="login-list" id="containersList"></div>
           </div>
         </div>
       </div>
@@ -2299,6 +2374,16 @@ kbd {{
               <div class="kv-row"><span class="kv-name">Find in page</span><kbd>Ctrl+F</kbd></div>
               <div class="kv-row"><span class="kv-name">Back / Forward</span><kbd>Alt+← / →</kbd></div>
               <div class="kv-row"><span class="kv-name">Zoom in / out / reset</span><kbd>Ctrl++ / - / 0</kbd></div>
+              <div class="kv-row"><span class="kv-name">Command Palette &amp; @tabs</span><kbd>Ctrl+K</kbd></div>
+              <div class="kv-row"><span class="kv-name">Glance link preview</span><kbd>Alt+Click</kbd></div>
+              <div class="kv-row"><span class="kv-name">Native Reader Mode</span><kbd>F9</kbd></div>
+              <div class="kv-row"><span class="kv-name">Toggle Split View</span><kbd>Ctrl+Alt+S</kbd></div>
+              <div class="kv-row"><span class="kv-name">Toggle Compact Mode</span><kbd>Ctrl+Alt+C</kbd></div>
+              <div class="kv-row"><span class="kv-name">Copy Clean Link</span><kbd>Ctrl+Shift+C</kbd></div>
+              <div class="kv-row"><span class="kv-name">Capture Screenshot</span><kbd>Ctrl+Shift+S</kbd></div>
+              <div class="kv-row"><span class="kv-name">Zenko Shield Panel</span><kbd>Ctrl+Shift+E</kbd></div>
+              <div class="kv-row"><span class="kv-name">Mute / Unmute Tab</span><kbd>Ctrl+M</kbd></div>
+              <div class="kv-row"><span class="kv-name">Switch Workspace 1–4</span><kbd>Ctrl+Alt+1..4</kbd></div>
               <div class="kv-row"><span class="kv-name">Toggle DevTools</span><kbd>F12</kbd></div>
             </div>
           </div>
@@ -2711,7 +2796,7 @@ function hydrateControls() {{
   applyActiveIconPackDom(activeIconPackId());
   renderNav();
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.6');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.7');
 
   renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);
@@ -2761,11 +2846,45 @@ function hydrateControls() {{
 
   renderDropdown('cfgChrome', STATE.chrome_styles || [], th.chrome_style);
   renderDropdown('cfgControls', STATE.window_controls || [], th.window_controls);
+  document.getElementById('cfgCompactMode').checked = Boolean(cfg.compact_mode);
 
   document.getElementById('cfgTrackers').checked = Boolean(cfg.block_trackers);
   renderDropdown('cfgAdblockLevel', STATE.adblock_levels || [], cfg.adblock_level || 'standard');
   document.getElementById('cfgYoutubeShield').checked = cfg.youtube_ad_shield !== false;
+  document.getElementById('cfgCookieBanners').checked = cfg.cookie_banner_block !== false;
+  document.getElementById('cfgStripTracking').checked = cfg.strip_tracking_params !== false;
+  document.getElementById('cfgDebounce').checked = cfg.debounce_redirects !== false;
+  document.getElementById('cfgHttpsFirst').checked = cfg.https_first !== false;
+  document.getElementById('cfgFarbling').checked = cfg.fingerprint_farbling !== false;
+  document.getElementById('cfgForgetful').value = Array.isArray(cfg.forgetful_domains) ? cfg.forgetful_domains.join(', ') : '';
   document.getElementById('cfgAllowlist').value = Array.isArray(cfg.adblock_allowlist) ? cfg.adblock_allowlist.join(', ') : '';
+
+  const cBangs = STATE.custom_bangs || [];
+  const cbList = document.getElementById('customBangsList');
+  if (cbList) {{
+    cbList.innerHTML = cBangs.length ? cBangs.map((b) => `
+      <div class="login-item">
+        <div class="login-meta"><kbd>!${{esc(b.tag)}}</kbd><span><strong>${{esc(b.label)}}</strong> <span class="login-user">· ${{esc(b.query_template)}}</span></span></div>
+        <button class="btn" data-del-bang="${{esc(b.tag)}}" type="button">Remove</button>
+      </div>
+    `).join('') : '<div class="empty-slot">No custom !bangs yet. Add one above for instant local jumps.</div>';
+  }}
+
+  const cList = document.getElementById('containersList');
+  if (cList) {{
+    cList.innerHTML = (STATE.containers || []).filter((c) => c.id !== 'default').map((c) => `
+      <div class="login-item">
+        <div class="login-meta">
+          <kbd>${{esc(c.badge || 'C')}}</kbd>
+          <span><strong>${{esc(c.label)}}</strong> <span class="login-user">· ${{esc(c.description)}}</span></span>
+        </div>
+        <div class="btn-row">
+          <button class="btn" data-open-container="${{esc(c.id)}}" type="button">New tab</button>
+          ${{c.ephemeral ? '' : `<button class="btn" data-clear-container="${{esc(c.id)}}" type="button">Clear jar</button>`}}
+        </div>
+      </div>
+    `).join('');
+  }}
   const customBox = document.getElementById('cfgCustomRules');
   if (customBox && document.activeElement !== customBox) {{
     customBox.value = STATE.custom_adblock_rules || '';
@@ -2872,6 +2991,16 @@ function saveCurrentSettings(themePatch) {{
     block_trackers: document.getElementById('cfgTrackers').checked,
     adblock_level: document.getElementById('cfgAdblockLevel').value || 'standard',
     youtube_ad_shield: document.getElementById('cfgYoutubeShield').checked,
+    cookie_banner_block: document.getElementById('cfgCookieBanners').checked,
+    strip_tracking_params: document.getElementById('cfgStripTracking').checked,
+    debounce_redirects: document.getElementById('cfgDebounce').checked,
+    https_first: document.getElementById('cfgHttpsFirst').checked,
+    fingerprint_farbling: document.getElementById('cfgFarbling').checked,
+    compact_mode: document.getElementById('cfgCompactMode').checked,
+    forgetful_domains: (document.getElementById('cfgForgetful').value || '')
+      .split(/[\s,]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
     adblock_allowlist: (document.getElementById('cfgAllowlist').value || '')
       .split(/[\s,]+/)
       .map((s) => s.trim().toLowerCase())
@@ -2943,6 +3072,16 @@ document.getElementById('btnSaveRules').addEventListener('click', () => {{
   setStamp('Compiling rules...');
   postInternal({{ op: 'adblock_save_custom', rules: document.getElementById('cfgCustomRules').value || '' }});
 }});
+document.getElementById('btnAddBang').addEventListener('click', () => {{
+  const tag = (document.getElementById('cbTag').value || '').trim();
+  const label = (document.getElementById('cbLabel').value || '').trim();
+  const tpl = (document.getElementById('cbTpl').value || '').trim();
+  if (!tag || !tpl) return;
+  postInternal({{ op: 'custom_bang_upsert', tag, label, query_template: tpl }});
+  document.getElementById('cbTag').value = '';
+  document.getElementById('cbLabel').value = '';
+  document.getElementById('cbTpl').value = '';
+}});
 
 const searchEl = document.getElementById('searchSettings');
 searchEl.addEventListener('input', applySearchFilter);
@@ -2953,8 +3092,10 @@ document.getElementById('searchClear').addEventListener('click', () => {{
 }});
 
 [
-  'cfgRestore', 'cfgWidth', 'cfgHeight',
-  'cfgTrackers', 'cfgYoutubeShield', 'cfgAllowlist', 'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
+  'cfgRestore', 'cfgWidth', 'cfgHeight', 'cfgCompactMode',
+  'cfgTrackers', 'cfgYoutubeShield', 'cfgCookieBanners', 'cfgStripTracking',
+  'cfgDebounce', 'cfgHttpsFirst', 'cfgFarbling', 'cfgForgetful', 'cfgAllowlist',
+  'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
   'cfgFastHeadless', 'cfgTabSuspend', 'cfgIdleTimeout', 'cfgNoFocus', 'cfgMuteGui', 'cfgDebug'
 ].forEach((id) => {{
   const el = document.getElementById(id);
@@ -3061,6 +3202,24 @@ document.addEventListener('click', (e) => {{
   const delLogin = e.target.closest('[data-del-login]');
   if (delLogin) {{
     postInternal({{ op: 'vault_delete_login', id: delLogin.dataset.delLogin }});
+    return;
+  }}
+
+  const delBang = e.target.closest('[data-del-bang]');
+  if (delBang) {{
+    postInternal({{ op: 'custom_bang_delete', tag: delBang.dataset.delBang }});
+    return;
+  }}
+
+  const openContainer = e.target.closest('[data-open-container]');
+  if (openContainer) {{
+    postInternal({{ op: 'container_open_tab', container_id: openContainer.dataset.openContainer }});
+    return;
+  }}
+
+  const clearContainer = e.target.closest('[data-clear-container]');
+  if (clearContainer) {{
+    postInternal({{ op: 'container_clear', container_id: clearContainer.dataset.clearContainer }});
     return;
   }}
 

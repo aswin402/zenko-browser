@@ -70,6 +70,12 @@ pub const WEBKIT_SCRIPT_DIALOG_PROMPT: c_int = 2;
 pub const WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM: c_int = 3;
 pub const WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE: u32 = 1 << 0;
 pub const WEBKIT_FIND_OPTIONS_WRAP_AROUND: u32 = 1 << 4;
+pub const WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION: c_int = 0;
+pub const WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION: c_int = 1;
+pub const WEBKIT_NAVIGATION_TYPE_LINK_CLICKED: c_int = 0;
+pub const GTK_POS_BOTTOM: c_int = 3;
+pub const GDK_GRAVITY_NORTH_WEST: c_int = 1;
+pub const GDK_GRAVITY_SOUTH_WEST: c_int = 7;
 pub const CAIRO_FORMAT_ARGB32: c_int = 0;
 pub const CAIRO_STATUS_SUCCESS: c_int = 0;
 pub const GDK_INTERP_BILINEAR: c_int = 2;
@@ -277,7 +283,32 @@ pub struct WebKitApi {
     pub gtk_window_maximize: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_window_unmaximize: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_window_is_maximized: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
+    pub gtk_window_fullscreen: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub gtk_window_unfullscreen: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_window_close: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub gtk_paned_new: Option<unsafe extern "C" fn(c_int) -> *mut c_void>,
+    pub gtk_paned_pack1: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, GBoolean, GBoolean)>,
+    pub gtk_paned_pack2: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, GBoolean, GBoolean)>,
+    pub gtk_paned_set_position: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_paned_get_position: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    pub gtk_paned_get_child1: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gtk_paned_get_child2: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gtk_orientable_set_orientation: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_menu_new: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub gtk_menu_item_new_with_label: Option<unsafe extern "C" fn(*const c_char) -> *mut c_void>,
+    pub gtk_separator_menu_item_new: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub gtk_menu_shell_append: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    pub gtk_menu_popup_at_pointer: Option<unsafe extern "C" fn(*mut c_void, *const c_void)>,
+    pub gtk_menu_popup_at_widget:
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void, c_int, c_int, *const c_void)>,
+    pub gtk_popover_new: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gtk_popover_popup: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub gtk_popover_popdown: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub gtk_popover_set_position: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_clipboard_get_default: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gtk_clipboard_set_text: Option<unsafe extern "C" fn(*mut c_void, *const c_char, c_int)>,
+    pub gtk_clipboard_set_image: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    pub gtk_clipboard_store: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_toggle_button_new_with_label: Option<unsafe extern "C" fn(*const c_char) -> *mut c_void>,
     pub gtk_toggle_button_get_active: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
     pub gtk_button_new_with_label: Option<unsafe extern "C" fn(*const c_char) -> *mut c_void>,
@@ -349,6 +380,8 @@ pub struct WebKitApi {
     pub gdk_window_get_origin: Option<unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int) -> c_int>,
     pub gdk_window_get_window_type: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
     pub gdk_window_get_toplevel: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gdk_pixbuf_get_from_surface:
+        Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int) -> *mut c_void>,
 
     // Optional GdkPixbuf (embedded Zenko Browser PNG app & topbar icon)
     pub gdk_pixbuf_loader_new: Option<unsafe extern "C" fn() -> *mut c_void>,
@@ -622,6 +655,20 @@ pub struct WebKitApi {
     ),
     pub webkit_web_view_get_snapshot_finish:
         unsafe extern "C" fn(*mut c_void, *mut c_void, *mut *mut GError) -> *mut c_void,
+    pub webkit_policy_decision_use: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub webkit_policy_decision_ignore: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub webkit_navigation_policy_decision_get_navigation_action:
+        Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub webkit_navigation_action_get_request:
+        Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub webkit_navigation_action_get_navigation_type:
+        Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    pub webkit_navigation_action_get_modifiers:
+        Option<unsafe extern "C" fn(*mut c_void) -> c_uint>,
+    pub webkit_navigation_action_get_mouse_button:
+        Option<unsafe extern "C" fn(*mut c_void) -> c_uint>,
+    pub webkit_web_context_get_website_data_manager:
+        Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
 
     // Optional WebKit2GTK MemoryPressureSettings (`flutterff-rs` RAM diet)
     pub webkit_memory_pressure_settings_new: Option<unsafe extern "C" fn() -> *mut c_void>,
@@ -766,7 +813,31 @@ impl WebKitApi {
                 gtk_window_maximize: load_opt_sym(gtk, "gtk_window_maximize"),
                 gtk_window_unmaximize: load_opt_sym(gtk, "gtk_window_unmaximize"),
                 gtk_window_is_maximized: load_opt_sym(gtk, "gtk_window_is_maximized"),
+                gtk_window_fullscreen: load_opt_sym(gtk, "gtk_window_fullscreen"),
+                gtk_window_unfullscreen: load_opt_sym(gtk, "gtk_window_unfullscreen"),
                 gtk_window_close: load_opt_sym(gtk, "gtk_window_close"),
+                gtk_paned_new: load_opt_sym(gtk, "gtk_paned_new"),
+                gtk_paned_pack1: load_opt_sym(gtk, "gtk_paned_pack1"),
+                gtk_paned_pack2: load_opt_sym(gtk, "gtk_paned_pack2"),
+                gtk_paned_set_position: load_opt_sym(gtk, "gtk_paned_set_position"),
+                gtk_paned_get_position: load_opt_sym(gtk, "gtk_paned_get_position"),
+                gtk_paned_get_child1: load_opt_sym(gtk, "gtk_paned_get_child1"),
+                gtk_paned_get_child2: load_opt_sym(gtk, "gtk_paned_get_child2"),
+                gtk_orientable_set_orientation: load_opt_sym(gtk, "gtk_orientable_set_orientation"),
+                gtk_menu_new: load_opt_sym(gtk, "gtk_menu_new"),
+                gtk_menu_item_new_with_label: load_opt_sym(gtk, "gtk_menu_item_new_with_label"),
+                gtk_separator_menu_item_new: load_opt_sym(gtk, "gtk_separator_menu_item_new"),
+                gtk_menu_shell_append: load_opt_sym(gtk, "gtk_menu_shell_append"),
+                gtk_menu_popup_at_pointer: load_opt_sym(gtk, "gtk_menu_popup_at_pointer"),
+                gtk_menu_popup_at_widget: load_opt_sym(gtk, "gtk_menu_popup_at_widget"),
+                gtk_popover_new: load_opt_sym(gtk, "gtk_popover_new"),
+                gtk_popover_popup: load_opt_sym(gtk, "gtk_popover_popup"),
+                gtk_popover_popdown: load_opt_sym(gtk, "gtk_popover_popdown"),
+                gtk_popover_set_position: load_opt_sym(gtk, "gtk_popover_set_position"),
+                gtk_clipboard_get_default: load_opt_sym(gtk, "gtk_clipboard_get_default"),
+                gtk_clipboard_set_text: load_opt_sym(gtk, "gtk_clipboard_set_text"),
+                gtk_clipboard_set_image: load_opt_sym(gtk, "gtk_clipboard_set_image"),
+                gtk_clipboard_store: load_opt_sym(gtk, "gtk_clipboard_store"),
                 gtk_toggle_button_new_with_label: load_opt_sym(
                     gtk,
                     "gtk_toggle_button_new_with_label",
@@ -864,6 +935,7 @@ impl WebKitApi {
                 gdk_window_get_origin: load_opt_sym(gdk, "gdk_window_get_origin"),
                 gdk_window_get_window_type: load_opt_sym(gdk, "gdk_window_get_window_type"),
                 gdk_window_get_toplevel: load_opt_sym(gdk, "gdk_window_get_toplevel"),
+                gdk_pixbuf_get_from_surface: load_opt_sym(gdk, "gdk_pixbuf_get_from_surface"),
 
                 gdk_pixbuf_loader_new: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_loader_new")),
                 gdk_pixbuf_loader_write: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_loader_write")),
@@ -1206,6 +1278,32 @@ impl WebKitApi {
                     wk,
                     "webkit_web_view_get_snapshot_finish",
                 )?,
+                webkit_policy_decision_use: load_opt_sym(wk, "webkit_policy_decision_use"),
+                webkit_policy_decision_ignore: load_opt_sym(wk, "webkit_policy_decision_ignore"),
+                webkit_navigation_policy_decision_get_navigation_action: load_opt_sym(
+                    wk,
+                    "webkit_navigation_policy_decision_get_navigation_action",
+                ),
+                webkit_navigation_action_get_request: load_opt_sym(
+                    wk,
+                    "webkit_navigation_action_get_request",
+                ),
+                webkit_navigation_action_get_navigation_type: load_opt_sym(
+                    wk,
+                    "webkit_navigation_action_get_navigation_type",
+                ),
+                webkit_navigation_action_get_modifiers: load_opt_sym(
+                    wk,
+                    "webkit_navigation_action_get_modifiers",
+                ),
+                webkit_navigation_action_get_mouse_button: load_opt_sym(
+                    wk,
+                    "webkit_navigation_action_get_mouse_button",
+                ),
+                webkit_web_context_get_website_data_manager: load_opt_sym(
+                    wk,
+                    "webkit_web_context_get_website_data_manager",
+                ),
                 webkit_memory_pressure_settings_new: load_opt_sym(
                     wk,
                     "webkit_memory_pressure_settings_new",

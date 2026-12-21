@@ -13,7 +13,7 @@ use zenko_browser_core::{
     BrowserBookmark, BrowserHistoryEntry, BrowserThemeColors, ZBROWSER_APP_NAME,
     ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_DEFAULT_FONT_PRESET, ZBROWSER_DEFAULT_ICON_PACK,
     ZBROWSER_HISTORY_FILENAME, ZBROWSER_SEARCH_BANGS, ZBROWSER_URL_AUTOCOMPLETE_MAX,
-    find_browser_search_engine, find_font_preset, load_pinned_shortcuts,
+    find_browser_search_engine, find_font_preset, load_custom_bangs, load_pinned_shortcuts,
 };
 
 fn escape_html(raw: &str) -> String {
@@ -113,6 +113,13 @@ pub fn collect_url_autocomplete_entries(data_dir: &Path) -> Vec<String> {
         }
     }
 
+    for cb in load_custom_bangs(data_dir) {
+        if out.len() >= ZBROWSER_URL_AUTOCOMPLETE_MAX {
+            break;
+        }
+        out.push(format!("!{} ", cb.tag));
+    }
+
     for bang in ZBROWSER_SEARCH_BANGS {
         if out.len() >= ZBROWSER_URL_AUTOCOMPLETE_MAX {
             break;
@@ -170,7 +177,7 @@ pub fn render_start_page_html_with_style(
     let shortcuts_json = safe_json_for_script(&serde_json::json!(shortcuts));
 
     let bang_map_json = {
-        let pairs: Vec<String> = ZBROWSER_SEARCH_BANGS
+        let mut pairs: Vec<String> = ZBROWSER_SEARCH_BANGS
             .iter()
             .map(|b| {
                 format!(
@@ -182,6 +189,15 @@ pub fn render_start_page_html_with_style(
                 )
             })
             .collect();
+        for cb in load_custom_bangs(data_dir) {
+            pairs.push(format!(
+                "{}:[{},{},{}]",
+                serde_json::to_string(&cb.tag).unwrap_or_else(|_| "\"\"".into()),
+                serde_json::to_string(&cb.query_template).unwrap_or_else(|_| "\"\"".into()),
+                serde_json::to_string(&cb.home_url).unwrap_or_else(|_| "\"\"".into()),
+                serde_json::to_string(&cb.label).unwrap_or_else(|_| "\"\"".into()),
+            ));
+        }
         format!("{{{}}}", pairs.join(","))
     };
 

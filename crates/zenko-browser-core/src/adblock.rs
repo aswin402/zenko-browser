@@ -425,6 +425,46 @@ youtube.com,youtu.be,m.youtube.com,music.youtube.com##+js(set-constant, ytInitia
 youtube.com,youtu.be,m.youtube.com,music.youtube.com##+js(set-constant, ytInitialPlayerResponse.adSlots, undefined)
 "#;
 
+/// Declarative EasyList Cookie / Fanboy Annoyances inspired GDPR & cookie consent banner blocker rules.
+/// Hides consent walls & blocks third-party CMP SDKs without breaking login or site dialogs.
+pub const ZBROWSER_COOKIE_BANNER_BUILTIN_RULES: &str = r#"
+! Zenko Shield — Cookie Consent Banner & CMP Blocker (Brave / EasyList Cookie inspired)
+||cdn.cookielaw.org^$third-party
+||consent.cookiebot.com^$third-party
+||consentcdn.cookiebot.com^$third-party
+||sdk.privacy-center.org^$third-party
+||cmp.quantcast.com^$third-party
+||quantcast.mgr.consensu.org^$third-party
+||cdn.privacy-mgmt.com^$third-party
+||app.usercentrics.eu^$third-party
+||cmp.osano.com^$third-party
+||cdn-cookieyes.com^$third-party
+||consent.trustarc.com^$third-party
+||app.termly.io^$third-party
+||cdn.iubenda.com/cs/^$third-party
+###onetrust-banner-sdk
+###onetrust-consent-sdk
+###CybotCookiebotDialog
+###CybotCookiebotDialogBodyUnderlay
+##.qc-cmp2-container
+###didomi-host
+###truste-consent-track
+##[id^="sp_message_container_"]
+##.cky-consent-container
+##.cky-overlay
+##.osano-cm-window
+##.osano-cm-dialog
+##.klaro
+###cmplz-cookiebanner-container
+###usercentrics-root
+###iubenda-cs-banner
+##.fc-consent-root
+###cookie-law-info-bar
+###cookieNotice
+###cookie-notice
+##.cc-window.cc-banner
+"#;
+
 /// Supported uBO/AdGuard scriptlet primitives executed safely at `DOCUMENT_START`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -514,6 +554,11 @@ impl AdblockRuleSet {
     /// Creates a rule set seeded with Zenko Shield's built-in declarative network, YouTube,
     /// cosmetic, and scriptlet rules for the chosen protection level.
     pub fn with_builtins(level: AdblockLevel) -> Self {
+        Self::with_builtins_and_options(level, true)
+    }
+
+    /// Creates a built-in rule set with explicit cookie-consent banner blocking toggle.
+    pub fn with_builtins_and_options(level: AdblockLevel, cookie_banner_block: bool) -> Self {
         let mut set = Self::new();
         for domain in ZBROWSER_TRACKER_DOMAINS {
             // Keep broad Google root hosts scoped away from YouTube while surgical paths
@@ -547,6 +592,9 @@ impl AdblockRuleSet {
             }
         }
         set.parse_list(ZBROWSER_ADBLOCK_BUILTIN_ABP_RULES);
+        if cookie_banner_block {
+            set.parse_list(ZBROWSER_COOKIE_BANNER_BUILTIN_RULES);
+        }
         set
     }
 
@@ -1524,7 +1572,16 @@ pub fn build_active_adblock_ruleset(
     data_dir: &Path,
     level: AdblockLevel,
 ) -> (AdblockRuleSet, usize, usize) {
-    let mut set = AdblockRuleSet::with_builtins(level);
+    build_active_adblock_ruleset_with_options(data_dir, level, true)
+}
+
+/// Loads all cached community lists + custom rules with explicit cookie-banner toggle.
+pub fn build_active_adblock_ruleset_with_options(
+    data_dir: &Path,
+    level: AdblockLevel,
+    cookie_banner_block: bool,
+) -> (AdblockRuleSet, usize, usize) {
+    let mut set = AdblockRuleSet::with_builtins_and_options(level, cookie_banner_block);
     let mut cached_lists = 0usize;
 
     let lists_dir = adblock_lists_dir(data_dir);

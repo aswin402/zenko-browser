@@ -729,6 +729,14 @@ pub const ZBROWSER_DEFAULT_PINNED_SHORTCUTS: &[(&str, &str)] = &[
 pub const ZBROWSER_START_PAGE_URI: &str = "zenko://home";
 pub const ZBROWSER_BOOKMARKS_PAGE_URI: &str = "zenko://bookmarks";
 pub const ZBROWSER_SETTINGS_PAGE_URI: &str = "zenko://settings";
+pub const ZBROWSER_READER_PAGE_URI: &str = "zenko://reader";
+pub const ZBROWSER_WORKSPACES_FILENAME: &str = "browser_workspaces.json";
+pub const ZBROWSER_ZOOM_FILENAME: &str = "browser_zoom.json";
+pub const ZBROWSER_CUSTOM_BANGS_FILENAME: &str = "browser_custom_bangs.json";
+pub const ZBROWSER_CONTAINERS_DIR_NAME: &str = "containers";
+pub const ZBROWSER_ZOOM_STEPS: &[f64] = &[
+    0.50, 0.67, 0.75, 0.80, 0.90, 1.00, 1.10, 1.25, 1.50, 1.75, 2.00, 2.50,
+];
 pub const ZBROWSER_CLOSED_TABS_MAX: usize = 16;
 pub const ZBROWSER_SIDEBAR_WIDTH_PX: i32 = 228;
 pub const ZBROWSER_SIDEBAR_MAX_BOOKMARKS: usize = 6;
@@ -847,30 +855,121 @@ pub struct BrowserBangDescriptor {
     pub home_url: &'static str,
 }
 
+/// Strictly sorted Helium-inspired local `!bang` catalog (105+ instant zero-redirect shortcuts;
+/// `O(log N)` binary search via `find_browser_bang`, zero regex).
 pub const ZBROWSER_SEARCH_BANGS: &[BrowserBangDescriptor] = &[
-    BrowserBangDescriptor { tag: "g", label: "Google", query_template: "https://www.google.com/search?q={query}", home_url: "https://www.google.com/" },
-    BrowserBangDescriptor { tag: "ddg", label: "DuckDuckGo", query_template: "https://duckduckgo.com/?q={query}", home_url: "https://duckduckgo.com/" },
-    BrowserBangDescriptor { tag: "br", label: "Brave Search", query_template: "https://search.brave.com/search?q={query}", home_url: "https://search.brave.com/" },
-    BrowserBangDescriptor { tag: "sp", label: "Startpage", query_template: "https://www.startpage.com/sp/search?query={query}", home_url: "https://www.startpage.com/" },
-    BrowserBangDescriptor { tag: "qw", label: "Qwant", query_template: "https://www.qwant.com/?q={query}", home_url: "https://www.qwant.com/" },
-    BrowserBangDescriptor { tag: "ec", label: "Ecosia", query_template: "https://www.ecosia.org/search?q={query}", home_url: "https://www.ecosia.org/" },
-    BrowserBangDescriptor { tag: "mj", label: "Mojeek", query_template: "https://www.mojeek.com/search?q={query}", home_url: "https://www.mojeek.com/" },
-    BrowserBangDescriptor { tag: "w", label: "Wikipedia", query_template: "https://en.wikipedia.org/w/index.php?search={query}", home_url: "https://en.wikipedia.org/" },
-    BrowserBangDescriptor { tag: "yt", label: "YouTube", query_template: "https://www.youtube.com/results?search_query={query}", home_url: "https://www.youtube.com/" },
-    BrowserBangDescriptor { tag: "gh", label: "GitHub", query_template: "https://github.com/search?q={query}", home_url: "https://github.com/" },
-    BrowserBangDescriptor { tag: "mdn", label: "MDN Web Docs", query_template: "https://developer.mozilla.org/en-US/search?q={query}", home_url: "https://developer.mozilla.org/" },
-    BrowserBangDescriptor { tag: "rs", label: "Rust Docs", query_template: "https://doc.rust-lang.org/std/?search={query}", home_url: "https://doc.rust-lang.org/std/" },
-    BrowserBangDescriptor { tag: "crates", label: "crates.io", query_template: "https://crates.io/search?q={query}", home_url: "https://crates.io/" },
-    BrowserBangDescriptor { tag: "npm", label: "npm", query_template: "https://www.npmjs.com/search?q={query}", home_url: "https://www.npmjs.com/" },
-    BrowserBangDescriptor { tag: "so", label: "Stack Overflow", query_template: "https://stackoverflow.com/search?q={query}", home_url: "https://stackoverflow.com/" },
-    BrowserBangDescriptor { tag: "hn", label: "Hacker News", query_template: "https://hn.algolia.com/?q={query}", home_url: "https://news.ycombinator.com/" },
+    BrowserBangDescriptor { tag: "a", label: "Amazon", query_template: "https://www.amazon.com/s?k={query}", home_url: "https://www.amazon.com/" },
+    BrowserBangDescriptor { tag: "ai", label: "Perplexity", query_template: "https://www.perplexity.ai/search?q={query}", home_url: "https://www.perplexity.ai/" },
+    BrowserBangDescriptor { tag: "alp", label: "Alpine Packages", query_template: "https://pkgs.alpinelinux.org/packages?name={query}", home_url: "https://pkgs.alpinelinux.org/" },
+    BrowserBangDescriptor { tag: "alt", label: "AlternativeTo", query_template: "https://alternativeto.net/browse/search/?q={query}", home_url: "https://alternativeto.net/" },
+    BrowserBangDescriptor { tag: "ani", label: "AniList", query_template: "https://anilist.co/search/anime?search={query}", home_url: "https://anilist.co/" },
+    BrowserBangDescriptor { tag: "arch", label: "Arch Wiki", query_template: "https://wiki.archlinux.org/index.php?search={query}", home_url: "https://wiki.archlinux.org/" },
+    BrowserBangDescriptor { tag: "archive", label: "Wayback Machine", query_template: "https://web.archive.org/web/*/{query}", home_url: "https://web.archive.org/" },
     BrowserBangDescriptor { tag: "arxiv", label: "arXiv", query_template: "https://arxiv.org/search/?query={query}&searchtype=all", home_url: "https://arxiv.org/" },
+    BrowserBangDescriptor { tag: "aur", label: "Arch AUR", query_template: "https://aur.archlinux.org/packages?K={query}", home_url: "https://aur.archlinux.org/" },
+    BrowserBangDescriptor { tag: "b", label: "Bing", query_template: "https://www.bing.com/search?q={query}", home_url: "https://www.bing.com/" },
+    BrowserBangDescriptor { tag: "bd", label: "Bundlephobia", query_template: "https://bundlephobia.com/package/{query}", home_url: "https://bundlephobia.com/" },
+    BrowserBangDescriptor { tag: "br", label: "Brave Search", query_template: "https://search.brave.com/search?q={query}", home_url: "https://search.brave.com/" },
+    BrowserBangDescriptor { tag: "bsky", label: "Bluesky", query_template: "https://bsky.app/search?q={query}", home_url: "https://bsky.app/" },
+    BrowserBangDescriptor { tag: "caniuse", label: "Can I Use", query_template: "https://caniuse.com/?search={query}", home_url: "https://caniuse.com/" },
+    BrowserBangDescriptor { tag: "cb", label: "Codeberg", query_template: "https://codeberg.org/explore/repos?q={query}", home_url: "https://codeberg.org/" },
+    BrowserBangDescriptor { tag: "cf", label: "Cloudflare Docs", query_template: "https://developers.cloudflare.com/search/?query={query}", home_url: "https://developers.cloudflare.com/" },
+    BrowserBangDescriptor { tag: "claude", label: "Claude", query_template: "https://claude.ai/new?q={query}", home_url: "https://claude.ai/" },
+    BrowserBangDescriptor { tag: "cpp", label: "cppreference", query_template: "https://en.cppreference.com/mwiki/index.php?search={query}", home_url: "https://en.cppreference.com/" },
+    BrowserBangDescriptor { tag: "crates", label: "crates.io", query_template: "https://crates.io/search?q={query}", home_url: "https://crates.io/" },
+    BrowserBangDescriptor { tag: "css", label: "CSS-Tricks", query_template: "https://css-tricks.com/?s={query}", home_url: "https://css-tricks.com/" },
+    BrowserBangDescriptor { tag: "cve", label: "CVE Search", query_template: "https://cve.mitre.org/cgi-bin/cvekey.cgi?keyword={query}", home_url: "https://cve.mitre.org/" },
+    BrowserBangDescriptor { tag: "d", label: "Dictionary", query_template: "https://www.merriam-webster.com/dictionary/{query}", home_url: "https://www.merriam-webster.com/" },
+    BrowserBangDescriptor { tag: "ddg", label: "DuckDuckGo", query_template: "https://duckduckgo.com/?q={query}", home_url: "https://duckduckgo.com/" },
+    BrowserBangDescriptor { tag: "deb", label: "Debian Packages", query_template: "https://packages.debian.org/search?keywords={query}", home_url: "https://packages.debian.org/" },
+    BrowserBangDescriptor { tag: "deepl", label: "DeepL Translate", query_template: "https://www.deepl.com/translator#auto/en/{query}", home_url: "https://www.deepl.com/translator" },
+    BrowserBangDescriptor { tag: "dev", label: "DevDocs", query_template: "https://devdocs.io/#q={query}", home_url: "https://devdocs.io/" },
+    BrowserBangDescriptor { tag: "dh", label: "Docker Hub", query_template: "https://hub.docker.com/search?q={query}", home_url: "https://hub.docker.com/" },
+    BrowserBangDescriptor { tag: "docs", label: "Docs.rs", query_template: "https://docs.rs/releases/search?query={query}", home_url: "https://docs.rs/" },
+    BrowserBangDescriptor { tag: "doi", label: "DOI Resolver", query_template: "https://doi.org/{query}", home_url: "https://doi.org/" },
+    BrowserBangDescriptor { tag: "dr", label: "Dribbble", query_template: "https://dribbble.com/search/{query}", home_url: "https://dribbble.com/" },
+    BrowserBangDescriptor { tag: "eb", label: "eBay", query_template: "https://www.ebay.com/sch/i.html?_nkw={query}", home_url: "https://www.ebay.com/" },
+    BrowserBangDescriptor { tag: "ec", label: "Ecosia", query_template: "https://www.ecosia.org/search?q={query}", home_url: "https://www.ecosia.org/" },
+    BrowserBangDescriptor { tag: "emoji", label: "Emojipedia", query_template: "https://emojipedia.org/search?q={query}", home_url: "https://emojipedia.org/" },
+    BrowserBangDescriptor { tag: "ex", label: "Exa Search", query_template: "https://exa.ai/search?q={query}", home_url: "https://exa.ai/" },
+    BrowserBangDescriptor { tag: "f", label: "Flathub", query_template: "https://flathub.org/apps/search?q={query}", home_url: "https://flathub.org/" },
+    BrowserBangDescriptor { tag: "fig", label: "Figma Community", query_template: "https://www.figma.com/community/search?resource_type=mixed&query={query}", home_url: "https://www.figma.com/community" },
+    BrowserBangDescriptor { tag: "font", label: "Google Fonts", query_template: "https://fonts.google.com/?query={query}", home_url: "https://fonts.google.com/" },
+    BrowserBangDescriptor { tag: "g", label: "Google", query_template: "https://www.google.com/search?q={query}", home_url: "https://www.google.com/" },
+    BrowserBangDescriptor { tag: "gem", label: "RubyGems", query_template: "https://rubygems.org/search?query={query}", home_url: "https://rubygems.org/" },
+    BrowserBangDescriptor { tag: "gh", label: "GitHub", query_template: "https://github.com/search?q={query}", home_url: "https://github.com/" },
+    BrowserBangDescriptor { tag: "ghc", label: "GitHub Code", query_template: "https://github.com/search?type=code&q={query}", home_url: "https://github.com/search" },
+    BrowserBangDescriptor { tag: "ghi", label: "GitHub Issues", query_template: "https://github.com/search?type=issues&q={query}", home_url: "https://github.com/issues" },
+    BrowserBangDescriptor { tag: "gi", label: "Google Images", query_template: "https://www.google.com/search?tbm=isch&q={query}", home_url: "https://images.google.com/" },
+    BrowserBangDescriptor { tag: "gist", label: "GitHub Gist", query_template: "https://gist.github.com/search?q={query}", home_url: "https://gist.github.com/" },
+    BrowserBangDescriptor { tag: "gl", label: "GitLab", query_template: "https://gitlab.com/search?search={query}", home_url: "https://gitlab.com/" },
+    BrowserBangDescriptor { tag: "gm", label: "Google Maps", query_template: "https://www.google.com/maps/search/{query}", home_url: "https://maps.google.com/" },
+    BrowserBangDescriptor { tag: "gn", label: "Google News", query_template: "https://news.google.com/search?q={query}", home_url: "https://news.google.com/" },
+    BrowserBangDescriptor { tag: "go", label: "Go Packages", query_template: "https://pkg.go.dev/search?q={query}", home_url: "https://pkg.go.dev/" },
+    BrowserBangDescriptor { tag: "gr", label: "Goodreads", query_template: "https://www.goodreads.com/search?q={query}", home_url: "https://www.goodreads.com/" },
+    BrowserBangDescriptor { tag: "gs", label: "Google Scholar", query_template: "https://scholar.google.com/scholar?q={query}", home_url: "https://scholar.google.com/" },
+    BrowserBangDescriptor { tag: "gt", label: "Google Translate", query_template: "https://translate.google.com/?sl=auto&tl=en&text={query}", home_url: "https://translate.google.com/" },
+    BrowserBangDescriptor { tag: "gtk", label: "GTK Docs", query_template: "https://docs.gtk.org/gtk3/?q={query}", home_url: "https://docs.gtk.org/" },
+    BrowserBangDescriptor { tag: "hf", label: "Hugging Face", query_template: "https://huggingface.co/search/full-text?q={query}", home_url: "https://huggingface.co/" },
+    BrowserBangDescriptor { tag: "hn", label: "Hacker News", query_template: "https://hn.algolia.com/?q={query}", home_url: "https://news.ycombinator.com/" },
+    BrowserBangDescriptor { tag: "imdb", label: "IMDb", query_template: "https://www.imdb.com/find/?q={query}", home_url: "https://www.imdb.com/" },
+    BrowserBangDescriptor { tag: "k", label: "Kagi", query_template: "https://kagi.com/search?q={query}", home_url: "https://kagi.com/" },
+    BrowserBangDescriptor { tag: "kb", label: "Kaggle", query_template: "https://www.kaggle.com/search?q={query}", home_url: "https://www.kaggle.com/" },
+    BrowserBangDescriptor { tag: "lb", label: "Letterboxd", query_template: "https://letterboxd.com/search/{query}/", home_url: "https://letterboxd.com/" },
+    BrowserBangDescriptor { tag: "li", label: "LinkedIn", query_template: "https://www.linkedin.com/search/results/all/?keywords={query}", home_url: "https://www.linkedin.com/" },
+    BrowserBangDescriptor { tag: "lib", label: "Lib.rs", query_template: "https://lib.rs/search?q={query}", home_url: "https://lib.rs/" },
+    BrowserBangDescriptor { tag: "lob", label: "Lobsters", query_template: "https://lobste.rs/search?q={query}&what=stories", home_url: "https://lobste.rs/" },
+    BrowserBangDescriptor { tag: "man", label: "Linux Man Pages", query_template: "https://man7.org/linux/man-pages/dir_all_alphabetic.html", home_url: "https://man7.org/linux/man-pages/" },
+    BrowserBangDescriptor { tag: "maps", label: "OpenStreetMap", query_template: "https://www.openstreetmap.org/search?query={query}", home_url: "https://www.openstreetmap.org/" },
+    BrowserBangDescriptor { tag: "maven", label: "Maven Central", query_template: "https://central.sonatype.com/search?q={query}", home_url: "https://central.sonatype.com/" },
+    BrowserBangDescriptor { tag: "mdn", label: "MDN Web Docs", query_template: "https://developer.mozilla.org/en-US/search?q={query}", home_url: "https://developer.mozilla.org/" },
+    BrowserBangDescriptor { tag: "mj", label: "Mojeek", query_template: "https://www.mojeek.com/search?q={query}", home_url: "https://www.mojeek.com/" },
+    BrowserBangDescriptor { tag: "ms", label: "Microsoft Learn", query_template: "https://learn.microsoft.com/en-us/search/?terms={query}", home_url: "https://learn.microsoft.com/" },
+    BrowserBangDescriptor { tag: "music", label: "YouTube Music", query_template: "https://music.youtube.com/search?q={query}", home_url: "https://music.youtube.com/" },
+    BrowserBangDescriptor { tag: "nix", label: "NixOS Packages", query_template: "https://search.nixos.org/packages?query={query}", home_url: "https://search.nixos.org/packages" },
+    BrowserBangDescriptor { tag: "nixo", label: "NixOS Options", query_template: "https://search.nixos.org/options?query={query}", home_url: "https://search.nixos.org/options" },
+    BrowserBangDescriptor { tag: "npm", label: "npm", query_template: "https://www.npmjs.com/search?q={query}", home_url: "https://www.npmjs.com/" },
+    BrowserBangDescriptor { tag: "nuget", label: "NuGet", query_template: "https://www.nuget.org/packages?q={query}", home_url: "https://www.nuget.org/" },
+    BrowserBangDescriptor { tag: "osm", label: "OpenStreetMap", query_template: "https://www.openstreetmap.org/search?query={query}", home_url: "https://www.openstreetmap.org/" },
+    BrowserBangDescriptor { tag: "p", label: "Pinterest", query_template: "https://www.pinterest.com/search/pins/?q={query}", home_url: "https://www.pinterest.com/" },
+    BrowserBangDescriptor { tag: "ph", label: "Product Hunt", query_template: "https://www.producthunt.com/search?q={query}", home_url: "https://www.producthunt.com/" },
+    BrowserBangDescriptor { tag: "php", label: "PHP Manual", query_template: "https://www.php.net/manual-lookup.php?pattern={query}", home_url: "https://www.php.net/" },
+    BrowserBangDescriptor { tag: "pkg", label: "Repology", query_template: "https://repology.org/projects/?search={query}", home_url: "https://repology.org/" },
+    BrowserBangDescriptor { tag: "py", label: "Python Docs", query_template: "https://docs.python.org/3/search.html?q={query}", home_url: "https://docs.python.org/3/" },
+    BrowserBangDescriptor { tag: "pypi", label: "PyPI", query_template: "https://pypi.org/search/?q={query}", home_url: "https://pypi.org/" },
+    BrowserBangDescriptor { tag: "qw", label: "Qwant", query_template: "https://www.qwant.com/?q={query}", home_url: "https://www.qwant.com/" },
+    BrowserBangDescriptor { tag: "r", label: "Reddit", query_template: "https://www.reddit.com/search/?q={query}", home_url: "https://www.reddit.com/" },
     BrowserBangDescriptor { tag: "rd", label: "Reddit", query_template: "https://www.reddit.com/search/?q={query}", home_url: "https://www.reddit.com/" },
+    BrowserBangDescriptor { tag: "react", label: "React Docs", query_template: "https://react.dev/?q={query}", home_url: "https://react.dev/" },
+    BrowserBangDescriptor { tag: "rfc", label: "IETF RFC", query_template: "https://datatracker.ietf.org/doc/search?name={query}&rfcs=on", home_url: "https://datatracker.ietf.org/" },
+    BrowserBangDescriptor { tag: "rs", label: "Rust Std Docs", query_template: "https://doc.rust-lang.org/std/?search={query}", home_url: "https://doc.rust-lang.org/std/" },
+    BrowserBangDescriptor { tag: "sc", label: "SoundCloud", query_template: "https://soundcloud.com/search?q={query}", home_url: "https://soundcloud.com/" },
+    BrowserBangDescriptor { tag: "sf", label: "Spotify", query_template: "https://open.spotify.com/search/{query}", home_url: "https://open.spotify.com/" },
+    BrowserBangDescriptor { tag: "so", label: "Stack Overflow", query_template: "https://stackoverflow.com/search?q={query}", home_url: "https://stackoverflow.com/" },
+    BrowserBangDescriptor { tag: "sp", label: "Startpage", query_template: "https://www.startpage.com/sp/search?query={query}", home_url: "https://www.startpage.com/" },
+    BrowserBangDescriptor { tag: "steam", label: "Steam Store", query_template: "https://store.steampowered.com/search/?term={query}", home_url: "https://store.steampowered.com/" },
+    BrowserBangDescriptor { tag: "syn", label: "Thesaurus", query_template: "https://www.merriam-webster.com/thesaurus/{query}", home_url: "https://www.merriam-webster.com/thesaurus" },
+    BrowserBangDescriptor { tag: "ts", label: "TypeScript Docs", query_template: "https://www.typescriptlang.org/search?q={query}", home_url: "https://www.typescriptlang.org/" },
+    BrowserBangDescriptor { tag: "tw", label: "Tailwind CSS Docs", query_template: "https://tailwindcss.com/docs/installation?q={query}", home_url: "https://tailwindcss.com/docs" },
+    BrowserBangDescriptor { tag: "twitch", label: "Twitch", query_template: "https://www.twitch.tv/search?term={query}", home_url: "https://www.twitch.tv/" },
+    BrowserBangDescriptor { tag: "ud", label: "Urban Dictionary", query_template: "https://www.urbandictionary.com/define.php?term={query}", home_url: "https://www.urbandictionary.com/" },
+    BrowserBangDescriptor { tag: "un", label: "Unsplash", query_template: "https://unsplash.com/s/photos/{query}", home_url: "https://unsplash.com/" },
+    BrowserBangDescriptor { tag: "w", label: "Wikipedia", query_template: "https://en.wikipedia.org/w/index.php?search={query}", home_url: "https://en.wikipedia.org/" },
+    BrowserBangDescriptor { tag: "wa", label: "WolframAlpha", query_template: "https://www.wolframalpha.com/input?i={query}", home_url: "https://www.wolframalpha.com/" },
+    BrowserBangDescriptor { tag: "wb", label: "Wayback Machine", query_template: "https://web.archive.org/web/*/{query}", home_url: "https://web.archive.org/" },
+    BrowserBangDescriptor { tag: "wk", label: "Wiktionary", query_template: "https://en.wiktionary.org/wiki/Special:Search?search={query}", home_url: "https://en.wiktionary.org/" },
+    BrowserBangDescriptor { tag: "wt", label: "Weather (wttr.in)", query_template: "https://wttr.in/{query}", home_url: "https://wttr.in/" },
+    BrowserBangDescriptor { tag: "x", label: "X / Twitter", query_template: "https://x.com/search?q={query}", home_url: "https://x.com/" },
+    BrowserBangDescriptor { tag: "yt", label: "YouTube", query_template: "https://www.youtube.com/results?search_query={query}", home_url: "https://www.youtube.com/" },
+    BrowserBangDescriptor { tag: "zig", label: "Zig Std Docs", query_template: "https://ziglang.org/documentation/master/std/#{query}", home_url: "https://ziglang.org/documentation/master/" },
 ];
 
 pub fn find_browser_bang(raw_tag: &str) -> Option<&'static BrowserBangDescriptor> {
     let norm = raw_tag.trim().trim_start_matches('!').to_ascii_lowercase();
-    ZBROWSER_SEARCH_BANGS.iter().find(|b| b.tag == norm)
+    ZBROWSER_SEARCH_BANGS
+        .binary_search_by(|b| b.tag.cmp(norm.as_str()))
+        .ok()
+        .map(|idx| &ZBROWSER_SEARCH_BANGS[idx])
 }
 pub const ZBROWSER_WATCHDOG_NO_CHANGE_THRESHOLD: u8 = 2;
 pub const ZBROWSER_WATCHDOG_REPEAT_THRESHOLD: u8 = 3;

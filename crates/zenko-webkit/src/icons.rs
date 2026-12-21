@@ -123,6 +123,16 @@ pub enum ChromeIcon {
     Lock,
     Check,
     ChevronDown,
+    Shield,
+    ShieldOff,
+    Split,
+    Reader,
+    Volume,
+    VolumeMute,
+    Camera,
+    Command,
+    Compact,
+    Sleep,
 }
 
 impl ChromeIcon {
@@ -155,6 +165,16 @@ impl ChromeIcon {
             Self::Lock => "lock",
             Self::Check => "check",
             Self::ChevronDown => "chevron_down",
+            Self::Shield => "shield",
+            Self::ShieldOff => "shield_off",
+            Self::Split => "split",
+            Self::Reader => "reader",
+            Self::Volume => "volume",
+            Self::VolumeMute => "volume_mute",
+            Self::Camera => "camera",
+            Self::Command => "command",
+            Self::Compact => "compact",
+            Self::Sleep => "sleep",
         }
     }
 
@@ -198,8 +218,41 @@ const WEB_EXPORT_ICONS: &[ChromeIcon] = &[
     ChromeIcon::ChevronDown,
 ];
 
+/// Returns pack-styled geometry for extended utility icons (zero-duplication across 10 packs).
+fn extended_icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> Option<&'static str> {
+    let duotone = matches!(pack, IconPackStyle::RuneDuotone | IconPackStyle::PhosphorDuotone);
+    Some(match icon {
+        ChromeIcon::Shield => match duotone {
+            true => r#"<path fill="currentColor" fill-opacity="0.22" d="M12 3l7.2 3v5.5c0 4.6-3.1 8.3-7.2 9.9-4.1-1.6-7.2-5.3-7.2-9.9V6L12 3z"/><path d="M9.2 12.2l2 2 3.8-4"/>"#,
+            false => r#"<path d="M12 3l7.2 3v5.5c0 4.6-3.1 8.3-7.2 9.9-4.1-1.6-7.2-5.3-7.2-9.9V6L12 3z"/><path d="M9.2 12.2l2 2 3.8-4"/>"#,
+        },
+        ChromeIcon::ShieldOff => r#"<path d="M12 3l7.2 3v5.5c0 4.6-3.1 8.3-7.2 9.9-4.1-1.6-7.2-5.3-7.2-9.9V6L12 3z"/><path d="M4.5 4.5l15 15"/>"#,
+        ChromeIcon::Split => match duotone {
+            true => r#"<rect x="3" y="4" width="9" height="16" rx="2" fill="currentColor" fill-opacity="0.2" stroke="none"/><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 4v16"/>"#,
+            false => r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 4v16"/>"#,
+        },
+        ChromeIcon::Reader => match duotone {
+            true => r#"<rect x="4" y="3.5" width="16" height="17" rx="2.5" fill="currentColor" fill-opacity="0.18"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/>"#,
+            false => r#"<rect x="4" y="3.5" width="16" height="17" rx="2.5"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/>"#,
+        },
+        ChromeIcon::Volume => r#"<polygon points="11 5 6 9 2.5 9 2.5 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.8 6a8.5 8.5 0 0 1 0 12"/>"#,
+        ChromeIcon::VolumeMute => r#"<polygon points="11 5 6 9 2.5 9 2.5 15 6 15 11 19 11 5"/><path d="M16 9l5 6M21 9l-5 6"/>"#,
+        ChromeIcon::Camera => match duotone {
+            true => r#"<path fill="currentColor" fill-opacity="0.18" d="M4 8.5A2 2 0 0 1 6 6.5h2.2l1.3-2h5l1.3 2H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9z"/><circle cx="12" cy="13" r="3.2"/>"#,
+            false => r#"<path d="M4 8.5A2 2 0 0 1 6 6.5h2.2l1.3-2h5l1.3 2H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9z"/><circle cx="12" cy="13" r="3.2"/>"#,
+        },
+        ChromeIcon::Command => r#"<path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/>"#,
+        ChromeIcon::Compact => r#"<path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/>"#,
+        ChromeIcon::Sleep => r#"<path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.8 6.8 0 0 0 11 11z"/>"#,
+        _ => return None,
+    })
+}
+
 /// Returns authentic pack-specific 24×24 SVG inner elements using `currentColor`.
 pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
+    if let Some(ext) = extended_icon_inner_svg(pack, icon) {
+        return ext;
+    }
     match pack {
         // 1. Lucide Animated — classic 24px clean geometric strokes
         IconPackStyle::LucideAnimated => match icon {
@@ -230,6 +283,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>"#,
             ChromeIcon::Check => r#"<path d="M20 6L9 17l-5-5"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M6 9l6 6 6-6"/>"#,
+            _ => "",
         },
 
         // 2. Hugeicons Animated — signature soft rounded 24px modern squircle strokes
@@ -261,6 +315,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<rect x="4.5" y="10.5" width="15" height="10.5" rx="4"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/><circle cx="12" cy="15.5" r="1.2" fill="currentColor" stroke="none"/>"#,
             ChromeIcon::Check => r#"<path d="M5 13l4.5 4.5L19.5 7"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M6 9c2.5 3 4.5 5.5 6 5.5S15.5 12 18 9"/>"#,
+            _ => "",
         },
 
         // 3. Rune Icons Duotone — uniform-grid Rune shapes with subtle 20% tonal fill depth
@@ -292,6 +347,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor" fill-opacity="0.2"/><path d="M8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5"/>"#,
             ChromeIcon::Check => r#"<path d="M5 12.5l4.5 4.5L19.5 7"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M6.5 9.5L12 15l5.5-5.5"/>"#,
+            _ => "",
         },
 
         // 4. Rune Icons Outline — pure uniform-grid Rune line geometry
@@ -323,6 +379,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5"/>"#,
             ChromeIcon::Check => r#"<path d="M5 12.5l4.5 4.5L19.5 7"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M6.5 9.5L12 15l5.5-5.5"/>"#,
+            _ => "",
         },
 
         // 5. BigBull UI — sharp architectural "Ticket Stub" industrial developer utility icons
@@ -354,6 +411,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<path d="M4.5 10.5h15v10h-15zM8 10.5V6.5a4 4 0 0 1 8 0v4"/>"#,
             ChromeIcon::Check => r#"<path d="M4.5 12.5l5 5 10-11"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M5.5 9l6.5 6.5L18.5 9"/>"#,
+            _ => "",
         },
 
         // 6. OpenMono Glyph — precision single-cell technical terminal/monospace symbols (anomalyco/openmono)
@@ -385,6 +443,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<path d="M5.5 11h13v9.5h-13zM8.5 11V7.5h7V11"/>"#,
             ChromeIcon::Check => r#"<path d="M4.5 12.5l5 5 10-11"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M6 9l6 6 6-6"/>"#,
+            _ => "",
         },
 
         // 7. Apple SF Symbols — medium-weight Cupertino precision
@@ -416,6 +475,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<rect x="5" y="10.5" width="14" height="10" rx="2.8"/><path d="M8.5 10.5V7.2a3.5 3.5 0 0 1 7 0v3.3"/>"#,
             ChromeIcon::Check => r#"<path d="M5 12.5l4.6 4.6L19.5 7"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M6.2 9.2L12 15l5.8-5.8"/>"#,
+            _ => "",
         },
 
         // 8. Samsung One UI — friendly continuous-squircle curves
@@ -447,6 +507,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<rect x="4.5" y="10" width="15" height="11" rx="4.5"/><path d="M8.5 10V7.2a3.5 3.5 0 0 1 7 0V10"/>"#,
             ChromeIcon::Check => r#"<path d="M5.5 12.5l4.3 4.3L19 7.5"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M6.5 9.5c2 2.5 4 4.8 5.5 4.8s3.5-2.3 5.5-4.8"/>"#,
+            _ => "",
         },
 
         // 9. Luxury Hairline — ultra-refined 1.2px atelier editorial minimalism
@@ -478,6 +539,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<rect x="5" y="10.5" width="14" height="10" rx="1.5"/><path d="M8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5"/>"#,
             ChromeIcon::Check => r#"<path d="M4.5 12.5l4.8 4.8L19.8 6.5"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M5.5 9l6.5 6.5L18.5 9"/>"#,
+            _ => "",
         },
 
         // 10. Phosphor Duotone — famous crisp geometric strokes with balanced duotone fills
@@ -509,6 +571,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
             ChromeIcon::Lock => r#"<rect x="5" y="10.5" width="14" height="10" rx="2" fill="currentColor" fill-opacity="0.22"/><path d="M8.5 10.5V7a3.5 3.5 0 0 1 7 0v3.5"/>"#,
             ChromeIcon::Check => r#"<path d="M4.8 12.5l4.7 4.7L19.5 7"/>"#,
             ChromeIcon::ChevronDown => r#"<path d="M6 9l6 6 6-6"/>"#,
+            _ => "",
         },
     }
 }
