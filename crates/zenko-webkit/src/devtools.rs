@@ -481,6 +481,24 @@ button, input {{ font-family: inherit; }}
   flex-direction: column;
   height: 100vh;
   background: var(--bg);
+  animation: dtShellEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: opacity 160ms ease, transform 175ms cubic-bezier(0.4, 0, 1, 1);
+  will-change: opacity, transform;
+}}
+html.dt-closing .dt-shell {{
+  opacity: 0;
+  transform: translateY(6px);
+}}
+@keyframes dtShellEnter {{
+  from {{ opacity: 0; transform: translateY(7px); }}
+  to {{ opacity: 1; transform: translateY(0); }}
+}}
+@keyframes dtPaneFade {{
+  from {{ opacity: 0; transform: translateY(3px); }}
+  to {{ opacity: 1; transform: translateY(0); }}
+}}
+@media (prefers-reduced-motion: reduce) {{
+  .dt-shell, .pane.active {{ animation: none; transition: none; }}
 }}
 .dt-bar {{
   height: 36px;
@@ -585,7 +603,11 @@ button, input {{ font-family: inherit; }}
   height: 100%;
   min-height: 0;
 }}
-.pane.active {{ display: flex; flex-direction: column; }}
+.pane.active {{
+  display: flex;
+  flex-direction: column;
+  animation: dtPaneFade 135ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}}
 
 /* Elements split layout */
 .el-split {{

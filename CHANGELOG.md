@@ -2,6 +2,18 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.11] - 2026-12-21
+
+### Changed
+- **Chromeless Zen Single-Toolbar Left Sidebar ([chrome.rs](crates/zenko-webkit/src/chrome.rs), [constants.rs](crates/zenko-browser-core/src/constants.rs)):** Removed all controls from the top bar (collapsing `headerbar#zenko-topbar` into an invisible `8px` CSD window-drag frame matching the curved viewport bezel) and consolidated everything into a minimal left sidebar:
+  - **Sidebar Top Row:** `— □ ×` window controls on the left (supporting `minimal`, `pill_icons`, and `macos_dots` styles), a draggable/double-click-to-maximize spacer (`gtk_window_begin_move_drag`), and `Startpage`, `Command Palette`, and `Reload` on the right (logo removed from sidebar; taskbar/dock icon preserved).
+  - **Quick Actions Strip (below URL bar):** `Back`, `New Tab`, `Bookmarks`, and `Forward`.
+  - **Bottom Utility Footer (before Settings):** Subtle icon-only row (`Reader`, `Screenshot`, `DevTools` with live active highlight, `Takeover`, `Pin Sidebar`), with auto-hiding `Zoom` and ellipsized `Downloads` pills right above it that occupy `0px` when inactive.
+
+### Added
+- **Floating Bencho `Seek` Spring-Morphing Command Palette (`zenko://palette`, `Ctrl+K`) ([palette.rs](crates/zenko-webkit/src/palette.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [ffi.rs](crates/zenko-webkit/src/ffi.rs)):** Replaced the top-pushed Command Palette bar with a true floating `GtkOverlay` spotlight (zero page layout shift) hosting Bencho's MIT-licensed `Seek` single-object search pill (`48px` circle → centered stadium pill via exact frame-normalized damped spring physics `springOf(tune)` + `Math.pow(d, dt)`, `90ms` press compression beat, fixed-inset `1.5/18` SVG lens with `340ms` typing-burst thickening, `--say` last-third input reveal, magnetic pointer lean when shut, mapped strictly to Zenko's 60/30/10 tokens), with a separate rounded results card strictly underneath the search pill and dynamic Cairo `CAIRO_FORMAT_A1` + `gdk_window_ensure_native` / `gdk_window_shape_combine_region` clipping so the area around the search pill and the air gap between pill and results card are 100% see-through & click-through on any page.
+- **Smooth 60fps Sidebar & DevTools / Inspect Element Animations ([ffi.rs](crates/zenko-webkit/src/ffi.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [devtools.rs](crates/zenko-webkit/src/devtools.rs)):** Added `GdkFrameClock` (`gtk_widget_add_tick_callback`) cubic ease-out (`1 - (1 - t)^3`) open and cubic ease-in-out close animations for both the left sidebar (`220ms` `GtkRevealer` slide + synchronized opacity fade + `140ms` button/tab CSS micro-transitions) and DevTools / Inspect Element (`220ms` open / `185ms` close smooth `GtkPaned` split glide from edge + opacity/content lift-fade, remembering the user's last dragged DevTools height/width).
+
 ## [0.1.10] - 2026-12-21
 
 ### Fixed

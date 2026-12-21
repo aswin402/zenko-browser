@@ -17,6 +17,7 @@ use zenko_browser_core::{
 pub type GBoolean = c_int;
 pub type GType = usize;
 pub type GSourceFunc = extern "C" fn(*mut c_void) -> GBoolean;
+pub type GtkTickCallback = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> GBoolean;
 pub type GDestroyNotify = extern "C" fn(*mut c_void);
 pub type GAsyncReadyCallback = extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
 pub type CairoWriteFunc = extern "C" fn(*mut c_void, *const u8, c_uint) -> c_int;
@@ -47,11 +48,14 @@ pub const GDK_BUTTON1_MASK: c_uint = 1 << 8;
 pub const GDK_BUTTON2_MASK: c_uint = 1 << 9;
 pub const GDK_BUTTON3_MASK: c_uint = 1 << 10;
 pub const GDK_POINTER_MOTION_MASK: c_int = 1 << 2;
+pub const GDK_BUTTON_PRESS_MASK: c_int = 1 << 8;
 pub const GDK_ENTER_NOTIFY_MASK: c_int = 1 << 12;
 pub const GDK_LEAVE_NOTIFY_MASK: c_int = 1 << 13;
 pub const GDK_CROSSING_NORMAL: c_int = 0;
 pub const GDK_NOTIFY_INFERIOR: c_int = 2;
+pub const GTK_REVEALER_TRANSITION_TYPE_CROSSFADE: c_int = 1;
 pub const GTK_REVEALER_TRANSITION_TYPE_SLIDE_RIGHT: c_int = 2;
+pub const GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN: c_int = 5;
 pub const GDK_SUPER_MASK: c_uint = 1 << 26;
 pub const GDK_WINDOW_OFFSCREEN: c_int = 5;
 pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND: c_int = 0;
@@ -84,6 +88,7 @@ pub const GTK_POS_BOTTOM: c_int = 3;
 pub const GDK_GRAVITY_NORTH_WEST: c_int = 1;
 pub const GDK_GRAVITY_SOUTH_WEST: c_int = 7;
 pub const CAIRO_FORMAT_ARGB32: c_int = 0;
+pub const CAIRO_FORMAT_A1: c_int = 3;
 pub const CAIRO_STATUS_SUCCESS: c_int = 0;
 pub const GDK_INTERP_BILINEAR: c_int = 2;
 
@@ -293,6 +298,17 @@ pub struct WebKitApi {
     pub gtk_revealer_set_transition_duration: Option<unsafe extern "C" fn(*mut c_void, c_uint)>,
     pub gtk_revealer_set_reveal_child: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub gtk_revealer_get_reveal_child: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
+    pub gtk_revealer_get_child_revealed: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
+    pub gtk_widget_add_tick_callback: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            GtkTickCallback,
+            *mut c_void,
+            Option<GDestroyNotify>,
+        ) -> c_uint,
+    >,
+    pub gtk_widget_remove_tick_callback: Option<unsafe extern "C" fn(*mut c_void, c_uint)>,
+    pub gtk_widget_set_opacity: Option<unsafe extern "C" fn(*mut c_void, f64)>,
     pub gtk_widget_event: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> GBoolean>,
     pub gtk_widget_show_all: unsafe extern "C" fn(*mut c_void),
     pub gtk_widget_show: unsafe extern "C" fn(*mut c_void),
@@ -324,6 +340,8 @@ pub struct WebKitApi {
     pub gtk_window_is_maximized: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
     pub gtk_window_fullscreen: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_window_unfullscreen: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub gtk_window_begin_move_drag:
+        Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, u32)>,
     pub gtk_window_close: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_paned_new: Option<unsafe extern "C" fn(c_int) -> *mut c_void>,
     pub gtk_paned_pack1: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, GBoolean, GBoolean)>,
@@ -333,6 +351,8 @@ pub struct WebKitApi {
     pub gtk_paned_set_wide_handle: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub gtk_paned_get_child1: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub gtk_paned_get_child2: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gtk_overlay_new: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub gtk_overlay_add_overlay: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub gtk_orientable_set_orientation: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_menu_new: Option<unsafe extern "C" fn() -> *mut c_void>,
     pub gtk_menu_item_new_with_label: Option<unsafe extern "C" fn(*const c_char) -> *mut c_void>,
@@ -372,6 +392,8 @@ pub struct WebKitApi {
     pub gtk_widget_set_hexpand: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub gtk_widget_set_vexpand: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub gtk_widget_set_halign: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_widget_set_valign: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_widget_set_margin_top: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_widget_draw: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub gtk_widget_queue_draw: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_entry_new: Option<unsafe extern "C" fn() -> *mut c_void>,
@@ -430,6 +452,11 @@ pub struct WebKitApi {
     >,
     pub gdk_window_get_window_type: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
     pub gdk_window_get_toplevel: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gdk_window_ensure_native: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
+    pub gdk_cairo_region_create_from_surface:
+        Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub gdk_window_shape_combine_region:
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void, c_int, c_int)>,
     pub gdk_pixbuf_get_from_surface:
         Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int) -> *mut c_void>,
 
@@ -456,6 +483,11 @@ pub struct WebKitApi {
     pub cairo_pdf_surface_create_for_stream:
         Option<unsafe extern "C" fn(CairoWriteFunc, *mut c_void, f64, f64) -> *mut c_void>,
     pub cairo_create: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+    pub cairo_new_sub_path: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cairo_arc: Option<unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64, f64)>,
+    pub cairo_close_path: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cairo_fill: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cairo_region_destroy: Option<unsafe extern "C" fn(*mut c_void)>,
     pub cairo_set_source_surface: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, f64, f64)>,
     pub cairo_paint: Option<unsafe extern "C" fn(*mut c_void)>,
     pub cairo_show_page: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -863,6 +895,16 @@ impl WebKitApi {
                 ),
                 gtk_revealer_set_reveal_child: load_opt_sym(gtk, "gtk_revealer_set_reveal_child"),
                 gtk_revealer_get_reveal_child: load_opt_sym(gtk, "gtk_revealer_get_reveal_child"),
+                gtk_revealer_get_child_revealed: load_opt_sym(
+                    gtk,
+                    "gtk_revealer_get_child_revealed",
+                ),
+                gtk_widget_add_tick_callback: load_opt_sym(gtk, "gtk_widget_add_tick_callback"),
+                gtk_widget_remove_tick_callback: load_opt_sym(
+                    gtk,
+                    "gtk_widget_remove_tick_callback",
+                ),
+                gtk_widget_set_opacity: load_opt_sym(gtk, "gtk_widget_set_opacity"),
                 gtk_widget_event: load_opt_sym(gtk, "gtk_widget_event"),
                 gtk_widget_show_all: load_sym(gtk, "gtk_widget_show_all")?,
                 gtk_widget_show: load_sym(gtk, "gtk_widget_show")?,
@@ -899,6 +941,7 @@ impl WebKitApi {
                 gtk_window_is_maximized: load_opt_sym(gtk, "gtk_window_is_maximized"),
                 gtk_window_fullscreen: load_opt_sym(gtk, "gtk_window_fullscreen"),
                 gtk_window_unfullscreen: load_opt_sym(gtk, "gtk_window_unfullscreen"),
+                gtk_window_begin_move_drag: load_opt_sym(gtk, "gtk_window_begin_move_drag"),
                 gtk_window_close: load_opt_sym(gtk, "gtk_window_close"),
                 gtk_paned_new: load_opt_sym(gtk, "gtk_paned_new"),
                 gtk_paned_pack1: load_opt_sym(gtk, "gtk_paned_pack1"),
@@ -908,6 +951,8 @@ impl WebKitApi {
                 gtk_paned_set_wide_handle: load_opt_sym(gtk, "gtk_paned_set_wide_handle"),
                 gtk_paned_get_child1: load_opt_sym(gtk, "gtk_paned_get_child1"),
                 gtk_paned_get_child2: load_opt_sym(gtk, "gtk_paned_get_child2"),
+                gtk_overlay_new: load_opt_sym(gtk, "gtk_overlay_new"),
+                gtk_overlay_add_overlay: load_opt_sym(gtk, "gtk_overlay_add_overlay"),
                 gtk_orientable_set_orientation: load_opt_sym(gtk, "gtk_orientable_set_orientation"),
                 gtk_menu_new: load_opt_sym(gtk, "gtk_menu_new"),
                 gtk_menu_item_new_with_label: load_opt_sym(gtk, "gtk_menu_item_new_with_label"),
@@ -953,6 +998,8 @@ impl WebKitApi {
                 gtk_widget_set_hexpand: load_opt_sym(gtk, "gtk_widget_set_hexpand"),
                 gtk_widget_set_vexpand: load_opt_sym(gtk, "gtk_widget_set_vexpand"),
                 gtk_widget_set_halign: load_opt_sym(gtk, "gtk_widget_set_halign"),
+                gtk_widget_set_valign: load_opt_sym(gtk, "gtk_widget_set_valign"),
+                gtk_widget_set_margin_top: load_opt_sym(gtk, "gtk_widget_set_margin_top"),
                 gtk_widget_draw: load_opt_sym(gtk, "gtk_widget_draw"),
                 gtk_widget_queue_draw: load_opt_sym(gtk, "gtk_widget_queue_draw"),
                 gtk_entry_new: load_opt_sym(gtk, "gtk_entry_new"),
@@ -1022,6 +1069,15 @@ impl WebKitApi {
                 gdk_window_get_device_position: load_opt_sym(gdk, "gdk_window_get_device_position"),
                 gdk_window_get_window_type: load_opt_sym(gdk, "gdk_window_get_window_type"),
                 gdk_window_get_toplevel: load_opt_sym(gdk, "gdk_window_get_toplevel"),
+                gdk_window_ensure_native: load_opt_sym(gdk, "gdk_window_ensure_native"),
+                gdk_cairo_region_create_from_surface: load_opt_sym(
+                    gdk,
+                    "gdk_cairo_region_create_from_surface",
+                ),
+                gdk_window_shape_combine_region: load_opt_sym(
+                    gdk,
+                    "gdk_window_shape_combine_region",
+                ),
                 gdk_pixbuf_get_from_surface: load_opt_sym(gdk, "gdk_pixbuf_get_from_surface"),
 
                 gdk_pixbuf_loader_new: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_loader_new")),
@@ -1050,6 +1106,11 @@ impl WebKitApi {
                     "cairo_pdf_surface_create_for_stream",
                 ),
                 cairo_create: load_opt_sym(cairo, "cairo_create"),
+                cairo_new_sub_path: load_opt_sym(cairo, "cairo_new_sub_path"),
+                cairo_arc: load_opt_sym(cairo, "cairo_arc"),
+                cairo_close_path: load_opt_sym(cairo, "cairo_close_path"),
+                cairo_fill: load_opt_sym(cairo, "cairo_fill"),
+                cairo_region_destroy: load_opt_sym(cairo, "cairo_region_destroy"),
                 cairo_set_source_surface: load_opt_sym(cairo, "cairo_set_source_surface"),
                 cairo_paint: load_opt_sym(cairo, "cairo_paint"),
                 cairo_show_page: load_opt_sym(cairo, "cairo_show_page"),

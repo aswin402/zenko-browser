@@ -32,6 +32,8 @@ mod input;
 pub mod internal_pages;
 #[cfg(target_os = "linux")]
 pub mod ipc;
+#[cfg(target_os = "linux")]
+pub mod palette;
 pub mod protocol;
 #[cfg(target_os = "linux")]
 pub mod reader;
