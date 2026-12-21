@@ -1,7 +1,10 @@
-//! Native C++ WebKit2GTK `WebKitUserContentFilterStore` ad/tracker, cosmetic, and headless
-//! asset-diet filter compiler with persistent bytecode caching in `<profile_dir>/webkit_filters/`.
-//! Pre-compiled filters load directly off disk in ~1ms on startup so ads, trackers, and
-//! headless fonts/media are blocked at WebKit's native network boundary before request #1.
+//! Native C++ WebKit2GTK `WebKitUserContentFilterStore` ad/tracker, cosmetic, scriptlet
+//! (**Zenko Shield**), and headless asset-diet filter compiler with persistent bytecode
+//! caching in `<profile_dir>/webkit_filters/`.
+//!
+//! Powered directly by the pure-Rust ABP/uBO engine in `zenko_browser_core::adblock`:
+//! pre-compiled WebKit DFA filters load directly off disk in ~1ms on startup, paired with a
+//! synchronous `DOCUMENT_START` YouTube + scriptlet Shield user script.
 
 #![cfg(target_os = "linux")]
 
@@ -11,12 +14,22 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use zenko_browser_core::{
-    ZBROWSER_CONTENT_FILTER_YOUTUBE_EXEMPT_DOMAINS, ZBROWSER_COSMETIC_AD_SELECTORS,
-    ZBROWSER_TRACKER_DOMAINS, ZBROWSER_WEBKIT_CONTENT_FILTER_DIR_NAME,
+    AdblockLevel, AdblockRuleSet, AdblockStats, ZBROWSER_ADBLOCK_LIST_SOURCES,
+    ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_WEBKIT_CONTENT_FILTER_DIR_NAME,
     ZBROWSER_WEBKIT_CONTENT_FILTER_ID, ZBROWSER_WEBKIT_CONTENT_FILTER_TMP_PREFIX,
     ZBROWSER_WEBKIT_HEADLESS_ASSET_FILTER_ID, ZBROWSER_WEBKIT_HEADLESS_BLOCKED_RESOURCE_TYPES,
-    ZBROWSER_YOUTUBE_ANTI_ADBLOCK_SENSITIVE_DOMAINS,
+    build_active_adblock_ruleset, save_cached_filter_list,
 };
+
+/// Compiled Zenko Shield bundle combining WebKit C++ DFA filter rules + `DOCUMENT_START`
+/// scriptlet payload + live rule counts.
+#[derive(Debug, Clone)]
+pub struct CompiledShieldBundle {
+    pub filter_id: String,
+    pub rules_json: String,
+    pub shield_script_js: String,
+    pub stats: AdblockStats,
+}
 
 /// Deterministic 64-bit FNV-1a hex digest used to version cached WebKit filter bytecode.
 pub fn fnv1a64_hex(bytes: &[u8]) -> String {
@@ -28,48 +41,40 @@ pub fn fnv1a64_hex(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-/// Builds a WebKit Content Blocker JSON rule array from centralized `ZBROWSER_TRACKER_DOMAINS`
-/// (network-level `block`) plus `ZBROWSER_COSMETIC_AD_SELECTORS` (native C++ `css-display-none`).
-/// WebKit's compiler forbids `|` disjunctions in `url-filter`, so each host rule uses a strict
-/// character-class terminator (`[:/]`) matching normalized HTTP(S) URIs.
-pub fn build_tracker_filter_rules_json() -> String {
-    let mut rules: Vec<serde_json::Value> = ZBROWSER_TRACKER_DOMAINS
-        .iter()
-        .map(|domain| {
-            let escaped = domain.replace('.', "\\.");
-            let mut trigger = json!({
-                "url-filter": format!("^https?://([^/]+\\.)?{escaped}[:/]"),
-                "load-type": ["third-party"],
-            });
-            if ZBROWSER_YOUTUBE_ANTI_ADBLOCK_SENSITIVE_DOMAINS.contains(domain)
-                && let Some(obj) = trigger.as_object_mut()
-            {
-                obj.insert(
-                    "unless-domain".into(),
-                    json!(ZBROWSER_CONTENT_FILTER_YOUTUBE_EXEMPT_DOMAINS),
-                );
-            }
-            json!({
-                "trigger": trigger,
-                "action": {
-                    "type": "block",
-                }
-            })
-        })
-        .collect();
-    if !ZBROWSER_COSMETIC_AD_SELECTORS.is_empty() {
-        rules.push(json!({
-            "trigger": {
-                "url-filter": ".*",
-                "unless-domain": ZBROWSER_CONTENT_FILTER_YOUTUBE_EXEMPT_DOMAINS,
-            },
-            "action": {
-                "type": "css-display-none",
-                "selector": ZBROWSER_COSMETIC_AD_SELECTORS.join(", "),
-            }
-        }));
+/// Builds a full Zenko Shield bundle from built-in rules + cached community lists
+/// (`~/.zenko/adblock_lists/`) + user custom rules (`~/.zenko/adblock_custom.txt`).
+pub fn build_shield_bundle(
+    data_dir: &Path,
+    level: AdblockLevel,
+    youtube_ad_shield: bool,
+    allowlist: &[String],
+) -> CompiledShieldBundle {
+    let (ruleset, cached_lists, custom_rules) = build_active_adblock_ruleset(data_dir, level);
+    let compiled = ruleset.compile_webkit_content_blocker_json(
+        allowlist,
+        ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES,
+        cached_lists,
+        custom_rules,
+    );
+    let filter_id = format!(
+        "{ZBROWSER_WEBKIT_CONTENT_FILTER_ID}-{}",
+        fnv1a64_hex(compiled.rules_json.as_bytes())
+    );
+    let shield_script_js = ruleset.compile_shield_script(youtube_ad_shield, allowlist);
+    CompiledShieldBundle {
+        filter_id,
+        rules_json: compiled.rules_json,
+        shield_script_js,
+        stats: compiled.stats,
     }
-    serde_json::to_string(&rules).unwrap_or_else(|_| "[]".into())
+}
+
+/// Builds the default built-in WebKit Content Blocker JSON rule array via `AdblockRuleSet`.
+#[cfg(test)]
+pub fn build_tracker_filter_rules_json() -> String {
+    let set = AdblockRuleSet::with_builtins(AdblockLevel::Standard);
+    set.compile_webkit_content_blocker_json(&[], ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, 0, 0)
+        .rules_json
 }
 
 /// Builds a native C++ WebKit network filter for headless mode (Obscura-inspired asset diet)
@@ -91,15 +96,6 @@ pub fn build_headless_asset_filter_rules_json(block_images: bool) -> String {
     serde_json::to_string(&rules).unwrap_or_else(|_| "[]".into())
 }
 
-pub fn tracker_filter_spec() -> (String, String) {
-    let rules = build_tracker_filter_rules_json();
-    let id = format!(
-        "{ZBROWSER_WEBKIT_CONTENT_FILTER_ID}-{}",
-        fnv1a64_hex(rules.as_bytes())
-    );
-    (id, rules)
-}
-
 pub fn headless_asset_filter_spec(block_images: bool) -> (String, String) {
     let rules = build_headless_asset_filter_rules_json(block_images);
     let id = format!(
@@ -107,6 +103,64 @@ pub fn headless_asset_filter_spec(block_images: bool) -> (String, String) {
         fnv1a64_hex(rules.as_bytes())
     );
     (id, rules)
+}
+
+/// Downloads the curated upstream open-source filter lists (`uAssets Quick Fixes`,
+/// `Peter Lowe Ad & Tracker List`, `uAssets Privacy`) over HTTPS into `<data_dir>/adblock_lists/`
+/// using bounded timeouts and size caps. Returns `(lists_updated, total_rules_parsed)`.
+pub fn update_community_filter_lists(data_dir: &Path) -> Result<(usize, usize), String> {
+    let mut updated = 0usize;
+    let mut parsed_total = 0usize;
+    let mut last_err = String::new();
+
+    for src in ZBROWSER_ADBLOCK_LIST_SOURCES {
+        let cap_arg = src.max_bytes.to_string();
+        let output = std::process::Command::new("curl")
+            .args([
+                "-fsSL",
+                "--proto",
+                "=https",
+                "--max-time",
+                "15",
+                "--max-filesize",
+                &cap_arg,
+                src.url,
+            ])
+            .output();
+        match output {
+            Ok(out) if out.status.success() && !out.stdout.is_empty() => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let mut probe = AdblockRuleSet::new();
+                let count = probe.parse_list(&text);
+                if count > 0 {
+                    if let Err(err) = save_cached_filter_list(data_dir, src.filename, &text) {
+                        last_err = format!("failed writing {}: {err}", src.filename);
+                    } else {
+                        updated += 1;
+                        parsed_total += count;
+                    }
+                }
+            }
+            Ok(out) => {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                last_err = format!("{}: {}", src.label, stderr.trim());
+            }
+            Err(err) => {
+                last_err = format!("curl unavailable: {err}");
+                break;
+            }
+        }
+    }
+
+    if updated == 0 {
+        Err(if last_err.is_empty() {
+            "no upstream filter lists could be fetched".to_string()
+        } else {
+            last_err
+        })
+    } else {
+        Ok((updated, parsed_total))
+    }
 }
 
 /// Removes orphaned legacy `zenko-webkit-ucf-<pid>` temp directories whose owning process has exited.
@@ -247,7 +301,10 @@ extern "C" fn on_filter_saved(
     let mut err: *mut GError = ptr::null_mut();
     let filter = unsafe { save_finish(source_obj, res, &mut err) };
     if !err.is_null() {
-        let _ = unsafe { ctx.api.take_gerror(err) };
+        let msg = unsafe { ctx.api.take_gerror(err) };
+        if std::env::var_os("ZENKO_WEBKIT_DEBUG").is_some() {
+            eprintln!("zenko-shield filter compile error ({}): {msg}", ctx.filter_id);
+        }
         return;
     }
     if !filter.is_null() {
@@ -296,28 +353,29 @@ mod tests {
         let raw = build_tracker_filter_rules_json();
         let parsed: serde_json::Value = serde_json::from_str(&raw).expect("valid json");
         let arr = parsed.as_array().expect("rule array");
-        assert_eq!(arr.len(), ZBROWSER_TRACKER_DOMAINS.len() + 1);
+        assert!(arr.len() >= 220);
         assert_eq!(arr[0]["action"]["type"], "block");
-        assert_eq!(arr[0]["trigger"]["load-type"][0], "third-party");
-        let last = arr.last().expect("cosmetic rule");
-        assert_eq!(last["action"]["type"], "css-display-none");
-        assert!(last["action"]["selector"]
-            .as_str()
-            .is_some_and(|s| s.contains("ytd-ad-slot-renderer")));
-        assert!(last["trigger"]["unless-domain"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v == "*youtube.com")));
-        let dbl = arr
-            .iter()
-            .find(|r| {
-                r["trigger"]["url-filter"]
+        // Verify surgical YouTube path blocking AND YouTube-scoped cosmetic hiding are active
+        assert!(arr.iter().any(|r| {
+            r["action"]["type"] == "block"
+                && r["trigger"]["url-filter"]
                     .as_str()
-                    .is_some_and(|u| u.contains("doubleclick\\.net"))
-            })
-            .expect("doubleclick rule");
-        assert!(dbl["trigger"]["unless-domain"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v == "*youtube.com")));
+                    .is_some_and(|u| u.contains("youtube\\.com/pagead/"))
+        }));
+        assert!(arr.iter().any(|r| {
+            r["action"]["type"] == "css-display-none"
+                && r["trigger"]["if-domain"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().any(|v| v == "*youtube.com"))
+                && r["action"]["selector"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("ytd-ad-slot-renderer"))
+        }));
+        let tmp = std::env::temp_dir().join(format!("zenko_shield_{}", zenko_browser_core::new_id()));
+        let bundle = build_shield_bundle(&tmp, AdblockLevel::Standard, true, &[]);
+        assert!(bundle.shield_script_js.contains("ytInitialPlayerResponse"));
+        assert!(bundle.stats.network_rules >= 220);
+        assert!(bundle.stats.scriptlet_rules >= 4);
     }
 
     #[test]

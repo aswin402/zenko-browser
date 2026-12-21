@@ -194,6 +194,15 @@ pub struct BrowserConfig {
     /// Block known analytics/ad/telemetry tracker hosts in headless Chromium while preserving CSS layout.
     #[serde(default = "default_true")]
     pub block_trackers: bool,
+    /// Zenko Shield protection aggressiveness (`standard` | `aggressive`).
+    #[serde(default = "default_adblock_level")]
+    pub adblock_level: String,
+    /// Enable YouTube Ad Shield (`DOCUMENT_START` JSON ad pruning, Shorts/feed scrub, SSAI instant skip).
+    #[serde(default = "default_true")]
+    pub youtube_ad_shield: bool,
+    /// User-allowlisted sites where Zenko Shield pauses filtering (e.g. `["example.com"]`).
+    #[serde(default)]
+    pub adblock_allowlist: Vec<String>,
     /// Keep audio muted when launching visible GUI browser windows (default `false` so video/music playback is audible).
     #[serde(default)]
     pub mute_audio_in_gui: bool,
@@ -273,6 +282,9 @@ impl Default for BrowserConfig {
             allow_private_lan: false,
             block_images_in_headless: false,
             block_trackers: true,
+            adblock_level: default_adblock_level(),
+            youtube_ad_shield: true,
+            adblock_allowlist: Vec::new(),
             mute_audio_in_gui: false,
             auto_escalate_spa: true,
             no_focus_steal: true,
@@ -332,6 +344,9 @@ fn default_browser_font_preset() -> String {
 }
 fn default_browser_icon_pack() -> String {
     ZBROWSER_DEFAULT_ICON_PACK.to_string()
+}
+fn default_adblock_level() -> String {
+    ZBROWSER_DEFAULT_ADBLOCK_LEVEL.to_string()
 }
 
 /// Atomically updates `[browser]` and `[browser_theme]` sections inside `zenko.toml` while

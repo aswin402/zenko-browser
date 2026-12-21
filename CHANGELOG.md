@@ -2,6 +2,16 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.6] - 2026-12-21
+
+### Added
+- **Zenko Shield Pure-Rust Native Adblock Engine:** Added [`crates/zenko-browser-core/src/adblock.rs`](crates/zenko-browser-core/src/adblock.rs) inspired by Brave `adblock-rust`, uBlock Origin (`uAssets`), and AdGuard — zero regex crates, deterministic ABP / uBO / `/etc/hosts` parser, tokenized Rust network request matcher (`AdblockEngine`), WebKit Content Blocker DFA JSON compiler (`block` → `css-display-none` → `ignore-previous-rules`), and TrustedHTML-safe `DOCUMENT_START` scriptlet compiler (`json-prune`, `set-constant`, `abort-on-property-read`).
+- **YouTube Ad Shield & SSAI Neutralizer:** Enabled surgical YouTube ad endpoint filtering (`/pagead/`, `/api/stats/ads`, `/ptracking`, `/get_midroll_info`, `/youtubei/v1/player/ad_break`, `googleads.g.doubleclick.net`, `pagead2.googlesyndication.com/pagead/`) + native C++ YouTube cosmetic hiding (`:has(ytd-ad-slot-renderer)` card collapse) + synchronous `DOCUMENT_START` pruning of `ytInitialPlayerResponse`, `ytInitialData`, `JSON.parse`, and `Response.prototype.json` (`adPlacements`, `playerAds`, `adSlots`, `adBreakHeartbeatParams`, `enforcementMessageViewModel`, Shorts `adClientParams`) with an event-driven `MutationObserver` SSAI skip/mute fallback.
+- **Settings → Privacy Zenko Shield Controls & Live List Updater:** Added `adblock_level` (`standard`/`aggressive`), `youtube_ad_shield`, and `adblock_allowlist` to [`crates/zenko-browser-core/src/config.rs`](crates/zenko-browser-core/src/config.rs), live `zenkoShield` telemetry counter and hot-reload (`reload_shield_filters`) in [`crates/zenko-webkit/src/engine.rs`](crates/zenko-webkit/src/engine.rs), on-demand HTTPS community list updates (`uAssets Quick Fixes`, `Peter Lowe`, `uAssets Privacy`) in [`crates/zenko-webkit/src/content_filter.rs`](crates/zenko-webkit/src/content_filter.rs), and custom ABP/uBO rules editing (`~/.zenko/adblock_custom.txt`) in [`crates/zenko-webkit/src/internal_pages.rs`](crates/zenko-webkit/src/internal_pages.rs).
+
+### Fixed
+- **Startup Filter Race & YouTube Ad Exemptions:** Removed the legacy blanket YouTube exemptions that let YouTube ads through and attached `DOCUMENT_START` Shield user scripts synchronously at `WebKitUserContentManager` creation before tab #1 loads.
+
 ## [0.1.5] - 2026-12-21
 
 ### Added

@@ -26,13 +26,13 @@ use crate::chrome::{
 };
 use crate::icons::{ChromeIcon, IconPackStyle, icon_inner_svg};
 use crate::internal_pages::{
-    build_bookmarks_state_payload, build_settings_state_payload, render_bookmarks_page_html,
-    render_settings_page_html, safe_json_for_script,
+    build_bookmarks_state_payload, build_settings_state_payload_with_shield,
+    render_bookmarks_page_html, render_settings_page_html_with_shield, safe_json_for_script,
 };
 use crate::start_page::{collect_url_autocomplete_entries, render_start_page_html_with_style};
 use crate::content_filter::{
-    create_filter_store, headless_asset_filter_spec, load_or_compile_filter_async,
-    tracker_filter_spec,
+    build_shield_bundle, create_filter_store, headless_asset_filter_spec,
+    load_or_compile_filter_async, update_community_filter_lists,
 };
 use crate::ffi::{
     CAIRO_FORMAT_ARGB32, CAIRO_STATUS_SUCCESS, G_PRIORITY_DEFAULT, G_SOURCE_CONTINUE,
@@ -64,28 +64,28 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::rc::Rc;
 use zenko_browser_core::{
-    BrowserBookmark, BrowserThemeColors, BrowserVault, SavedLoginMeta, StandaloneBrowserSettings,
-    ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BOOKMARKS_PAGE_URI,
-    ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX, ZBROWSER_HISTORY_FILENAME,
-    ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME,
-    ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_START_PAGE_URI,
-    ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
-    ZBROWSER_VAULT_MSG_HANDLER, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
-    ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB, ZBROWSER_WEBKIT_DEFAULT_DPI,
-    ZBROWSER_WEBKIT_DEFAULT_USER_AGENT, ZBROWSER_WEBKIT_DISABLE_GPU_ENV,
-    ZBROWSER_WEBKIT_DPI_PANGO_SCALE, ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV,
-    ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB, ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH,
-    ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS, ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES,
-    ZBROWSER_WEBKIT_NAV_SETTLE_MS, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI,
-    ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS, ZBROWSER_WEBKIT_RAM_LIMIT_MB,
-    ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
-    ZBROWSER_WEBKIT_RAM_STRICT_GUI, ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
-    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, create_bookmark_category, current_utc_rfc3339,
-    delete_bookmark_category, delete_bookmark_item, delete_pinned_shortcut,
-    load_bookmark_categories, load_bookmarks_store, load_pinned_shortcuts, parse_hex_rgb,
-    record_history_visit_with_timestamp, rename_bookmark_category,
-    save_standalone_browser_settings, update_bookmark_item, upsert_bookmark_item,
-    upsert_pinned_shortcut, write_owner_only_atomic,
+    AdblockLevel, AdblockStats, BrowserBookmark, BrowserThemeColors, BrowserVault, SavedLoginMeta,
+    StandaloneBrowserSettings, ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME,
+    ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
+    ZBROWSER_HISTORY_FILENAME, ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_LAST_SESSION_FILENAME,
+    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SETTINGS_PAGE_URI,
+    ZBROWSER_SHIELD_MSG_HANDLER, ZBROWSER_START_PAGE_URI, ZBROWSER_VAULT_ENC_FILENAME,
+    ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX, ZBROWSER_VAULT_MSG_HANDLER,
+    ZBROWSER_VIEWPORT_CORNER_RADIUS_PX, ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB,
+    ZBROWSER_WEBKIT_DEFAULT_DPI, ZBROWSER_WEBKIT_DEFAULT_USER_AGENT,
+    ZBROWSER_WEBKIT_DISABLE_GPU_ENV, ZBROWSER_WEBKIT_DPI_PANGO_SCALE,
+    ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV, ZBROWSER_WEBKIT_GUI_RAM_LIMIT_MB,
+    ZBROWSER_WEBKIT_MAX_AUTO_RELOAD_ON_CRASH, ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS,
+    ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES, ZBROWSER_WEBKIT_NAV_SETTLE_MS,
+    ZBROWSER_WEBKIT_RAM_CONSERVATIVE_GUI, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
+    ZBROWSER_WEBKIT_RAM_LIMIT_MB, ZBROWSER_WEBKIT_RAM_POLL_SECS_GUI,
+    ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS, ZBROWSER_WEBKIT_RAM_STRICT_GUI,
+    ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV,
+    create_bookmark_category, current_utc_rfc3339, delete_bookmark_category, delete_bookmark_item,
+    delete_pinned_shortcut, load_bookmark_categories, load_bookmarks_store, load_pinned_shortcuts,
+    parse_hex_rgb, record_history_visit_with_timestamp, rename_bookmark_category,
+    save_custom_adblock_rules, save_standalone_browser_settings, update_bookmark_item,
+    upsert_bookmark_item, upsert_pinned_shortcut, write_owner_only_atomic,
 };
 
 const ZBROWSER_BRIDGE_JS: &str = include_str!("../../zenko-browser/src/bridge.js");
@@ -103,6 +103,9 @@ pub struct SidecarLaunchConfig {
     pub height: i32,
     pub block_images: bool,
     pub block_trackers: bool,
+    pub adblock_level: String,
+    pub youtube_ad_shield: bool,
+    pub adblock_allowlist: Vec<String>,
     pub mute_audio: bool,
     pub no_focus_steal: bool,
     pub search_engine: String,
@@ -160,6 +163,9 @@ struct EngineState {
     disable_gpu: bool,
     block_images: bool,
     block_trackers: bool,
+    adblock_level: AdblockLevel,
+    youtube_ad_shield: bool,
+    adblock_allowlist: Vec<String>,
     mute_audio: bool,
     no_focus_steal: bool,
     viewport_width: i32,
@@ -185,6 +191,10 @@ struct EngineState {
     filter_store_dir: Option<PathBuf>,
     filter_store_ephemeral: bool,
     compiled_filter: *mut c_void,
+    compiled_filter_id: String,
+    shield_script_js: String,
+    shield_stats: AdblockStats,
+    shield_blocked_count: u64,
     headless_asset_filter: *mut c_void,
     headless_asset_filter_id: String,
     chrome: ChromeHandles,
@@ -1739,6 +1749,87 @@ fn is_trusted_internal_uri(uri: &str) -> bool {
         || trimmed.starts_with(ZBROWSER_SETTINGS_PAGE_URI)
 }
 
+extern "C" fn on_shield_script_message(
+    _ucm: *mut c_void,
+    js_result: *mut c_void,
+    _user_data: *mut c_void,
+) {
+    if js_result.is_null() {
+        return;
+    }
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let Some(get_val) = state.api.webkit_javascript_result_get_js_value else {
+            return;
+        };
+        let count = unsafe {
+            let jsc_val = get_val(js_result);
+            if jsc_val.is_null() || (state.api.jsc_value_is_undefined)(jsc_val) != 0 {
+                0
+            } else {
+                let raw_ptr = (state.api.jsc_value_to_json)(jsc_val, 0);
+                if raw_ptr.is_null() {
+                    0
+                } else {
+                    let s = WebKitApi::cstr_to_string(raw_ptr);
+                    (state.api.g_free)(raw_ptr as *mut c_void);
+                    serde_json::from_str::<Value>(&s)
+                        .ok()
+                        .and_then(|v| v.get("count").and_then(Value::as_u64))
+                        .unwrap_or(0)
+                }
+            }
+        };
+        if count > 0 {
+            state.shield_blocked_count = state.shield_blocked_count.saturating_add(count.min(256));
+        }
+    });
+}
+
+struct AdblockListUpdateResult {
+    outcome: Result<(usize, usize), String>,
+}
+
+extern "C" fn on_adblock_lists_updated(user_data: *mut c_void) -> GBoolean {
+    if user_data.is_null() {
+        return G_SOURCE_REMOVE;
+    }
+    let res = unsafe { Box::from_raw(user_data as *mut AdblockListUpdateResult) };
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let toast = match res.outcome {
+            Ok((lists, rules)) => {
+                state.reload_shield_filters();
+                format!("Updated {lists} lists ({rules} rules)")
+            }
+            Err(err) => format!("List update failed: {err}"),
+        };
+        let cfg_path = StandaloneBrowserSettings::default_config_path();
+        let mut loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+        loaded.browser.block_trackers = state.block_trackers;
+        loaded.browser.adblock_level = state.adblock_level.as_str().to_string();
+        loaded.browser.youtube_ad_shield = state.youtube_ad_shield;
+        loaded.browser.adblock_allowlist = state.adblock_allowlist.clone();
+        for tab in &state.tabs {
+            let (u, _) = state.tab_url_and_title(tab.view);
+            if u.starts_with(ZBROWSER_SETTINGS_PAGE_URI) {
+                state.push_settings_sync(tab.view, &loaded.browser, Some(&toast));
+            }
+        }
+    });
+    G_SOURCE_REMOVE
+}
+
 extern "C" fn on_internal_script_message(
     _ucm: *mut c_void,
     js_result: *mut c_void,
@@ -1956,43 +2047,46 @@ extern "C" fn on_internal_script_message(
                 if let Some(h) = patch.get("viewport_height").and_then(Value::as_u64) {
                     bcfg.viewport_height = (h as u32).clamp(320, 3840);
                 }
+                let mut shield_changed = false;
                 if let Some(v) = patch.get("block_trackers").and_then(Value::as_bool) {
                     bcfg.block_trackers = v;
-                    state.block_trackers = v;
-                    unsafe {
-                        if v {
-                            if !state.compiled_filter.is_null()
-                                && let Some(add_f) = state.api.webkit_user_content_manager_add_filter
-                            {
-                                add_f(state.user_content, state.compiled_filter);
-                                for tab in &state.tabs {
-                                    if !tab.ephemeral_ucm.is_null() {
-                                        add_f(tab.ephemeral_ucm, state.compiled_filter);
-                                    }
-                                }
-                            } else if !state.filter_store.is_null() {
-                                let (fid, frules) = tracker_filter_spec();
-                                load_or_compile_filter_async(
-                                    &state.api,
-                                    state.filter_store,
-                                    fid,
-                                    frules,
-                                    on_tracker_filter_ready,
-                                );
-                            }
-                        } else if let Some(rem_f) =
-                            state.api.webkit_user_content_manager_remove_filter_by_id
-                        {
-                            let (fid, _) = tracker_filter_spec();
-                            let cid = WebKitApi::cstring(&fid);
-                            rem_f(state.user_content, cid.as_ptr());
-                            for tab in &state.tabs {
-                                if !tab.ephemeral_ucm.is_null() {
-                                    rem_f(tab.ephemeral_ucm, cid.as_ptr());
-                                }
-                            }
-                        }
+                    if state.block_trackers != v {
+                        state.block_trackers = v;
+                        shield_changed = true;
                     }
+                }
+                if let Some(lvl) = patch.get("adblock_level").and_then(Value::as_str)
+                    && !lvl.trim().is_empty()
+                {
+                    let parsed = AdblockLevel::parse(lvl);
+                    bcfg.adblock_level = parsed.as_str().to_string();
+                    if state.adblock_level != parsed {
+                        state.adblock_level = parsed;
+                        shield_changed = true;
+                    }
+                }
+                if let Some(v) = patch.get("youtube_ad_shield").and_then(Value::as_bool) {
+                    bcfg.youtube_ad_shield = v;
+                    if state.youtube_ad_shield != v {
+                        state.youtube_ad_shield = v;
+                        shield_changed = true;
+                    }
+                }
+                if let Some(al) = patch.get("adblock_allowlist").and_then(Value::as_array) {
+                    let parsed_al: Vec<String> = al
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    bcfg.adblock_allowlist = parsed_al.clone();
+                    if state.adblock_allowlist != parsed_al {
+                        state.adblock_allowlist = parsed_al;
+                        shield_changed = true;
+                    }
+                }
+                if shield_changed {
+                    state.reload_shield_filters();
                 }
                 if let Some(v) = patch.get("remember_sessions").and_then(Value::as_bool) {
                     bcfg.remember_sessions = v;
@@ -2054,6 +2148,37 @@ extern "C" fn on_internal_script_message(
                     Err(_) => "Applied live (failed writing zenko.toml)",
                 };
                 state.push_settings_sync(active_view, bcfg, Some(toast));
+            }
+            "adblock_save_custom" => {
+                let raw = obj.get("rules").and_then(Value::as_str).unwrap_or("");
+                let toast = match save_custom_adblock_rules(&state.data_dir, raw) {
+                    Ok(()) => {
+                        state.reload_shield_filters();
+                        "Custom Shield rules compiled"
+                    }
+                    Err(_) => "Failed to save custom rules",
+                };
+                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                let mut loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                loaded.browser.block_trackers = state.block_trackers;
+                loaded.browser.adblock_level = state.adblock_level.as_str().to_string();
+                loaded.browser.youtube_ad_shield = state.youtube_ad_shield;
+                loaded.browser.adblock_allowlist = state.adblock_allowlist.clone();
+                state.push_settings_sync(active_view, &loaded.browser, Some(toast));
+            }
+            "adblock_update_lists" => {
+                let data_dir = state.data_dir.clone();
+                let idle_add = state.api.g_idle_add;
+                std::thread::spawn(move || {
+                    let outcome = update_community_filter_lists(&data_dir);
+                    let boxed = Box::new(AdblockListUpdateResult { outcome });
+                    unsafe {
+                        idle_add(
+                            on_adblock_lists_updated,
+                            Box::into_raw(boxed) as *mut c_void,
+                        );
+                    }
+                });
             }
             "clear_history" => {
                 let hist_path = state.data_dir.join(ZBROWSER_HISTORY_FILENAME);
@@ -2170,26 +2295,56 @@ unsafe fn apply_scrollbar_user_stylesheet(
     }
 }
 
-unsafe fn create_bridge_ucm(
+unsafe fn apply_ucm_user_scripts(
     api: &WebKitApi,
-    compiled_filter: *mut c_void,
-    headless_filter: *mut c_void,
-    theme: &BrowserThemeColors,
-) -> *mut c_void {
-    let ucm = unsafe { (api.webkit_user_content_manager_new)() };
-    let bridge_c = WebKitApi::cstring(ZBROWSER_BRIDGE_JS);
-    let script = unsafe {
-        (api.webkit_user_script_new)(
+    ucm: *mut c_void,
+    shield_script: Option<&str>,
+) {
+    if ucm.is_null() {
+        return;
+    }
+    unsafe {
+        if let Some(clear_scripts) = api.webkit_user_content_manager_remove_all_scripts {
+            clear_scripts(ucm);
+        }
+        let bridge_c = WebKitApi::cstring(ZBROWSER_BRIDGE_JS);
+        let bridge_script = (api.webkit_user_script_new)(
             bridge_c.as_ptr(),
             WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
             WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
             ptr::null(),
             ptr::null(),
-        )
-    };
+        );
+        (api.webkit_user_content_manager_add_script)(ucm, bridge_script);
+        (api.webkit_user_script_unref)(bridge_script);
+
+        if let Some(shield_src) = shield_script
+            && !shield_src.is_empty()
+        {
+            let shield_c = WebKitApi::cstring(shield_src);
+            let sc = (api.webkit_user_script_new)(
+                shield_c.as_ptr(),
+                WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+                WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+                ptr::null(),
+                ptr::null(),
+            );
+            (api.webkit_user_content_manager_add_script)(ucm, sc);
+            (api.webkit_user_script_unref)(sc);
+        }
+    }
+}
+
+unsafe fn create_bridge_ucm(
+    api: &WebKitApi,
+    compiled_filter: *mut c_void,
+    headless_filter: *mut c_void,
+    shield_script: Option<&str>,
+    theme: &BrowserThemeColors,
+) -> *mut c_void {
+    let ucm = unsafe { (api.webkit_user_content_manager_new)() };
     unsafe {
-        (api.webkit_user_content_manager_add_script)(ucm, script);
-        (api.webkit_user_script_unref)(script);
+        apply_ucm_user_scripts(api, ucm, shield_script);
         apply_scrollbar_user_stylesheet(api, ucm, theme);
         if let Some(reg_fn) = api.webkit_user_content_manager_register_script_message_handler {
             let h_name = WebKitApi::cstring(ZBROWSER_VAULT_MSG_HANDLER);
@@ -2215,6 +2370,20 @@ unsafe fn create_bridge_ucm(
                     ucm,
                     sig.as_ptr(),
                     on_internal_script_message as *const c_void,
+                    ptr::null_mut(),
+                    ptr::null(),
+                    0,
+                );
+            }
+            let sh_name = WebKitApi::cstring(ZBROWSER_SHIELD_MSG_HANDLER);
+            if reg_fn(ucm, sh_name.as_ptr()) != 0 {
+                let sig = WebKitApi::cstring(&format!(
+                    "script-message-received::{ZBROWSER_SHIELD_MSG_HANDLER}"
+                ));
+                (api.g_signal_connect_data)(
+                    ucm,
+                    sig.as_ptr(),
+                    on_shield_script_message as *const c_void,
                     ptr::null_mut(),
                     ptr::null(),
                     0,
@@ -2322,16 +2491,21 @@ impl EngineState {
                 loaded.browser.restore_last_session = self.restore_session;
                 loaded.browser.debug_logging = self.debug_logging;
                 loaded.browser.block_trackers = self.block_trackers;
+                loaded.browser.adblock_level = self.adblock_level.as_str().to_string();
+                loaded.browser.youtube_ad_shield = self.youtube_ad_shield;
+                loaded.browser.adblock_allowlist = self.adblock_allowlist.clone();
                 loaded.browser.mute_audio_in_gui = self.mute_audio;
                 loaded.browser.no_focus_steal = self.no_focus_steal;
                 loaded.browser.font_preset = self.font_preset.clone();
                 loaded.browser.icon_pack = self.icon_pack.clone();
                 (
-                    render_settings_page_html(
+                    render_settings_page_html_with_shield(
                         &self.data_dir,
                         &self.profile_dir,
                         &loaded.browser,
                         &self.theme,
+                        &self.shield_stats,
+                        self.shield_blocked_count,
                     ),
                     ZBROWSER_SETTINGS_PAGE_URI,
                 )
@@ -2412,11 +2586,13 @@ impl EngineState {
     }
 
     fn push_settings_sync(&self, view: *mut c_void, cfg: &zenko_browser_core::BrowserConfig, toast: Option<&str>) {
-        let payload = build_settings_state_payload(
+        let payload = build_settings_state_payload_with_shield(
             &self.data_dir,
             &self.profile_dir,
             cfg,
             &self.theme,
+            Some(&self.shield_stats),
+            self.shield_blocked_count,
             toast,
         );
         let expr = format!(
@@ -2424,6 +2600,55 @@ impl EngineState {
             safe_json_for_script(&payload)
         );
         fire_and_forget_js(self.api, view, &expr);
+    }
+
+    /// Recompiles Zenko Shield's WebKit C++ DFA filter and `DOCUMENT_START` scriptlets live
+    /// across the primary and all isolated Space tabs without restarting the browser.
+    fn reload_shield_filters(&mut self) {
+        if let Some(rem_f) = self.api.webkit_user_content_manager_remove_filter_by_id
+            && !self.compiled_filter_id.is_empty()
+        {
+            let cid = WebKitApi::cstring(&self.compiled_filter_id);
+            unsafe {
+                rem_f(self.user_content, cid.as_ptr());
+                for tab in &self.tabs {
+                    if !tab.ephemeral_ucm.is_null() {
+                        rem_f(tab.ephemeral_ucm, cid.as_ptr());
+                    }
+                }
+            }
+        }
+        let bundle = build_shield_bundle(
+            &self.data_dir,
+            self.adblock_level,
+            self.youtube_ad_shield,
+            &self.adblock_allowlist,
+        );
+        self.compiled_filter_id = bundle.filter_id.clone();
+        self.shield_script_js = bundle.shield_script_js;
+        self.shield_stats = bundle.stats;
+
+        let active_script = match self.block_trackers {
+            true => Some(self.shield_script_js.as_str()),
+            false => None,
+        };
+        unsafe {
+            apply_ucm_user_scripts(&self.api, self.user_content, active_script);
+            for tab in &self.tabs {
+                if !tab.ephemeral_ucm.is_null() {
+                    apply_ucm_user_scripts(&self.api, tab.ephemeral_ucm, active_script);
+                }
+            }
+        }
+        if self.block_trackers && !self.filter_store.is_null() {
+            load_or_compile_filter_async(
+                &self.api,
+                self.filter_store,
+                bundle.filter_id,
+                bundle.rules_json,
+                on_tracker_filter_ready,
+            );
+        }
     }
 
     fn apply_live_theme(&mut self, theme: BrowserThemeColors) {
@@ -3236,10 +3461,15 @@ impl EngineState {
                             true => ptr::null_mut(),
                             false => self.headless_asset_filter,
                         };
+                        let active_shield = match self.block_trackers {
+                            true => Some(self.shield_script_js.as_str()),
+                            false => None,
+                        };
                         let eucm = create_bridge_ucm(
                             &self.api,
                             self.compiled_filter,
                             h_filter,
+                            active_shield,
                             &self.theme,
                         );
                         (ectx, eucm, ectx, eucm, ecm, true)
@@ -5121,6 +5351,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         filter_store_dir,
         filter_store_ephemeral,
         chrome,
+        initial_adblock_level,
+        initial_shield,
     ) = unsafe {
         apply_webkit_memory_pressure_diet(&api, cfg.gui);
         let wdm = (api.webkit_website_data_manager_new)(
@@ -5171,7 +5403,19 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             0,
         );
 
-        let user_content = create_bridge_ucm(&api, ptr::null_mut(), ptr::null_mut(), &cfg.theme);
+        let initial_adblock_level = AdblockLevel::parse(&cfg.adblock_level);
+        let initial_shield = build_shield_bundle(
+            &cfg.data_dir,
+            initial_adblock_level,
+            cfg.youtube_ad_shield,
+            &cfg.adblock_allowlist,
+        );
+        let initial_script = match cfg.block_trackers {
+            true => Some(initial_shield.shield_script_js.as_str()),
+            false => None,
+        };
+        let user_content =
+            create_bridge_ucm(&api, ptr::null_mut(), ptr::null_mut(), initial_script, &cfg.theme);
         let (filter_store, filter_store_dir, filter_store_ephemeral) =
             create_filter_store(&api, &cfg.profile_dir);
 
@@ -5235,6 +5479,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             filter_store_dir,
             filter_store_ephemeral,
             chrome,
+            initial_adblock_level,
+            initial_shield,
         )
     };
 
@@ -5251,6 +5497,9 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         disable_gpu,
         block_images: cfg.block_images,
         block_trackers: cfg.block_trackers,
+        adblock_level: initial_adblock_level,
+        youtube_ad_shield: cfg.youtube_ad_shield,
+        adblock_allowlist: cfg.adblock_allowlist,
         mute_audio: cfg.mute_audio,
         no_focus_steal: cfg.no_focus_steal,
         viewport_width: cfg.width.max(320),
@@ -5276,6 +5525,10 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         filter_store_dir,
         filter_store_ephemeral,
         compiled_filter: ptr::null_mut(),
+        compiled_filter_id: initial_shield.filter_id.clone(),
+        shield_script_js: initial_shield.shield_script_js,
+        shield_stats: initial_shield.stats,
+        shield_blocked_count: 0,
         headless_asset_filter: ptr::null_mut(),
         headless_asset_filter_id: headless_filter_id.clone(),
         chrome,
@@ -5342,17 +5595,18 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
 
     let start_filter_store = state.filter_store;
     let load_trackers = state.block_trackers;
+    let start_tracker_id = initial_shield.filter_id;
+    let start_tracker_rules = initial_shield.rules_json;
     ENGINE.with(|cell| {
         *cell.borrow_mut() = Some(state);
     });
     if !start_filter_store.is_null() {
         if load_trackers {
-            let (tracker_id, tracker_rules) = tracker_filter_spec();
             load_or_compile_filter_async(
                 &api,
                 start_filter_store,
-                tracker_id,
-                tracker_rules,
+                start_tracker_id,
+                start_tracker_rules,
                 on_tracker_filter_ready,
             );
         }

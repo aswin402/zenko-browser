@@ -466,6 +466,7 @@ pub struct WebKitApi {
     pub webkit_web_context_clear_cache: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_user_content_manager_new: unsafe extern "C" fn() -> *mut c_void,
     pub webkit_user_content_manager_add_script: unsafe extern "C" fn(*mut c_void, *mut c_void),
+    pub webkit_user_content_manager_remove_all_scripts: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_user_content_manager_add_style_sheet:
         Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub webkit_user_content_manager_remove_all_style_sheets:
@@ -983,6 +984,10 @@ impl WebKitApi {
                     wk,
                     "webkit_user_content_manager_add_script",
                 )?,
+                webkit_user_content_manager_remove_all_scripts: load_opt_sym(
+                    wk,
+                    "webkit_user_content_manager_remove_all_scripts",
+                ),
                 webkit_user_content_manager_add_style_sheet: load_opt_sym(
                     wk,
                     "webkit_user_content_manager_add_style_sheet",

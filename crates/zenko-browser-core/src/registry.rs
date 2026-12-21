@@ -351,6 +351,11 @@ pub const ZBROWSER_WINDOW_CONTROL_STYLES: &[BrowserMenuPositionDescriptor] = &[
     BrowserMenuPositionDescriptor { id: "pill_icons", label: "Surface Pills" },
 ];
 
+pub const ZBROWSER_ADBLOCK_LEVELS: &[BrowserMenuPositionDescriptor] = &[
+    BrowserMenuPositionDescriptor { id: "standard", label: "Standard (Recommended)" },
+    BrowserMenuPositionDescriptor { id: "aggressive", label: "Aggressive (Strict Trackers)" },
+];
+
 /// Declarative 60/30/10 theme preset descriptor shared between `zenko://settings` and GTK chrome.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub struct BrowserThemePreset {

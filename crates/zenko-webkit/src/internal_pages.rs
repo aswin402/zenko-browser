@@ -11,12 +11,13 @@ use crate::icons::{IconPackStyle, ZENKO_ICON_MOTION_CSS, build_icon_packs_svg_pa
 use serde_json::{Value, json};
 use std::path::Path;
 use zenko_browser_core::{
-    BrowserConfig, BrowserThemeColors, SavedLoginMeta, StandaloneBrowserSettings,
-    ZBROWSER_APP_NAME, ZBROWSER_CHROME_STYLES, ZBROWSER_ENGINE_DESCRIPTORS,
-    ZBROWSER_FONT_PRESETS, ZBROWSER_ICON_PACKS, ZBROWSER_IPC_SOCKET_NAME,
-    ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES,
-    ZBROWSER_THEME_PRESETS, ZBROWSER_WINDOW_CONTROL_STYLES, find_font_preset,
-    load_bookmark_categories, load_bookmarks_store,
+    AdblockLevel, AdblockRuleSet, AdblockStats, BrowserConfig, BrowserThemeColors, SavedLoginMeta,
+    StandaloneBrowserSettings, ZBROWSER_ADBLOCK_LEVELS, ZBROWSER_ADBLOCK_LIST_SOURCES,
+    ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME, ZBROWSER_CHROME_STYLES,
+    ZBROWSER_ENGINE_DESCRIPTORS, ZBROWSER_FONT_PRESETS, ZBROWSER_ICON_PACKS,
+    ZBROWSER_IPC_SOCKET_NAME, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS,
+    ZBROWSER_SEARCH_ENGINES, ZBROWSER_THEME_PRESETS, ZBROWSER_WINDOW_CONTROL_STYLES,
+    find_font_preset, load_bookmark_categories, load_bookmarks_store, load_custom_adblock_rules,
 };
 
 fn sanitize_css_token(raw: &str, fallback: &str) -> String {
@@ -77,6 +78,42 @@ pub fn build_settings_state_payload(
     theme: &BrowserThemeColors,
     toast: Option<&str>,
 ) -> Value {
+    build_settings_state_payload_with_shield(
+        data_dir,
+        profile_dir,
+        config,
+        theme,
+        None,
+        0,
+        toast,
+    )
+}
+
+/// Builds the JSON state payload shared with `zenko://settings`, including live Zenko Shield stats.
+pub fn build_settings_state_payload_with_shield(
+    data_dir: &Path,
+    profile_dir: &Path,
+    config: &BrowserConfig,
+    theme: &BrowserThemeColors,
+    shield_stats: Option<&AdblockStats>,
+    shield_blocked_count: u64,
+    toast: Option<&str>,
+) -> Value {
+    let computed_stats = match shield_stats {
+        Some(s) => s.clone(),
+        None => {
+            let level = AdblockLevel::parse(&config.adblock_level);
+            AdblockRuleSet::with_builtins(level)
+                .compile_webkit_content_blocker_json(
+                    &config.adblock_allowlist,
+                    ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES,
+                    0,
+                    0,
+                )
+                .stats
+        }
+    };
+    let custom_adblock_rules = load_custom_adblock_rules(data_dir);
     let search_engines: Vec<Value> = ZBROWSER_SEARCH_ENGINES
         .iter()
         .map(|e| {
@@ -122,6 +159,11 @@ pub fn build_settings_state_payload(
         "icon_svgs": build_icon_packs_svg_payload(),
         "chrome_styles": ZBROWSER_CHROME_STYLES,
         "window_controls": ZBROWSER_WINDOW_CONTROL_STYLES,
+        "adblock_levels": ZBROWSER_ADBLOCK_LEVELS,
+        "adblock_list_sources": ZBROWSER_ADBLOCK_LIST_SOURCES,
+        "shield_stats": computed_stats,
+        "shield_blocked_count": shield_blocked_count,
+        "custom_adblock_rules": custom_adblock_rules,
         "engines": ZBROWSER_ENGINE_DESCRIPTORS,
         "bangs": bangs,
         "saved_logins": saved_logins,
@@ -642,17 +684,39 @@ pub fn render_settings_page_html(
     config: &BrowserConfig,
     theme: &BrowserThemeColors,
 ) -> String {
+    let level = AdblockLevel::parse(&config.adblock_level);
+    let stats = AdblockRuleSet::with_builtins(level)
+        .compile_webkit_content_blocker_json(
+            &config.adblock_allowlist,
+            ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES,
+            0,
+            0,
+        )
+        .stats;
+    render_settings_page_html_with_shield(data_dir, profile_dir, config, theme, &stats, 0)
+}
+
+pub fn render_settings_page_html_with_shield(
+    data_dir: &Path,
+    profile_dir: &Path,
+    config: &BrowserConfig,
+    theme: &BrowserThemeColors,
+    shield_stats: &AdblockStats,
+    shield_blocked_count: u64,
+) -> String {
     let vars = shared_theme_css(theme);
     let font = find_font_preset(&config.font_preset);
     let icon_anim = match IconPackStyle::parse(&config.icon_pack).is_animated() {
         true => "true",
         false => "false",
     };
-    let init_json = safe_json_for_script(&build_settings_state_payload(
+    let init_json = safe_json_for_script(&build_settings_state_payload_with_shield(
         data_dir,
         profile_dir,
         config,
         theme,
+        Some(shield_stats),
+        shield_blocked_count,
         None,
     ));
     format!(
@@ -1519,6 +1583,76 @@ body.searching .sec.has-matches {{ display: block; }}
   height: 17px;
 }}
 
+/* Zenko Shield text inputs & rule editor */
+.text-in {{
+  appearance: none;
+  -webkit-appearance: none;
+  width: 260px;
+  max-width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  background: var(--raised);
+  border: 1px solid var(--ctrl-border);
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+  outline: none;
+  caret-color: var(--accent);
+  transition: border-color 120ms ease;
+}}
+.text-in:hover, .text-in:focus {{ border-color: var(--text); }}
+.rules-box {{
+  width: 100%;
+  min-height: 96px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--raised);
+  border: 1px solid var(--ctrl-border);
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+  font-family: var(--font-mono); /* taste-skill-ignore: adblock filter syntax literal */
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  caret-color: var(--accent);
+  transition: border-color 120ms ease;
+}}
+.rules-box:hover, .rules-box:focus {{ border-color: var(--text); }}
+.rules-foot {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}}
+.shield-metrics {{
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}}
+.shield-stat {{
+  padding: 10px 12px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctrl);
+}}
+.shield-num {{
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}}
+.shield-lbl {{
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}}
+
 /* Vault logins list */
 .login-list {{ margin-top: 12px; }}
 .login-item {{
@@ -1658,6 +1792,8 @@ kbd {{
   .preset-grid,
   .font-grid,
   .icon-grid {{ grid-template-columns: 1fr; }}
+  .shield-metrics {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+  .text-in {{ width: 100%; }}
   .pv-body {{ grid-template-columns: 1fr; height: auto; }}
   .pv-side {{ display: none; }}
 }}
@@ -1930,18 +2066,76 @@ kbd {{
     <section class="sec" id="sec-privacy">
       <div class="band">
         <div class="band-meta">
-          <h2 class="band-title">Tracking and storage</h2>
-          <p class="band-desc">Native C++ WebKit content blocking and local session persistence.</p>
+          <h2 class="band-title">Zenko Shield</h2>
+          <p class="band-desc">Pure-Rust native ad, tracker, cosmetic, and YouTube scriptlet engine compiled into WebKit C++ DFA filters.</p>
           <p class="band-summary" id="sumPrivacy"></p>
         </div>
         <div class="panel">
-          <div class="row row-toggle" data-search="block ads trackers content filter privacy shield">
+          <div class="row row-toggle" data-search="block ads trackers content filter privacy shield adblock">
             <div class="row-copy">
               <div class="row-label">Block ads and trackers</div>
-              <div class="row-hint">Native C++ WebKitUserContentFilterStore covering 80+ tracker domains and ad slots.</div>
+              <div class="row-hint">Native C++ WebKit DFA network blocking, cosmetic hiding, and DOCUMENT_START scriptlets.</div>
             </div>
             <label class="switch"><input type="checkbox" id="cfgTrackers" aria-label="Block ads and trackers" /><span class="slider"></span></label>
           </div>
+          <div class="row" data-search="adblock level standard aggressive strict trackers shield">
+            <div class="row-copy">
+              <div class="row-label">Protection level</div>
+              <div class="row-hint">Standard blocks ads and trackers cleanly; Aggressive adds strict social widgets and beacons.</div>
+            </div>
+            <div class="dd" data-dd="cfgAdblockLevel">
+              <input type="hidden" id="cfgAdblockLevel" value="standard" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Protection level">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Protection level"></div>
+            </div>
+          </div>
+          <div class="row row-toggle" data-search="youtube ad shield json prune shorts ssai pre-roll mid-roll ublock">
+            <div class="row-copy">
+              <div class="row-label">YouTube Ad Shield</div>
+              <div class="row-hint">Prunes adPlacements, playerAds, adSlots, and Shorts ads at DOCUMENT_START with SSAI skip fallback.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgYoutubeShield" aria-label="YouTube Ad Shield" /><span class="slider"></span></label>
+          </div>
+          <div class="row stack" data-search="filter lists ublock quick fixes peter lowe easylist update stats rules">
+            <div class="row-head">
+              <div class="row-copy">
+                <div class="row-label">Native filter engine</div>
+                <div class="row-hint" id="shieldListHint">Built-in Rust rule pack active; update upstream uAssets and Peter Lowe lists anytime.</div>
+              </div>
+              <button class="btn primary" id="btnUpdateLists" type="button">Update filter lists</button>
+            </div>
+            <div class="shield-metrics" id="shieldMetrics"></div>
+          </div>
+          <div class="row" data-search="allowlist whitelist pause shield domains exceptions">
+            <div class="row-copy">
+              <div class="row-label">Allowlisted sites</div>
+              <div class="row-hint">Comma-separated domains where Zenko Shield stays paused (e.g. docs.rs, github.com).</div>
+            </div>
+            <input class="text-in" id="cfgAllowlist" type="text" placeholder="docs.rs, github.com" aria-label="Allowlisted domains" />
+          </div>
+          <div class="row stack" data-search="custom filter rules abp ublock hosts syntax">
+            <div class="row-copy">
+              <div class="row-label">Custom ABP / uBO filter rules</div>
+              <div class="row-hint">Supports ||domain^, @@||allow^, site.com##.selector, hosts lines, and ##+js(json-prune, ...).</div>
+            </div>
+            <textarea class="rules-box" id="cfgCustomRules" spellcheck="false" placeholder="! Custom filter rules&#10;||ads.doubleclick.net^$third-party&#10;youtube.com##ytd-merch-shelf-renderer" aria-label="Custom filter rules"></textarea>
+            <div class="rules-foot">
+              <span class="row-hint" style="margin-top:0">Saved locally to adblock_custom.txt and compiled into WebKit DFA live.</span>
+              <button class="btn" id="btnSaveRules" type="button">Compile custom rules</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Session and storage</h2>
+          <p class="band-desc">Control local cookies, site storage, and sanitized browsing history.</p>
+        </div>
+        <div class="panel">
           <div class="row row-toggle" data-search="remember sessions cookies localstorage persist">
             <div class="row-copy">
               <div class="row-label">Remember sessions and cookies</div>
@@ -2517,7 +2711,7 @@ function hydrateControls() {{
   applyActiveIconPackDom(activeIconPackId());
   renderNav();
 
-  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.5');
+  document.getElementById('verPill').textContent = 'v' + (STATE.version || '0.1.6');
 
   renderDropdown('cfgSearch', STATE.search_engines || [], cfg.search_engine);
   const curEng = (STATE.search_engines || []).find((e) => e.id === cfg.search_engine);
@@ -2569,12 +2763,38 @@ function hydrateControls() {{
   renderDropdown('cfgControls', STATE.window_controls || [], th.window_controls);
 
   document.getElementById('cfgTrackers').checked = Boolean(cfg.block_trackers);
+  renderDropdown('cfgAdblockLevel', STATE.adblock_levels || [], cfg.adblock_level || 'standard');
+  document.getElementById('cfgYoutubeShield').checked = cfg.youtube_ad_shield !== false;
+  document.getElementById('cfgAllowlist').value = Array.isArray(cfg.adblock_allowlist) ? cfg.adblock_allowlist.join(', ') : '';
+  const customBox = document.getElementById('cfgCustomRules');
+  if (customBox && document.activeElement !== customBox) {{
+    customBox.value = STATE.custom_adblock_rules || '';
+  }}
+  const st = STATE.shield_stats || {{}};
+  const blockedNow = Number(STATE.shield_blocked_count || 0);
+  const metricsEl = document.getElementById('shieldMetrics');
+  if (metricsEl) {{
+    metricsEl.innerHTML = [
+      [String(st.network_rules || 0), 'Network rules'],
+      [String(st.cosmetic_rules || 0), 'Cosmetic rules'],
+      [String(st.scriptlet_rules || 0), 'Scriptlets'],
+      [String(blockedNow), 'Session neutralized'],
+    ].map(([num, lbl]) => `<div class="shield-stat"><div class="shield-num">${{esc(num)}}</div><div class="shield-lbl">${{esc(lbl)}}</div></div>`).join('');
+  }}
+  const listHint = document.getElementById('shieldListHint');
+  if (listHint) {{
+    const cached = Number(st.cached_lists || 0);
+    const totalSources = (STATE.adblock_list_sources || []).length;
+    listHint.textContent = cached > 0
+      ? `Built-in Rust pack + ${{cached}}/${{totalSources}} community lists cached locally (${{st.webkit_compiled_rules || 0}} WebKit DFA rules).`
+      : `Built-in Rust pack active (${{st.webkit_compiled_rules || 0}} WebKit DFA rules); update uAssets & Peter Lowe lists anytime.`;
+  }}
   document.getElementById('cfgRemember').checked = Boolean(cfg.remember_sessions);
   document.getElementById('cfgHistory').checked = Boolean(cfg.save_history);
 
   const logins = STATE.saved_logins || [];
   document.getElementById('sumPrivacy').textContent =
-    `Trackers ${{cfg.block_trackers ? 'blocked' : 'allowed'}} · ${{logins.length}} saved login${{logins.length === 1 ? '' : 's'}}`;
+    `Shield ${{cfg.block_trackers ? (cfg.adblock_level || 'standard') : 'off'}} · ${{st.network_rules || 0}} rules · ${{logins.length}} saved login${{logins.length === 1 ? '' : 's'}}`;
 
   document.getElementById('loginsList').innerHTML = logins.length ? `<div class="login-list">` + logins.map((l) => `
     <div class="login-item">
@@ -2650,6 +2870,12 @@ function saveCurrentSettings(themePatch) {{
     viewport_width: Number(document.getElementById('cfgWidth').value) || 1280,
     viewport_height: Number(document.getElementById('cfgHeight').value) || 840,
     block_trackers: document.getElementById('cfgTrackers').checked,
+    adblock_level: document.getElementById('cfgAdblockLevel').value || 'standard',
+    youtube_ad_shield: document.getElementById('cfgYoutubeShield').checked,
+    adblock_allowlist: (document.getElementById('cfgAllowlist').value || '')
+      .split(/[\s,]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
     remember_sessions: document.getElementById('cfgRemember').checked,
     save_history: document.getElementById('cfgHistory').checked,
     backend: document.getElementById('cfgBackend').value,
@@ -2709,6 +2935,14 @@ document.getElementById('btnBookmarks').addEventListener('click', () => postInte
 document.getElementById('btnSetDefault').addEventListener('click', () => postInternal({{ op: 'set_default_browser' }}));
 document.getElementById('btnClearHistory').addEventListener('click', () => postInternal({{ op: 'clear_history' }}));
 document.getElementById('btnClearCookies').addEventListener('click', () => postInternal({{ op: 'clear_cookies' }}));
+document.getElementById('btnUpdateLists').addEventListener('click', () => {{
+  setStamp('Updating filter lists...');
+  postInternal({{ op: 'adblock_update_lists' }});
+}});
+document.getElementById('btnSaveRules').addEventListener('click', () => {{
+  setStamp('Compiling rules...');
+  postInternal({{ op: 'adblock_save_custom', rules: document.getElementById('cfgCustomRules').value || '' }});
+}});
 
 const searchEl = document.getElementById('searchSettings');
 searchEl.addEventListener('input', applySearchFilter);
@@ -2720,7 +2954,7 @@ document.getElementById('searchClear').addEventListener('click', () => {{
 
 [
   'cfgRestore', 'cfgWidth', 'cfgHeight',
-  'cfgTrackers', 'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
+  'cfgTrackers', 'cfgYoutubeShield', 'cfgAllowlist', 'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
   'cfgFastHeadless', 'cfgTabSuspend', 'cfgIdleTimeout', 'cfgNoFocus', 'cfgMuteGui', 'cfgDebug'
 ].forEach((id) => {{
   const el = document.getElementById(id);
@@ -2949,6 +3183,10 @@ mod tests {
         assert!(set_html.contains("BigBull UI"));
         assert!(set_html.contains("Apple SF Pro"));
         assert!(set_html.contains("Samsung One UI"));
+        assert!(set_html.contains("Zenko Shield"));
+        assert!(set_html.contains("cfgYoutubeShield"));
+        assert!(set_html.contains("cfgAdblockLevel"));
+        assert!(set_html.contains("cfgCustomRules"));
         assert!(!set_html.contains("<select"));
         assert!(!set_html.contains("radial-gradient"));
         assert!(!set_html.contains("backdrop-filter"));
