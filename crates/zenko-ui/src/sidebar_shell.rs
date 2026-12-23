@@ -9,7 +9,8 @@ use crate::icons::{ChromeIcon, IconPackStyle, ZENKO_ICON_MOTION_CSS, render_web_
 use crate::internal_pages::safe_json_for_script;
 use serde_json::{Value, json};
 use zenko_browser_core::{
-    BrowserThemeColors, ZBROWSER_APP_NAME, ZBROWSER_SIDEBAR_WIDTH_PX, find_font_preset,
+    BrowserThemeColors, ZBROWSER_APP_NAME, ZBROWSER_SHELL_BG_GRADIENTS, ZBROWSER_SIDEBAR_WIDTH_PX,
+    find_font_preset,
 };
 
 fn sanitize_css_token(raw: &str, fallback: &str) -> String {
@@ -91,6 +92,7 @@ pub fn render_sidebar_shell_html(
         "volume_mute": ico(ChromeIcon::VolumeMute),
     }));
     let state_json = safe_json_for_script(initial_state);
+    let shell_grads_json = safe_json_for_script(&json!(ZBROWSER_SHELL_BG_GRADIENTS));
 
     format!(
         r##"<!doctype html>
@@ -130,12 +132,39 @@ html, body {{
 .row-mini .zi-svg {{ width: 13px; height: 13px; }}
 .tab-ico .zi-svg {{ width: 16px; height: 16px; }}
 .shell {{
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   height: 100%;
   padding: 6px 8px 8px 8px;
   border-right: 1px solid var(--border);
   background: var(--bg);
+}}
+.shell-bg-layer {{
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}}
+.shell-bg-img, .shell-bg-canvas, .shell-bg-scrim {{
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+}}
+.shell-bg-img {{
+  background-size: cover;
+  background-position: center;
+}}
+body[data-shell-bg="custom"] .shell {{
+  background: transparent;
+}}
+body[data-shell-bg="custom"] .url-pill,
+body[data-shell-bg="custom"] .tab-row.active {{
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
 }}
 .row {{
   display: flex;
@@ -528,6 +557,11 @@ body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
 </style>
 </head>
 <body>
+<div class="shell-bg-layer" id="shellBgLayer" aria-hidden="true">
+  <div class="shell-bg-img" id="shellBgImg"></div>
+  <canvas class="shell-bg-canvas" id="shellBgCanvas"></canvas>
+  <div class="shell-bg-scrim" id="shellBgScrim"></div>
+</div>
 <div class="shell" id="shell">
   <div class="row top-row" id="dragBar">
     <div class="top-group">
@@ -751,11 +785,146 @@ function renderBmItem(bm) {{
   </div>`;
 }}
 
+const SHELL_GRADIENTS = {shell_grads_json};
+let shellBgRaf = 0;
+let shellBgCfg = (STATE && STATE.shell_bg) || {{ mode: 'theme' }};
+
+function applyShellBg(cfg) {{
+  shellBgCfg = Object.assign({{ mode: 'theme', color: '', gradient_id: 'obsidian_glow', image_url: '', animated_id: 'aurora_drift', dim: 45 }}, cfg || {{}});
+  if (shellBgRaf) {{ cancelAnimationFrame(shellBgRaf); shellBgRaf = 0; }}
+  const layer = document.getElementById('shellBgLayer');
+  const imgEl = document.getElementById('shellBgImg');
+  const cv = document.getElementById('shellBgCanvas');
+  const scrim = document.getElementById('shellBgScrim');
+  if (!layer || !imgEl || !cv || !scrim) return;
+  imgEl.style.display = 'none';
+  cv.style.display = 'none';
+  scrim.style.display = 'none';
+  layer.style.background = '';
+
+  const m = shellBgCfg.mode || 'theme';
+  if (m === 'theme') {{
+    delete document.body.dataset.shellBg;
+    return;
+  }}
+  document.body.dataset.shellBg = 'custom';
+  const dim = Math.max(0, Math.min(90, Number(shellBgCfg.dim ?? 45))) / 100;
+  const isLight = (document.documentElement.style.colorScheme || '{scheme}') === 'light';
+
+  if (m === 'color' && /^#[0-9a-fA-F]{{6}}$/.test(shellBgCfg.color || '')) {{
+    layer.style.background = shellBgCfg.color;
+    return;
+  }}
+  if (m === 'gradient') {{
+    const g = SHELL_GRADIENTS.find((x) => x.id === shellBgCfg.gradient_id) || SHELL_GRADIENTS[0];
+    if (g) {{
+      const s = isLight ? g.start_light : g.start_dark;
+      const e = isLight ? g.end_light : g.end_dark;
+      layer.style.background = `linear-gradient(${{g.angle_deg}}deg, ${{s}}, ${{e}})`;
+    }}
+    return;
+  }}
+  if (m === 'image' && shellBgCfg.image_url) {{
+    const u = String(shellBgCfg.image_url).trim();
+    if (u.startsWith('https://') || u.startsWith('http://') || u.startsWith('data:image/')) {{
+      imgEl.style.display = 'block';
+      imgEl.style.backgroundImage = 'url("' + u.replace(/["\\\r\n]/g, '') + '")';
+      scrim.style.display = 'block';
+      scrim.style.background = 'var(--bg)';
+      scrim.style.opacity = String(dim);
+    }}
+    return;
+  }}
+  if (m === 'animated') {{
+    cv.style.display = 'block';
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const preset = shellBgCfg.animated_id || 'aurora_drift';
+    const intensity = Math.max(0.15, 1 - dim * 0.85);
+    const draw = (ts) => {{
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, cv.clientWidth);
+      const h = Math.max(1, cv.clientHeight);
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {{
+        cv.width = Math.round(w * dpr);
+        cv.height = Math.round(h * dpr);
+      }}
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const cs = getComputedStyle(document.documentElement);
+      const bgC = cs.getPropertyValue('--bg').trim() || '#0a0a0b';
+      const accC = cs.getPropertyValue('--accent').trim() || '#ea5829';
+      const txtC = cs.getPropertyValue('--text').trim() || '#f5f5f6';
+      ctx.fillStyle = bgC;
+      ctx.fillRect(0, 0, w, h);
+      const t = ts * 0.001;
+      ctx.save();
+      if (preset === 'starfield') {{
+        for (let i = 0; i < 36; i++) {{
+          const s = i * 1.6180339;
+          const x = ((s * 197.3) % 1) * w;
+          const y = h - (((s * 311.7) + t * (8 + (i % 5) * 4)) % (h + 12));
+          ctx.globalAlpha = (0.2 + 0.5 * (0.5 + 0.5 * Math.sin(t * 1.8 + s * 5))) * 0.45 * intensity;
+          ctx.fillStyle = i % 5 === 0 ? accC : txtC;
+          ctx.beginPath();
+          ctx.arc(x, y, i % 7 === 0 ? 1.6 : 1.0, 0, Math.PI * 2);
+          ctx.fill();
+        }}
+      }} else if (preset === 'wave_mesh') {{
+        ctx.lineWidth = 1.3;
+        for (let b = 0; b < 6; b++) {{
+          ctx.strokeStyle = (b === 2 || b === 4) ? accC : txtC;
+          ctx.globalAlpha = ((b === 2 || b === 4) ? 0.24 : 0.1) * intensity;
+          ctx.beginPath();
+          const yb = h * (0.16 + b * 0.13);
+          for (let i = 0; i <= 20; i++) {{
+            const u = i / 20;
+            const y = yb + Math.sin(u * 5 + t * (0.7 + b * 0.1) + b) * 14;
+            if (i === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
+          }}
+          ctx.stroke();
+        }}
+      }} else if (preset === 'cyber_grid') {{
+        ctx.strokeStyle = txtC;
+        ctx.globalAlpha = 0.065 * intensity;
+        ctx.lineWidth = 1;
+        for (let x = 0; x <= w; x += 28) {{ ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }}
+        for (let y = (t * 8) % 28; y <= h; y += 28) {{ ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }}
+        const sy = ((t * 0.18) % 1) * h;
+        ctx.strokeStyle = accC;
+        ctx.globalAlpha = 0.35 * intensity;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(w, sy); ctx.stroke();
+      }} else if (preset === 'prism_sweep') {{
+        const pos = ((t * 0.14) % 1) * (w + h + 160) - 80;
+        ctx.fillStyle = accC;
+        ctx.globalAlpha = 0.1 * intensity;
+        ctx.beginPath();
+        ctx.moveTo(pos - 70, 0); ctx.lineTo(pos + 70, 0);
+        ctx.lineTo(pos + 70 - h * 0.45, h); ctx.lineTo(pos - 70 - h * 0.45, h);
+        ctx.closePath(); ctx.fill();
+      }} else {{
+        for (let i = 0; i < 4; i++) {{
+          const cx = w * (0.2 + 0.6 * (0.5 + 0.5 * Math.sin(t * (0.3 + i * 0.08) + i * 1.4)));
+          const cy = h * (0.18 + i * 0.22 + 0.08 * Math.cos(t * 0.35 + i));
+          const r = Math.max(w, h * 0.45) * (0.52 - i * 0.06);
+          ctx.fillStyle = i % 2 === 0 ? accC : txtC;
+          ctx.globalAlpha = (i % 2 === 0 ? 0.09 : 0.045) * intensity;
+          ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+        }}
+      }}
+      ctx.restore();
+      shellBgRaf = requestAnimationFrame(draw);
+    }};
+    shellBgRaf = requestAnimationFrame(draw);
+  }}
+}}
+
 window.__zenkoSidebarSync = (next) => {{
   STATE = Object.assign({{}}, STATE, next || {{}});
   if (Array.isArray(STATE.bookmark_categories) && BM_EXPANDED.size === 1) {{
     for (const c of STATE.bookmark_categories.slice(0, 4)) BM_EXPANDED.add(c);
   }}
+  if (STATE.shell_bg) applyShellBg(STATE.shell_bg);
   renderState();
 }};
 
@@ -882,6 +1051,7 @@ document.getElementById('statusPills').addEventListener('click', (e) => {{
 }});
 
 mountStaticIcons();
+if (STATE && STATE.shell_bg) applyShellBg(STATE.shell_bg);
 renderState();
 </script>
 </body>

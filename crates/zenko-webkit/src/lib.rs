@@ -27,6 +27,7 @@ pub mod ffi;
 #[cfg(target_os = "linux")]
 mod input;
 
+pub mod home_feeds;
 pub mod ipc;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -500,6 +501,7 @@ pub fn run_cli(default_standalone: bool) {
         let theme_preset = zcfg.browser.theme_preset.clone();
         let color_mode = zcfg.browser.color_mode.clone();
         let shell_layout = zcfg.browser.shell_layout.clone();
+        let shell_bg = zcfg.browser.shell_bg.sanitized();
         let home_config = zcfg.browser.home.sanitized();
         let adblock_level = zcfg.browser.adblock_level.clone();
         let youtube_ad_shield = zcfg.browser.youtube_ad_shield;
@@ -561,6 +563,7 @@ pub fn run_cli(default_standalone: bool) {
             theme_preset,
             color_mode,
             shell_layout,
+            shell_bg,
             home_config,
             theme: effective_theme,
         });
@@ -801,6 +804,7 @@ pub fn run_cli(default_standalone: bool) {
             theme_preset: zcfg.browser.theme_preset.clone(),
             color_mode: zcfg.browser.color_mode.clone(),
             shell_layout: zcfg.browser.shell_layout.clone(),
+            shell_bg: zcfg.browser.shell_bg.sanitized(),
             home_config: zcfg.browser.home.sanitized(),
             theme: effective_theme,
         });

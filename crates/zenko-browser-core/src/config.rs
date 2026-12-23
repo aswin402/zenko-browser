@@ -149,6 +149,110 @@ fn default_beam_strength() -> f32 {
     ZBROWSER_DEFAULT_BEAM_STRENGTH
 }
 
+/// Customizable background for the browser shell chrome (left sidebar, top bar, window frame).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShellBackgroundConfig {
+    /// Background mode (`theme` | `color` | `gradient` | `image` | `animated`).
+    #[serde(default = "default_shell_bg_mode")]
+    pub mode: String,
+    /// Custom hex color (`#rrggbb`) used when `mode == "color"`.
+    #[serde(default)]
+    pub color: String,
+    /// Curated dual-mode gradient ID used when `mode == "gradient"`.
+    #[serde(default = "default_shell_bg_gradient")]
+    pub gradient_id: String,
+    /// Optional `https://`, `http://`, or `data:image/` background image used when `mode == "image"`.
+    #[serde(default)]
+    pub image_url: String,
+    /// Animated shell background preset ID used when `mode == "animated"`.
+    #[serde(default = "default_shell_bg_animated")]
+    pub animated_id: String,
+    /// Readability scrim dim intensity (`0..=90`%) over custom images and animated shell surfaces.
+    #[serde(default = "default_shell_bg_dim")]
+    pub dim: u8,
+}
+
+impl Default for ShellBackgroundConfig {
+    fn default() -> Self {
+        Self {
+            mode: default_shell_bg_mode(),
+            color: String::new(),
+            gradient_id: default_shell_bg_gradient(),
+            image_url: String::new(),
+            animated_id: default_shell_bg_animated(),
+            dim: default_shell_bg_dim(),
+        }
+    }
+}
+
+fn is_valid_hex6(raw: &str) -> bool {
+    let s = raw.trim();
+    s.len() == 7
+        && s.starts_with('#')
+        && s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+impl ShellBackgroundConfig {
+    /// Returns a validated copy constrained to declarative shell background registries and safe URLs.
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let mode_lc = self.mode.trim().to_ascii_lowercase();
+        let mode = ZBROWSER_SHELL_BG_MODES
+            .iter()
+            .find(|d| d.id == mode_lc)
+            .map_or_else(default_shell_bg_mode, |d| d.id.to_string());
+        let color = match is_valid_hex6(&self.color) {
+            true => self.color.trim().to_ascii_lowercase(),
+            false => String::new(),
+        };
+        let grad_lc = self.gradient_id.trim().to_ascii_lowercase();
+        let gradient_id = ZBROWSER_SHELL_BG_GRADIENTS
+            .iter()
+            .find(|g| g.id == grad_lc)
+            .map_or_else(default_shell_bg_gradient, |g| g.id.to_string());
+        let anim_lc = self.animated_id.trim().to_ascii_lowercase();
+        let animated_id = ZBROWSER_SHELL_BG_ANIMATED
+            .iter()
+            .find(|a| a.id == anim_lc)
+            .map_or_else(default_shell_bg_animated, |a| a.id.to_string());
+        let raw_img = self.image_url.trim();
+        let img_safe = !raw_img.is_empty()
+            && raw_img.len() <= ZBROWSER_HOME_WALLPAPER_MAX_LEN
+            && !raw_img
+                .chars()
+                .any(|c| matches!(c, '\r' | '\n' | '"' | '\'' | '(' | ')' | '<' | '>'))
+            && (raw_img.starts_with("https://")
+                || raw_img.starts_with("http://")
+                || raw_img.starts_with("data:image/png;base64,")
+                || raw_img.starts_with("data:image/jpeg;base64,")
+                || raw_img.starts_with("data:image/webp;base64,"));
+        Self {
+            mode,
+            color,
+            gradient_id,
+            image_url: match img_safe {
+                true => raw_img.to_string(),
+                false => String::new(),
+            },
+            animated_id,
+            dim: self.dim.min(90),
+        }
+    }
+}
+
+fn default_shell_bg_mode() -> String {
+    "theme".to_string()
+}
+fn default_shell_bg_gradient() -> String {
+    "obsidian_glow".to_string()
+}
+fn default_shell_bg_animated() -> String {
+    "aurora_drift".to_string()
+}
+fn default_shell_bg_dim() -> u8 {
+    45
+}
+
 /// Customizable settings for the `zenko://home` Start Page (strictly backward-compatible via `#[serde(default)]`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HomePageConfig {
@@ -164,22 +268,47 @@ pub struct HomePageConfig {
     /// Optional short greeting or header line (empty = hidden).
     #[serde(default)]
     pub greeting_text: String,
-    /// Display the centered search & `!bang` pill.
+    /// Display the centered search & `!bang` bar.
     #[serde(default = "default_true")]
     pub show_search_bar: bool,
+    /// Visual variant for the `zenko://home` search box
+    /// (`pill` | `glass` | `command` | `minimal` | `accent_ring` | `terminal` | `seek`).
+    #[serde(default = "default_home_search_variant")]
+    pub search_variant: String,
+    /// Search box scale (`sm` | `md` | `lg`).
+    #[serde(default = "default_home_search_size")]
+    pub search_size: String,
+    /// Search box corner radius (`sharp` | `rounded` | `soft` | `full`).
+    #[serde(default = "default_home_search_radius")]
+    pub search_radius: String,
+    /// Optional custom search input placeholder (empty uses active engine prompt).
+    #[serde(default)]
+    pub search_placeholder: String,
+    /// Display interactive search-engine switcher badge inside the search box.
+    #[serde(default)]
+    pub search_show_engine_badge: bool,
+    /// Display submit arrow trigger button inside the search box.
+    #[serde(default = "default_true")]
+    pub search_show_submit: bool,
     /// Display the pinned shortcuts grid.
     #[serde(default = "default_true")]
     pub show_shortcuts: bool,
     /// Number of columns for pinned shortcuts (`4`, `5`, `6`, or `8`).
     #[serde(default = "default_home_shortcut_columns")]
     pub shortcut_columns: u8,
-    /// Shortcut card visual style (`tiles` | `compact` | `minimal`).
+    /// Shortcut visual style (`tiles` | `compact` | `icon_only` | `frameless` | `minimal`).
     #[serde(default = "default_home_shortcut_style")]
     pub shortcut_style: String,
+    /// Ordered list of active home screen widget IDs (empty by default).
+    #[serde(default)]
+    pub widgets: Vec<String>,
+    /// Widget grid column count (`1`, `2`, or `3`).
+    #[serde(default = "default_home_widget_columns")]
+    pub widget_columns: u8,
     /// Vertical canvas alignment (`center` | `top`).
     #[serde(default = "default_home_alignment")]
     pub alignment: String,
-    /// Canvas backdrop atmosphere (`flat` | `grid` | `dots` | `glow` | `custom`).
+    /// Canvas backdrop atmosphere (`flat` | `grid` | `dots` | `glow` | `custom` | react-bits ID).
     #[serde(default = "default_home_backdrop")]
     pub backdrop: String,
     /// Optional `https://`, `http://`, or `data:image/` wallpaper when `backdrop == "custom"`.
@@ -201,9 +330,17 @@ impl Default for HomePageConfig {
             show_date: true,
             greeting_text: String::new(),
             show_search_bar: true,
+            search_variant: default_home_search_variant(),
+            search_size: default_home_search_size(),
+            search_radius: default_home_search_radius(),
+            search_placeholder: String::new(),
+            search_show_engine_badge: false,
+            search_show_submit: true,
             show_shortcuts: true,
             shortcut_columns: default_home_shortcut_columns(),
             shortcut_style: default_home_shortcut_style(),
+            widgets: Vec::new(),
+            widget_columns: default_home_widget_columns(),
             alignment: default_home_alignment(),
             backdrop: default_home_backdrop(),
             wallpaper_url: String::new(),
@@ -220,11 +357,46 @@ impl HomePageConfig {
             true => self.shortcut_columns,
             false => default_home_shortcut_columns(),
         };
+        let widget_columns = match ZBROWSER_HOME_WIDGET_COLUMNS.contains(&self.widget_columns) {
+            true => self.widget_columns,
+            false => default_home_widget_columns(),
+        };
+        let search_var_lc = self.search_variant.trim().to_ascii_lowercase();
+        let search_variant = ZBROWSER_HOME_SEARCH_VARIANTS
+            .iter()
+            .find(|d| d.id == search_var_lc)
+            .map_or_else(default_home_search_variant, |d| d.id.to_string());
+        let search_size_lc = self.search_size.trim().to_ascii_lowercase();
+        let search_size = ZBROWSER_HOME_SEARCH_SIZES
+            .iter()
+            .find(|d| d.id == search_size_lc)
+            .map_or_else(default_home_search_size, |d| d.id.to_string());
+        let search_rad_lc = self.search_radius.trim().to_ascii_lowercase();
+        let search_radius = ZBROWSER_HOME_SEARCH_RADII
+            .iter()
+            .find(|d| d.id == search_rad_lc)
+            .map_or_else(default_home_search_radius, |d| d.id.to_string());
+        let search_placeholder: String = self
+            .search_placeholder
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(ZBROWSER_HOME_PLACEHOLDER_MAX_LEN)
+            .collect();
         let style_lc = self.shortcut_style.trim().to_ascii_lowercase();
         let shortcut_style = ZBROWSER_HOME_SHORTCUT_STYLES
             .iter()
             .find(|d| d.id == style_lc)
             .map_or_else(default_home_shortcut_style, |d| d.id.to_string());
+        let mut widgets: Vec<String> = Vec::with_capacity(self.widgets.len());
+        for raw_w in &self.widgets {
+            let w_lc = raw_w.trim().to_ascii_lowercase();
+            if let Some(desc) = ZBROWSER_HOME_WIDGETS.iter().find(|d| d.id == w_lc)
+                && !widgets.iter().any(|existing| existing == desc.id)
+            {
+                widgets.push(desc.id.to_string());
+            }
+        }
         let align_lc = self.alignment.trim().to_ascii_lowercase();
         let alignment = ZBROWSER_HOME_ALIGNMENTS
             .iter()
@@ -257,9 +429,17 @@ impl HomePageConfig {
             show_date: self.show_date,
             greeting_text,
             show_search_bar: self.show_search_bar,
+            search_variant,
+            search_size,
+            search_radius,
+            search_placeholder,
+            search_show_engine_badge: self.search_show_engine_badge,
+            search_show_submit: self.search_show_submit,
             show_shortcuts: self.show_shortcuts,
             shortcut_columns: cols,
             shortcut_style,
+            widgets,
+            widget_columns,
             alignment,
             backdrop,
             wallpaper_url: match wp_safe {
@@ -272,11 +452,23 @@ impl HomePageConfig {
     }
 }
 
+fn default_home_search_variant() -> String {
+    "pill".to_string()
+}
+fn default_home_search_size() -> String {
+    "md".to_string()
+}
+fn default_home_search_radius() -> String {
+    "full".to_string()
+}
 fn default_home_shortcut_columns() -> u8 {
     6
 }
 fn default_home_shortcut_style() -> String {
     "tiles".to_string()
+}
+fn default_home_widget_columns() -> u8 {
+    2
 }
 fn default_home_alignment() -> String {
     "center".to_string()
@@ -439,6 +631,9 @@ pub struct BrowserConfig {
     /// Desktop navigation chrome layout (`left_sidebar` | `top_bar`).
     #[serde(default = "default_browser_shell_layout")]
     pub shell_layout: String,
+    /// Browser shell background customization (solid color, curated gradient, image, or animated).
+    #[serde(default)]
+    pub shell_bg: ShellBackgroundConfig,
     /// Active UI typography preset ID (`apple_sf`, `samsung_one`, `google_sans`, `openmono`, ...).
     #[serde(default = "default_browser_font_preset")]
     pub font_preset: String,
@@ -503,6 +698,7 @@ impl Default for BrowserConfig {
             theme_preset: default_browser_theme_preset(),
             color_mode: default_browser_color_mode(),
             shell_layout: default_browser_shell_layout(),
+            shell_bg: ShellBackgroundConfig::default(),
             font_preset: default_browser_font_preset(),
             icon_pack: default_browser_icon_pack(),
             home: HomePageConfig::default(),
@@ -615,9 +811,20 @@ mod tests {
         bcfg.icon_pack = "hugeicons_animated".into();
         bcfg.home.clock_24h = false;
         bcfg.home.greeting_text = "Focus Mode".into();
+        bcfg.home.search_variant = "glass".into();
+        bcfg.home.search_size = "lg".into();
+        bcfg.home.search_radius = "rounded".into();
+        bcfg.home.search_placeholder = "Ask or jump...".into();
+        bcfg.home.search_show_engine_badge = true;
+        bcfg.home.search_show_submit = false;
         bcfg.home.shortcut_columns = 8;
-        bcfg.home.shortcut_style = "compact".into();
+        bcfg.home.shortcut_style = "icon_only".into();
+        bcfg.home.widgets = vec!["weather".into(), "stocks".into()];
+        bcfg.home.widget_columns = 3;
         bcfg.home.backdrop = "grid".into();
+        bcfg.shell_bg.mode = "gradient".into();
+        bcfg.shell_bg.gradient_id = "midnight_ocean".into();
+        bcfg.shell_bg.dim = 50;
 
         let mut theme = BrowserThemeColors::default();
         theme.accent = "#3b82f6".into();
@@ -635,15 +842,39 @@ mod tests {
         assert_eq!(loaded.browser.icon_pack, "hugeicons_animated");
         assert!(!loaded.browser.home.clock_24h);
         assert_eq!(loaded.browser.home.greeting_text, "Focus Mode");
+        assert_eq!(loaded.browser.home.search_variant, "glass");
+        assert_eq!(loaded.browser.home.search_size, "lg");
+        assert_eq!(loaded.browser.home.search_radius, "rounded");
+        assert_eq!(loaded.browser.home.search_placeholder, "Ask or jump...");
+        assert!(loaded.browser.home.search_show_engine_badge);
+        assert!(!loaded.browser.home.search_show_submit);
         assert_eq!(loaded.browser.home.shortcut_columns, 8);
-        assert_eq!(loaded.browser.home.shortcut_style, "compact");
+        assert_eq!(loaded.browser.home.shortcut_style, "icon_only");
+        assert_eq!(
+            loaded.browser.home.widgets,
+            vec!["weather".to_string(), "stocks".to_string()]
+        );
+        assert_eq!(loaded.browser.home.widget_columns, 3);
         assert_eq!(loaded.browser.home.backdrop, "grid");
+        assert_eq!(loaded.browser.shell_bg.mode, "gradient");
+        assert_eq!(loaded.browser.shell_bg.gradient_id, "midnight_ocean");
+        assert_eq!(loaded.browser.shell_bg.dim, 50);
         assert_eq!(loaded.browser_theme.accent, "#3b82f6");
         assert_eq!(loaded.browser_theme.chrome_style, "compact");
 
         let bad_home = HomePageConfig {
+            search_variant: "bogus".into(),
+            search_size: "huge".into(),
+            search_radius: "oval".into(),
             shortcut_columns: 99,
             shortcut_style: "invalid".into(),
+            widgets: vec![
+                "weather".into(),
+                "unknown_widget".into(),
+                "weather".into(),
+                "crypto".into(),
+            ],
+            widget_columns: 9,
             alignment: "sideways".into(),
             backdrop: "neon".into(),
             wallpaper_url: "javascript:alert(1)".into(),
@@ -651,12 +882,36 @@ mod tests {
             ..HomePageConfig::default()
         }
         .sanitized();
+        assert_eq!(bad_home.search_variant, "pill");
+        assert_eq!(bad_home.search_size, "md");
+        assert_eq!(bad_home.search_radius, "full");
         assert_eq!(bad_home.shortcut_columns, 6);
         assert_eq!(bad_home.shortcut_style, "tiles");
+        assert_eq!(
+            bad_home.widgets,
+            vec!["weather".to_string(), "crypto".to_string()]
+        );
+        assert_eq!(bad_home.widget_columns, 2);
         assert_eq!(bad_home.alignment, "center");
         assert_eq!(bad_home.backdrop, "flat");
         assert!(bad_home.wallpaper_url.is_empty());
         assert_eq!(bad_home.wallpaper_dim, 90);
+
+        let bad_shell = ShellBackgroundConfig {
+            mode: "bogus".into(),
+            color: "red;background:url(x)".into(),
+            gradient_id: "none".into(),
+            image_url: "javascript:alert(1)".into(),
+            animated_id: "invalid".into(),
+            dim: 200,
+        }
+        .sanitized();
+        assert_eq!(bad_shell.mode, "theme");
+        assert!(bad_shell.color.is_empty());
+        assert_eq!(bad_shell.gradient_id, "obsidian_glow");
+        assert!(bad_shell.image_url.is_empty());
+        assert_eq!(bad_shell.animated_id, "aurora_drift");
+        assert_eq!(bad_shell.dim, 90);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

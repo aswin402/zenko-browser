@@ -20,17 +20,17 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use zenko_browser_core::{
-    BrowserBookmark, BrowserThemeColors, CustomBang, ZBROWSER_APP_ID, ZBROWSER_APP_NAME,
-    ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_CONTAINER_PRESETS, ZBROWSER_DEFAULT_FONT_PRESET,
-    ZBROWSER_DEFAULT_ICON_PACK, ZBROWSER_DESKTOP_BINARY, ZBROWSER_DESKTOP_CATEGORIES,
-    ZBROWSER_DESKTOP_COMMENT, ZBROWSER_DESKTOP_GENERIC_NAME, ZBROWSER_DESKTOP_MIME_TYPES,
-    ZBROWSER_DEVTOOLS_MIN_PANE_PX, ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX, ZBROWSER_FAVICON_SIZE_PX,
-    ZBROWSER_PALETTE_FLOAT_TOP_PX, ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
-    ZBROWSER_SCROLLBAR_THUMB_MAX_PX, ZBROWSER_SCROLLBAR_THUMB_MIN_PX, ZBROWSER_SCROLLBAR_WIDTH_PX,
-    ZBROWSER_SCREENSHOT_MODES, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SIDEBAR_HOTEDGE_PX,
-    ZBROWSER_SIDEBAR_WIDTH_PX,
-    ZBROWSER_START_PAGE_URI, ZBROWSER_TOP_DRAG_STRIP_PX, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
-    find_browser_search_engine, find_container_preset, find_font_preset, resolve_bang_template,
+    BrowserBookmark, BrowserThemeColors, CustomBang, ShellBackgroundConfig, ZBROWSER_APP_ID,
+    ZBROWSER_APP_NAME, ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_CONTAINER_PRESETS,
+    ZBROWSER_DEFAULT_FONT_PRESET, ZBROWSER_DEFAULT_ICON_PACK, ZBROWSER_DESKTOP_BINARY,
+    ZBROWSER_DESKTOP_CATEGORIES, ZBROWSER_DESKTOP_COMMENT, ZBROWSER_DESKTOP_GENERIC_NAME,
+    ZBROWSER_DESKTOP_MIME_TYPES, ZBROWSER_DEVTOOLS_MIN_PANE_PX, ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX,
+    ZBROWSER_FAVICON_SIZE_PX, ZBROWSER_PALETTE_FLOAT_TOP_PX, ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
+    ZBROWSER_SCREENSHOT_MODES, ZBROWSER_SCROLLBAR_THUMB_MAX_PX, ZBROWSER_SCROLLBAR_THUMB_MIN_PX,
+    ZBROWSER_SCROLLBAR_WIDTH_PX, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHELL_BG_GRADIENTS,
+    ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI,
+    ZBROWSER_TOP_DRAG_STRIP_PX, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX, find_browser_search_engine,
+    find_container_preset, find_font_preset, parse_hex_rgb, resolve_bang_template,
 };
 #[cfg(test)]
 use zenko_browser_core::ZBROWSER_DEFAULT_SEARCH_ENGINE;
@@ -1193,10 +1193,145 @@ fn sanitize_css_color(raw: &str, fallback: &str) -> String {
 }
 
 pub fn build_zenko_gtk_css(theme: &BrowserThemeColors) -> String {
-    build_zenko_gtk_css_with_font(theme, ZBROWSER_DEFAULT_FONT_PRESET)
+    build_zenko_gtk_css_with_shell(
+        theme,
+        ZBROWSER_DEFAULT_FONT_PRESET,
+        &ShellBackgroundConfig::default(),
+        None,
+    )
 }
 
 pub fn build_zenko_gtk_css_with_font(theme: &BrowserThemeColors, font_preset_id: &str) -> String {
+    build_zenko_gtk_css_with_shell(theme, font_preset_id, &ShellBackgroundConfig::default(), None)
+}
+
+fn build_shell_bg_override_css(
+    theme: &BrowserThemeColors,
+    bg: &str,
+    surface: &str,
+    shell_bg: &ShellBackgroundConfig,
+    shell_image_path: Option<&Path>,
+) -> String {
+    let clean = shell_bg.sanitized();
+    let is_light = theme.mode.trim().eq_ignore_ascii_case("light");
+    let dim_alpha = (f64::from(clean.dim) / 100.0).clamp(0.0, 0.90);
+    let translucent_controls = format!(
+        r#"
+box#zenko-sidebar,
+box#zenko-sidebar scrolledwindow,
+box#zenko-sidebar viewport {{
+    background-color: transparent;
+    background-image: none;
+}}
+box#zenko-url-group,
+box#zenko-top-url-group,
+box#zenko-sidebar-tab-active,
+box#zenko-top-tab-active {{
+    background-color: alpha({surface}, 0.78);
+}}
+box#zenko-sidebar button#zenko-sidebar-settings-btn:hover,
+box#zenko-sidebar-quick button:hover,
+box#zenko-sidebar-utility button:hover,
+box#zenko-sidebar-utility togglebutton:hover,
+box#zenko-sidebar-top button:hover,
+box#zenko-top-tab:hover {{
+    background-color: alpha({surface}, 0.68);
+}}
+"#
+    );
+
+    match clean.mode.as_str() {
+        "color" if !clean.color.is_empty() => {
+            let col = sanitize_css_color(&clean.color, bg);
+            format!(
+                r#"
+window#zenko-window,
+headerbar#zenko-topbar,
+eventbox#zenko-sidebar-box,
+eventbox#zenko-sidebar-hotedge,
+box#zenko-topbar,
+layout#zenko-sidebar-stage,
+layout#zenko-viewport-stage {{
+    background-color: {col};
+    background-image: none;
+}}
+{translucent_controls}
+"#
+            )
+        }
+        "gradient" => {
+            let preset = ZBROWSER_SHELL_BG_GRADIENTS
+                .iter()
+                .find(|g| g.id == clean.gradient_id)
+                .unwrap_or(&ZBROWSER_SHELL_BG_GRADIENTS[0]);
+            let (start, end) = match is_light {
+                true => (preset.start_light, preset.end_light),
+                false => (preset.start_dark, preset.end_dark),
+            };
+            let angle = preset.angle_deg;
+            format!(
+                r#"
+window#zenko-window,
+headerbar#zenko-topbar,
+eventbox#zenko-sidebar-box,
+eventbox#zenko-sidebar-hotedge,
+box#zenko-topbar,
+layout#zenko-sidebar-stage,
+layout#zenko-viewport-stage {{
+    background-color: {start};
+    background-image: linear-gradient({angle}deg, {start}, {end});
+}}
+{translucent_controls}
+"#
+            )
+        }
+        "image" => {
+            let Some(path) = shell_image_path else {
+                return String::new();
+            };
+            let raw_path = path.to_string_lossy();
+            if raw_path.contains('"') || raw_path.contains('\n') || raw_path.contains('\r') {
+                return String::new();
+            }
+            format!(
+                r#"
+window#zenko-window,
+headerbar#zenko-topbar,
+eventbox#zenko-sidebar-box,
+eventbox#zenko-sidebar-hotedge,
+box#zenko-topbar,
+layout#zenko-sidebar-stage {{
+    background-color: {bg};
+    background-image: linear-gradient(alpha({bg}, {dim_alpha:.2}), alpha({bg}, {dim_alpha:.2})), url("file://{raw_path}");
+    background-size: cover;
+    background-position: center;
+}}
+{translucent_controls}
+"#
+            )
+        }
+        "animated" => format!(
+            r#"
+eventbox#zenko-sidebar-box,
+eventbox#zenko-sidebar-hotedge,
+box#zenko-sidebar,
+box#zenko-topbar {{
+    background-color: transparent;
+    background-image: none;
+}}
+{translucent_controls}
+"#
+        ),
+        _ => String::new(),
+    }
+}
+
+pub fn build_zenko_gtk_css_with_shell(
+    theme: &BrowserThemeColors,
+    font_preset_id: &str,
+    shell_bg: &ShellBackgroundConfig,
+    shell_image_path: Option<&Path>,
+) -> String {
     let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
     let surface = sanitize_css_color(&theme.surface, "#141417");
     let border = sanitize_css_color(&theme.border, "#26262b");
@@ -1204,6 +1339,7 @@ pub fn build_zenko_gtk_css_with_font(theme: &BrowserThemeColors, font_preset_id:
     let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
     let accent = sanitize_css_color(&theme.accent, "#ea5829");
     let gtk_font = find_font_preset(font_preset_id).gtk_family;
+    let shell_bg_css = build_shell_bg_override_css(theme, &bg, &surface, shell_bg, shell_image_path);
 
     let drag_h = ZBROWSER_TOP_DRAG_STRIP_PX;
     let vp_r = ZBROWSER_VIEWPORT_CORNER_RADIUS_PX;
@@ -2431,8 +2567,252 @@ notebook#zenko-notebook > header > tabs > tab:checked {{
     color: {text};
     border-color: {accent};
 }}
+{shell_bg_css}
 "#
     )
+}
+
+/// Renders native zero-allocation Cairo procedural animated backgrounds directly behind
+/// the Linux GTK3 sidebar / topbar chrome when `shell_bg.mode == "animated"`.
+pub fn draw_shell_animated_bg_cairo(
+    api: &WebKitApi,
+    cr: *mut c_void,
+    width: f64,
+    height: f64,
+    theme: &BrowserThemeColors,
+    shell_bg: &ShellBackgroundConfig,
+    t: f64,
+) {
+    if cr.is_null() || width <= 1.0 || height <= 1.0 {
+        return;
+    }
+    let (Some(save), Some(restore), Some(set_rgba), Some(paint)) = (
+        api.cairo_save,
+        api.cairo_restore,
+        api.cairo_set_source_rgba,
+        api.cairo_paint,
+    ) else {
+        return;
+    };
+    let (br, bg_g, bb) = parse_hex_rgb(&theme.bg).unwrap_or((10, 10, 11));
+    let (sr, sg, sb) = parse_hex_rgb(&theme.surface).unwrap_or((20, 20, 23));
+    let (ar, ag, ab) = parse_hex_rgb(&theme.accent).unwrap_or((234, 88, 41));
+    let (tr, tg, tb) = parse_hex_rgb(&theme.text).unwrap_or((245, 245, 246));
+    let intensity = (1.0 - (f64::from(shell_bg.dim.min(90)) / 100.0) * 0.85).clamp(0.15, 1.0);
+
+    unsafe {
+        save(cr);
+        set_rgba(
+            cr,
+            f64::from(br) / 255.0,
+            f64::from(bg_g) / 255.0,
+            f64::from(bb) / 255.0,
+            1.0,
+        );
+        paint(cr);
+
+        match shell_bg.animated_id.as_str() {
+            "ember_pulse" => {
+                if let (Some(arc), Some(fill)) = (api.cairo_arc, api.cairo_fill) {
+                    let cx1 = width * (0.28 + 0.22 * (t * 0.55).sin());
+                    let cy1 = height * (0.22 + 0.14 * (t * 0.42).cos());
+                    let base_r = width.max(height) * 0.42;
+                    for layer in 0..5 {
+                        let frac = 1.0 - (layer as f64) * 0.17;
+                        let r = base_r * frac * (0.94 + 0.08 * (t * 0.9 + layer as f64).sin());
+                        let alpha = 0.048 * intensity * (1.0 + (layer as f64) * 0.28);
+                        set_rgba(
+                            cr,
+                            f64::from(ar) / 255.0,
+                            f64::from(ag) / 255.0,
+                            f64::from(ab) / 255.0,
+                            alpha,
+                        );
+                        arc(cr, cx1, cy1, r.max(8.0), 0.0, std::f64::consts::TAU);
+                        fill(cr);
+                    }
+                    let cx2 = width * (0.76 - 0.18 * (t * 0.37).cos());
+                    let cy2 = height * (0.78 + 0.12 * (t * 0.48).sin());
+                    for layer in 0..3 {
+                        let r = base_r * (0.65 - (layer as f64) * 0.18);
+                        set_rgba(
+                            cr,
+                            f64::from(sr) / 255.0,
+                            f64::from(sg) / 255.0,
+                            f64::from(sb) / 255.0,
+                            0.22 * intensity,
+                        );
+                        arc(cr, cx2, cy2, r.max(8.0), 0.0, std::f64::consts::TAU);
+                        fill(cr);
+                    }
+                }
+            }
+            "starfield" => {
+                if let (Some(arc), Some(fill)) = (api.cairo_arc, api.cairo_fill) {
+                    for i in 0..42u32 {
+                        let seed = f64::from(i) * 1.618_033_9;
+                        let x = ((seed * 197.3).fract() * width).abs();
+                        let speed = 6.0 + (f64::from(i % 5) * 3.5);
+                        let y = (height - ((seed * 311.7 + t * speed) % (height + 16.0))) + 8.0;
+                        let twinkle = 0.22 + 0.55 * (0.5 + 0.5 * (t * 1.8 + seed * 5.0).sin());
+                        let rad = if i % 7 == 0 { 1.7 } else { 1.05 };
+                        let (cr_c, cg_c, cb_c) = match i % 5 == 0 {
+                            true => (ar, ag, ab),
+                            false => (tr, tg, tb),
+                        };
+                        set_rgba(
+                            cr,
+                            f64::from(cr_c) / 255.0,
+                            f64::from(cg_c) / 255.0,
+                            f64::from(cb_c) / 255.0,
+                            twinkle * 0.42 * intensity,
+                        );
+                        arc(cr, x, y, rad, 0.0, std::f64::consts::TAU);
+                        fill(cr);
+                    }
+                }
+            }
+            "wave_mesh" => {
+                if let (Some(move_to), Some(line_to), Some(set_lw), Some(stroke)) = (
+                    api.cairo_move_to,
+                    api.cairo_line_to,
+                    api.cairo_set_line_width,
+                    api.cairo_stroke,
+                ) {
+                    set_lw(cr, 1.35);
+                    for band in 0..7u32 {
+                        let bf = f64::from(band);
+                        let y_base = height * (0.14 + bf * 0.12);
+                        let is_acc = band == 2 || band == 5;
+                        let (cr_c, cg_c, cb_c, a) = match is_acc {
+                            true => (ar, ag, ab, 0.24 * intensity),
+                            false => (tr, tg, tb, 0.11 * intensity),
+                        };
+                        set_rgba(
+                            cr,
+                            f64::from(cr_c) / 255.0,
+                            f64::from(cg_c) / 255.0,
+                            f64::from(cb_c) / 255.0,
+                            a,
+                        );
+                        let steps = 20;
+                        for s in 0..=steps {
+                            let u = (s as f64) / (steps as f64);
+                            let x = u * width;
+                            let y = y_base
+                                + (u * 5.2 + t * (0.7 + bf * 0.11) + bf).sin() * 14.0
+                                + (u * 2.4 - t * 0.45).cos() * 7.0;
+                            if s == 0 {
+                                move_to(cr, x, y);
+                            } else {
+                                line_to(cr, x, y);
+                            }
+                        }
+                        stroke(cr);
+                    }
+                }
+            }
+            "prism_sweep" => {
+                if let (Some(move_to), Some(line_to), Some(close_path), Some(fill)) = (
+                    api.cairo_move_to,
+                    api.cairo_line_to,
+                    api.cairo_close_path,
+                    api.cairo_fill,
+                ) {
+                    let pos = ((t * 0.14).fract()) * (width + height + 160.0) - 80.0;
+                    for layer in 0..3 {
+                        let w_band = 96.0 - (layer as f64) * 26.0;
+                        let alpha = (0.06 + (layer as f64) * 0.035) * intensity;
+                        set_rgba(
+                            cr,
+                            f64::from(ar) / 255.0,
+                            f64::from(ag) / 255.0,
+                            f64::from(ab) / 255.0,
+                            alpha,
+                        );
+                        move_to(cr, pos - w_band, 0.0);
+                        line_to(cr, pos + w_band, 0.0);
+                        line_to(cr, pos + w_band - height * 0.45, height);
+                        line_to(cr, pos - w_band - height * 0.45, height);
+                        close_path(cr);
+                        fill(cr);
+                    }
+                }
+            }
+            "cyber_grid" => {
+                if let (Some(move_to), Some(line_to), Some(set_lw), Some(stroke)) = (
+                    api.cairo_move_to,
+                    api.cairo_line_to,
+                    api.cairo_set_line_width,
+                    api.cairo_stroke,
+                ) {
+                    let cell = 28.0;
+                    set_lw(cr, 1.0);
+                    set_rgba(
+                        cr,
+                        f64::from(tr) / 255.0,
+                        f64::from(tg) / 255.0,
+                        f64::from(tb) / 255.0,
+                        0.065 * intensity,
+                    );
+                    let mut x = 0.0;
+                    while x <= width {
+                        move_to(cr, x, 0.0);
+                        line_to(cr, x, height);
+                        x += cell;
+                    }
+                    let y_off = (t * 8.0) % cell;
+                    let mut y = y_off;
+                    while y <= height {
+                        move_to(cr, 0.0, y);
+                        line_to(cr, width, y);
+                        y += cell;
+                    }
+                    stroke(cr);
+
+                    // Soft scanning accent beam
+                    let scan_y = ((t * 0.18).fract()) * height;
+                    set_lw(cr, 2.0);
+                    set_rgba(
+                        cr,
+                        f64::from(ar) / 255.0,
+                        f64::from(ag) / 255.0,
+                        f64::from(ab) / 255.0,
+                        0.36 * intensity,
+                    );
+                    move_to(cr, 0.0, scan_y);
+                    line_to(cr, width, scan_y);
+                    stroke(cr);
+                }
+            }
+            _ => {
+                // `aurora_drift` (default)
+                if let (Some(arc), Some(fill)) = (api.cairo_arc, api.cairo_fill) {
+                    for i in 0..4u32 {
+                        let fi = f64::from(i);
+                        let cx = width * (0.2 + 0.6 * (0.5 + 0.5 * (t * (0.28 + fi * 0.07) + fi * 1.4).sin()));
+                        let cy = height * (0.15 + fi * 0.24 + 0.09 * (t * 0.35 + fi).cos());
+                        let r = width.max(height * 0.45) * (0.55 - fi * 0.06);
+                        let (cr_c, cg_c, cb_c, a) = match i % 2 == 0 {
+                            true => (ar, ag, ab, 0.085 * intensity),
+                            false => (tr, tg, tb, 0.045 * intensity),
+                        };
+                        set_rgba(
+                            cr,
+                            f64::from(cr_c) / 255.0,
+                            f64::from(cg_c) / 255.0,
+                            f64::from(cb_c) / 255.0,
+                            a,
+                        );
+                        arc(cr, cx, cy, r.max(20.0), 0.0, std::f64::consts::TAU);
+                        fill(cr);
+                    }
+                }
+            }
+        }
+
+        restore(cr);
+    }
 }
 
 /// Propagates Dark / Light color scheme preference to GTK3 + WebKit2GTK (`prefers-color-scheme`)
@@ -2486,11 +2866,29 @@ pub fn apply_theme_css_with_font(
     theme: &BrowserThemeColors,
     font_preset_id: &str,
 ) {
+    apply_theme_css_with_shell(
+        api,
+        provider,
+        theme,
+        font_preset_id,
+        &ShellBackgroundConfig::default(),
+        None,
+    );
+}
+
+pub fn apply_theme_css_with_shell(
+    api: &WebKitApi,
+    provider: *mut c_void,
+    theme: &BrowserThemeColors,
+    font_preset_id: &str,
+    shell_bg: &ShellBackgroundConfig,
+    shell_image_path: Option<&Path>,
+) {
     if provider.is_null() {
         return;
     }
     if let Some(load_fn) = api.gtk_css_provider_load_from_data {
-        let css = build_zenko_gtk_css_with_font(theme, font_preset_id);
+        let css = build_zenko_gtk_css_with_shell(theme, font_preset_id, shell_bg, shell_image_path);
         let c_css = WebKitApi::cstring(&css);
         unsafe {
             let _ = load_fn(provider, c_css.as_ptr(), -1, ptr::null_mut());

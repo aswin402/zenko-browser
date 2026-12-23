@@ -15,10 +15,14 @@ use zenko_browser_core::{
     ZBROWSER_ADBLOCK_LIST_SOURCES, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
     ZBROWSER_CHROME_STYLES, ZBROWSER_COLOR_MODES, ZBROWSER_CONTAINER_PRESETS,
     ZBROWSER_ENGINE_DESCRIPTORS, ZBROWSER_FONT_PRESETS, ZBROWSER_HOME_ALIGNMENTS,
-    ZBROWSER_HOME_BACKDROPS, ZBROWSER_HOME_SHORTCUT_COLUMNS, ZBROWSER_HOME_SHORTCUT_STYLES,
-    ZBROWSER_ICON_PACKS, ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_IPC_SOCKET_NAME,
+    ZBROWSER_HOME_BACKDROPS, ZBROWSER_HOME_SEARCH_RADII, ZBROWSER_HOME_SEARCH_SIZES,
+    ZBROWSER_HOME_SEARCH_VARIANTS, ZBROWSER_HOME_SHORTCUT_COLUMNS, ZBROWSER_HOME_SHORTCUT_STYLES,
+    ZBROWSER_HOME_WIDGET_COLUMNS, ZBROWSER_HOME_WIDGETS, ZBROWSER_ICON_PACKS,
+    ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_IPC_SOCKET_NAME,
     ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_MEMORY_SAVER_PRESETS, ZBROWSER_SAVED_LOGINS_FILENAME,
-    ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES, ZBROWSER_SHELL_LAYOUTS, ZBROWSER_THEME_PRESETS,
+    ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES, ZBROWSER_SHELL_BG_ANIMATED,
+    ZBROWSER_SHELL_BG_GRADIENTS, ZBROWSER_SHELL_BG_MODES, ZBROWSER_SHELL_LAYOUTS,
+    ZBROWSER_THEME_PRESETS,
     ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_WINDOW_CONTROL_STYLES,
     find_font_preset, load_bookmark_categories, load_bookmarks_store, load_custom_adblock_rules,
     load_custom_bangs, load_vault_credential_policy, load_workspace_store,
@@ -183,6 +187,30 @@ pub fn build_settings_state_payload_with_shield(
         .iter()
         .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
         .collect();
+    let home_search_variants: Vec<Value> = ZBROWSER_HOME_SEARCH_VARIANTS
+        .iter()
+        .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
+        .collect();
+    let home_search_sizes: Vec<Value> = ZBROWSER_HOME_SEARCH_SIZES
+        .iter()
+        .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
+        .collect();
+    let home_search_radii: Vec<Value> = ZBROWSER_HOME_SEARCH_RADII
+        .iter()
+        .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
+        .collect();
+    let home_widget_columns: Vec<Value> = ZBROWSER_HOME_WIDGET_COLUMNS
+        .iter()
+        .map(|&n| {
+            json!({
+                "id": n.to_string(),
+                "label": match n {
+                    1 => "1 column".to_string(),
+                    _ => format!("{n} columns"),
+                }
+            })
+        })
+        .collect();
     let home_alignments: Vec<Value> = ZBROWSER_HOME_ALIGNMENTS
         .iter()
         .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
@@ -192,7 +220,7 @@ pub fn build_settings_state_payload_with_shield(
         .map(|&n| json!({ "id": n.to_string(), "label": format!("{n} columns") }))
         .collect();
 
-    json!({
+    let mut payload = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "app_name": ZBROWSER_APP_NAME,
         "config": config,
@@ -205,10 +233,6 @@ pub fn build_settings_state_payload_with_shield(
         "icon_packs": ZBROWSER_ICON_PACKS,
         "icon_svgs": build_icon_packs_svg_payload(),
         "chrome_styles": ZBROWSER_CHROME_STYLES,
-        "home_backdrops": home_backdrops,
-        "home_shortcut_styles": home_shortcut_styles,
-        "home_alignments": home_alignments,
-        "home_columns": home_columns,
         "custom_bangs": custom_bangs,
         "containers": ZBROWSER_CONTAINER_PRESETS,
         "workspaces": workspaces,
@@ -242,7 +266,22 @@ pub fn build_settings_state_payload_with_shield(
             "ipc_socket": data_dir.join(ZBROWSER_IPC_SOCKET_NAME).display().to_string(),
         },
         "toast": toast.unwrap_or(""),
-    })
+    });
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("home_backdrops".into(), json!(home_backdrops));
+        obj.insert("home_shortcut_styles".into(), json!(home_shortcut_styles));
+        obj.insert("home_search_variants".into(), json!(home_search_variants));
+        obj.insert("home_search_sizes".into(), json!(home_search_sizes));
+        obj.insert("home_search_radii".into(), json!(home_search_radii));
+        obj.insert("home_widgets".into(), json!(ZBROWSER_HOME_WIDGETS));
+        obj.insert("home_widget_columns".into(), json!(home_widget_columns));
+        obj.insert("home_alignments".into(), json!(home_alignments));
+        obj.insert("home_columns".into(), json!(home_columns));
+        obj.insert("shell_bg_modes".into(), json!(ZBROWSER_SHELL_BG_MODES));
+        obj.insert("shell_bg_gradients".into(), json!(ZBROWSER_SHELL_BG_GRADIENTS));
+        obj.insert("shell_bg_animated".into(), json!(ZBROWSER_SHELL_BG_ANIMATED));
+    }
+    payload
 }
 
 fn shared_theme_css(theme: &BrowserThemeColors) -> String {
@@ -1745,6 +1784,152 @@ body.searching .sec.has-matches {{ display: block; }}
   line-height: 1.4;
 }}
 
+/* Browser shell background customization (modes, solid swatches, dual-mode gradients, animated presets) */
+.sbg-modes {{
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 12px;
+}}
+.sbg-mode-btn {{
+  appearance: none;
+  -webkit-appearance: none;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}}
+.sbg-mode-btn:hover {{
+  color: var(--text);
+  border-color: var(--ctrl-border);
+}}
+.sbg-mode-btn[aria-checked="true"] {{
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--raised));
+  font-weight: 600;
+}}
+.sbg-swatches {{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}}
+.sbg-chip {{
+  appearance: none;
+  -webkit-appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--ctrl-border);
+  cursor: pointer;
+  transition: transform 110ms ease, border-color 110ms ease;
+}}
+.sbg-chip:hover {{ transform: scale(1.08); border-color: var(--text); }}
+.sbg-chip.active {{ border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 36%, transparent); }}
+.sbg-grad-grid {{
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 12px;
+}}
+.sbg-grad-card {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 7px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, transform 120ms ease;
+}}
+.sbg-grad-card:hover {{ border-color: var(--ctrl-border); transform: translateY(-1px); }}
+.sbg-grad-card[aria-checked="true"] {{
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 34%, transparent);
+}}
+.sbg-grad-card[aria-checked="true"] .preset-mark {{ opacity: 1; }}
+.sbg-grad-swatch {{
+  height: 36px;
+  width: 100%;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}}
+.sbg-grad-foot {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}}
+.sbg-grad-name {{
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}}
+.sbg-anim-grid {{
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 12px;
+}}
+.sbg-anim-card {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}}
+.sbg-anim-card:hover {{ border-color: var(--ctrl-border); }}
+.sbg-anim-card[aria-checked="true"] {{
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--raised));
+}}
+.sbg-anim-card[aria-checked="true"] .preset-mark {{ opacity: 1; }}
+.sbg-anim-head {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}}
+.sbg-anim-title {{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}}
+.sbg-anim-hint {{
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.35;
+}}
+
 /* Categorized Home Backdrop Gallery (31 backdrops: Minimal + Wallpaper + 26 React-Bits) */
 .bd-cats {{
   display: flex;
@@ -1829,6 +2014,114 @@ body.searching .sec.has-matches {{ display: block; }}
   background: var(--accent);
   display: inline-block;
   flex-shrink: 0;
+}}
+
+/* Home search variant cards & widget library */
+.sb-var-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
+  gap: 8px;
+  padding-top: 12px;
+}}
+.sb-var-card {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}}
+.sb-var-card:hover {{ border-color: var(--ctrl-border); }}
+.sb-var-card.active {{
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--raised));
+}}
+.sb-var-card.active .preset-mark {{ opacity: 1; }}
+.sb-var-stage {{
+  height: 30px;
+  width: 100%;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9px;
+}}
+.sb-var-head {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}}
+.sb-var-name {{
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.wg-lib-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+  padding-top: 12px;
+}}
+.wg-lib-card {{
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  transition: border-color 120ms ease, background 120ms ease;
+}}
+.wg-lib-card.active {{
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, var(--raised));
+}}
+.wg-lib-name {{
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}}
+.wg-lib-cat {{
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 1px;
+}}
+.wg-lib-desc {{
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 4px;
+  line-height: 1.4;
+}}
+.wg-order-list {{
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+}}
+.wg-order-item {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--rule);
+  background: var(--bg);
+  font-size: 12.5px;
 }}
 
 /* Category filter row for Typography & Icon Packs */
@@ -2190,6 +2483,9 @@ kbd {{
   .cm-grid,
   .rare-grid,
   .shell-grid,
+  .sbg-modes,
+  .sbg-grad-grid,
+  .sbg-anim-grid,
   .bd-grid,
   .font-grid,
   .icon-grid {{ grid-template-columns: 1fr; }}
@@ -2498,6 +2794,73 @@ kbd {{
           </div>
         </div>
       </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Browser shell background</h2>
+          <p class="band-desc">Customize the left sidebar, top bar, and window chrome with a solid color, dual-mode gradient, wallpaper image, or native live animation.</p>
+          <p class="band-summary" id="sumShellBg"></p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="browser shell background chrome sidebar topbar color gradient image wallpaper animated aurora ember starfield wave prism scan">
+            <input type="hidden" id="cfgShellBgMode" value="theme" />
+            <div class="row-copy">
+              <div class="row-label">Shell surface style</div>
+              <div class="row-hint">Applies live to the navigation sidebar, top bar, and window chrome without restarting.</div>
+            </div>
+            <div class="sbg-modes" id="shellBgModeGrid" role="radiogroup" aria-label="Browser shell background mode"></div>
+          </div>
+          <div class="row" id="shellBgColorRow" data-search="shell background solid custom color hex swatch sidebar tint">
+            <div class="row-copy">
+              <div class="row-label">Custom shell color</div>
+              <div class="row-hint">Pick any solid tone or choose a quick curated shell swatch.</div>
+            </div>
+            <div class="color-ctrl" style="flex-wrap:wrap;justify-content:flex-end">
+              <div class="sbg-swatches" id="shellBgSwatches"></div>
+              <span class="swatch-btn"><input type="color" id="cfgShellBgColor" aria-label="Pick shell background color" /></span>
+              <input class="hex-in" id="cfgShellBgColorHex" type="text" maxlength="7" aria-label="Shell background hex color" />
+            </div>
+          </div>
+          <div class="row stack" id="shellBgGradRow" data-search="shell background gradient preset obsidian ocean forest dusk amber aurora slate velvet">
+            <input type="hidden" id="cfgShellBgGrad" value="obsidian_glow" />
+            <div class="row-copy">
+              <div class="row-label">Gradient preset</div>
+              <div class="row-hint">Each gradient pairs Dark and Light stops so switching theme mode stays legible.</div>
+            </div>
+            <div class="sbg-grad-grid" id="shellBgGradGrid" role="radiogroup" aria-label="Shell background gradient"></div>
+          </div>
+          <div class="row stack" id="shellBgImageRow" data-search="shell background image wallpaper upload url png jpg webp">
+            <div class="row-copy">
+              <div class="row-label">Shell background image</div>
+              <div class="row-hint">Paste an HTTPS image URL or upload a local PNG/JPG/WebP (max 2.5 MB).</div>
+            </div>
+            <div class="btn-row" style="width:100%">
+              <input class="text-in" id="cfgShellBgImageUrl" type="text" placeholder="https://... or upload an image" style="flex:1;min-width:180px" aria-label="Shell background image URL" />
+              <input id="shellBgImageFile" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
+              <button class="btn" id="btnShellBgUpload" type="button">Upload image</button>
+              <button class="btn" id="btnShellBgClear" type="button">Clear</button>
+            </div>
+          </div>
+          <div class="row stack" id="shellBgAnimRow" data-search="shell background animated live aurora drift ember pulse starfield wave mesh prism sweep architect scan">
+            <input type="hidden" id="cfgShellBgAnim" value="aurora_drift" />
+            <div class="row-copy">
+              <div class="row-label">Animated shell preset</div>
+              <div class="row-hint">Rendered natively in low-CPU Cairo on Linux and Canvas2D on macOS/Windows, harmonized with your active palette.</div>
+            </div>
+            <div class="sbg-anim-grid" id="shellBgAnimGrid" role="radiogroup" aria-label="Shell animated background"></div>
+          </div>
+          <div class="row" id="shellBgDimRow" data-search="shell background scrim dim readability overlay contrast opacity">
+            <div class="row-copy">
+              <div class="row-label">Shell readability scrim</div>
+              <div class="row-hint">Blends your theme ground over images or softens animated intensity so tabs stay crisp.</div>
+            </div>
+            <div class="btn-row" style="align-items:center;gap:10px">
+              <input id="cfgShellBgDim" type="range" min="0" max="90" step="5" value="45" style="width:130px;accent-color:var(--accent)" aria-label="Shell background scrim dim" />
+              <span class="mono" id="shellBgDimVal" style="width:36px;text-align:right">45%</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section class="sec" id="sec-home">
@@ -2560,17 +2923,83 @@ kbd {{
 
       <div class="band">
         <div class="band-meta">
-          <h2 class="band-title">Search &amp; shortcuts</h2>
-          <p class="band-desc">Control the search pill and how pinned shortcuts arrange on zenko://home.</p>
+          <h2 class="band-title">Search box</h2>
+          <p class="band-desc">Pick a search box variant, size, corner shape, engine switcher, and custom prompt for zenko://home.</p>
         </div>
         <div class="panel">
           <div class="row row-toggle" data-search="homescreen show search bar pill bang">
             <div class="row-copy">
               <div class="row-label">Show search bar</div>
-              <div class="row-hint">Centered search &amp; !bang pill (address bar Ctrl+L always stays available).</div>
+              <div class="row-hint">Centered search &amp; !bang box (address bar Ctrl+L always stays available).</div>
             </div>
             <label class="switch"><input type="checkbox" id="cfgHomeSearch" aria-label="Show search bar" /><span class="slider"></span></label>
           </div>
+          <div class="row stack" data-search="homescreen search box variant style pill glass spotlight command underline minimal accent frame terminal mono seek expandable circle">
+            <input type="hidden" id="cfgHomeSearchVariant" value="pill" />
+            <div class="row-copy">
+              <div class="row-label">Search box variant</div>
+              <div class="row-hint">8 distinct styles inheriting your active 60/30/10 theme tokens.</div>
+            </div>
+            <div class="sb-var-grid" id="sbVariantGrid" role="radiogroup" aria-label="Search box variant"></div>
+          </div>
+          <div class="row" data-search="homescreen search box size compact balanced wide width height">
+            <div class="row-copy">
+              <div class="row-label">Search box size</div>
+              <div class="row-hint">Controls maximum width and input height on zenko://home.</div>
+            </div>
+            <div class="dd" data-dd="cfgHomeSearchSize">
+              <input type="hidden" id="cfgHomeSearchSize" value="md" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Search box size">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Search box size"></div>
+            </div>
+          </div>
+          <div class="row" data-search="homescreen search box corner radius sharp rounded soft pill shape">
+            <div class="row-copy">
+              <div class="row-label">Corner shape</div>
+              <div class="row-hint">Architectural sharp, soft squircle, or full stadium pill radius.</div>
+            </div>
+            <div class="dd" data-dd="cfgHomeSearchRadius">
+              <input type="hidden" id="cfgHomeSearchRadius" value="full" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Search box corner shape">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Search box corner shape"></div>
+            </div>
+          </div>
+          <div class="row" data-search="homescreen search box custom placeholder prompt text">
+            <div class="row-copy">
+              <div class="row-label">Custom placeholder</div>
+              <div class="row-hint">Optional prompt text (leave blank to show active search engine).</div>
+            </div>
+            <input class="text-in" id="cfgHomeSearchPlaceholder" type="text" maxlength="64" placeholder="Search or enter address..." style="width:240px" aria-label="Custom search placeholder" />
+          </div>
+          <div class="row row-toggle" data-search="homescreen search engine switcher badge pill selector">
+            <div class="row-copy">
+              <div class="row-label">Show engine switcher pill</div>
+              <div class="row-hint">Switch search providers right inside the home search box.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHomeSearchEngBadge" aria-label="Show engine switcher pill" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="homescreen search submit button arrow icon">
+            <div class="row-copy">
+              <div class="row-label">Show submit arrow button</div>
+              <div class="row-hint">Hide for a cleaner Enter-only input bar.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHomeSearchSubmit" aria-label="Show submit arrow button" /><span class="slider"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Pinned shortcuts</h2>
+          <p class="band-desc">Choose tile cards, compact pills, or card-free floating icons on zenko://home.</p>
+        </div>
+        <div class="panel">
           <div class="row row-toggle" data-search="homescreen show pinned shortcuts grid tiles">
             <div class="row-copy">
               <div class="row-label">Show pinned shortcuts</div>
@@ -2592,10 +3021,10 @@ kbd {{
               <div class="dd-menu" role="listbox" aria-label="Shortcut columns"></div>
             </div>
           </div>
-          <div class="row" data-search="homescreen shortcut style tiles compact pills icon only minimal">
+          <div class="row" data-search="homescreen shortcut style tiles compact pills icon only no card frameless minimal">
             <div class="row-copy">
               <div class="row-label">Shortcut style</div>
-              <div class="row-hint">Rounded icon tiles, compact horizontal pills, or icon-only minimal tiles.</div>
+              <div class="row-hint">Pick Icon Only (No Card) or Frameless (No Card) to remove the card box completely.</div>
             </div>
             <div class="dd" data-dd="cfgHomeStyle">
               <input type="hidden" id="cfgHomeStyle" value="tiles" />
@@ -2605,6 +3034,43 @@ kbd {{
               </button>
               <div class="dd-menu" role="listbox" aria-label="Shortcut style"></div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Visual animated widgets</h2>
+          <p class="band-desc">Add animated live dashboard components to zenko://home — Weather Sky, Stocks, Crypto, Air Quality, FX Currency, Solar Orbit, Chronograph, and Calendar Rings.</p>
+        </div>
+        <div class="panel">
+          <div class="row" data-search="homescreen widgets columns grid layout 1 2 3">
+            <div class="row-copy">
+              <div class="row-label">Widget grid columns</div>
+              <div class="row-hint">Number of widget cards per row beneath your shortcuts.</div>
+            </div>
+            <div class="dd" data-dd="cfgHomeWidgetCols">
+              <input type="hidden" id="cfgHomeWidgetCols" value="2" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Widget grid columns">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Widget grid columns"></div>
+            </div>
+          </div>
+          <div class="row stack" data-search="homescreen active widgets order reorder remove">
+            <div class="row-copy">
+              <div class="row-label">Active widgets</div>
+              <div class="row-hint">Reorder or remove widgets currently shown on zenko://home.</div>
+            </div>
+            <div id="homeActiveWidgets"></div>
+          </div>
+          <div class="row stack" data-search="homescreen widgets library weather sky stocks sparklines crypto bitcoin air quality aqi uv currency fx solar moon orbit analog clock chronograph calendar rings">
+            <div class="row-copy">
+              <div class="row-label">Visual widget library</div>
+              <div class="row-hint">Only fetches zero-key live feeds for widgets you enable; all others stay 0-network.</div>
+            </div>
+            <div class="wg-lib-grid" id="homeWidgetsGallery"></div>
           </div>
         </div>
       </div>
@@ -3179,6 +3645,139 @@ function activeShellLayout() {{
     : 'left_sidebar';
 }}
 
+const SHELL_BG_SWATCHES_DARK = ['#0d0d10', '#12151f', '#121916', '#1b1216', '#181410', '#14111d'];
+const SHELL_BG_SWATCHES_LIGHT = ['#f4f3ef', '#eef2f8', '#edf5f1', '#f8eef1', '#f6f2e9', '#f1eef8'];
+
+function activeShellBgConfig() {{
+  const raw = (STATE.config && STATE.config.shell_bg) || {{}};
+  const mode = String(raw.mode || 'theme').toLowerCase();
+  const validMode = ['theme', 'color', 'gradient', 'image', 'animated'].includes(mode) ? mode : 'theme';
+  const color = /^#[0-9a-fA-F]{{6}}$/.test(String(raw.color || '')) ? String(raw.color) : '#141417';
+  const gradient_id = String(raw.gradient_id || 'obsidian_glow');
+  const image_url = String(raw.image_url || '');
+  const animated_id = String(raw.animated_id || 'aurora_drift');
+  const dim = Math.max(0, Math.min(90, Number(raw.dim ?? 45)));
+  return {{ mode: validMode, color, gradient_id, image_url, animated_id, dim }};
+}}
+
+function shellBgPreviewCss(sbg, th) {{
+  const dark = isResolvedDarkMode();
+  const baseBg = esc(th.bg || '#0a0a0b');
+  if (!sbg || sbg.mode === 'theme') return `background:${{baseBg}};`;
+  if (sbg.mode === 'color') return `background:${{esc(sbg.color)}};`;
+  if (sbg.mode === 'gradient') {{
+    const g = (STATE.shell_bg_gradients || []).find((x) => x.id === sbg.gradient_id) || (STATE.shell_bg_gradients || [])[0];
+    if (g) {{
+      const c1 = dark ? g.start_dark : g.start_light;
+      const c2 = dark ? g.end_dark : g.end_light;
+      return `background:linear-gradient(${{g.angle_deg}}deg,${{esc(c1)}},${{esc(c2)}});`;
+    }}
+  }}
+  if (sbg.mode === 'image' && sbg.image_url) {{
+    const safeUrl = String(sbg.image_url).replace(/["\\\r\n]/g, '');
+    const alpha = Math.max(0, Math.min(90, Number(sbg.dim ?? 45))) / 100;
+    const scrim = dark ? `rgba(10,10,11,${{alpha.toFixed(2)}})` : `rgba(250,249,246,${{alpha.toFixed(2)}})`;
+    return `background:linear-gradient(${{scrim}},${{scrim}}),url("${{safeUrl}}") center/cover no-repeat;`;
+  }}
+  if (sbg.mode === 'animated') {{
+    const acc = esc(th.accent || '#ea5829');
+    return `background:linear-gradient(145deg,color-mix(in srgb,${{acc}} 22%,${{baseBg}}),${{baseBg}});`;
+  }}
+  return `background:${{baseBg}};`;
+}}
+
+function renderShellBgControls() {{
+  const sbg = activeShellBgConfig();
+  const dark = isResolvedDarkMode();
+  const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+
+  const modeEl = document.getElementById('shellBgModeGrid');
+  if (modeEl) {{
+    const modes = STATE.shell_bg_modes || [
+      {{ id: 'theme', label: 'Follow Theme', hint: '' }},
+      {{ id: 'color', label: 'Solid Color', hint: '' }},
+      {{ id: 'gradient', label: 'Gradient', hint: '' }},
+      {{ id: 'image', label: 'Image', hint: '' }},
+      {{ id: 'animated', label: 'Animated', hint: '' }},
+    ];
+    modeEl.innerHTML = modes.map((m) => {{
+      const sel = m.id === sbg.mode;
+      return `<button class="sbg-mode-btn" type="button" role="radio" aria-checked="${{sel ? 'true' : 'false'}}" tabindex="${{sel ? '0' : '-1'}}" data-sbg-mode="${{esc(m.id)}}" title="${{esc(m.hint || '')}}">${{esc(m.label)}}</button>`;
+    }}).join('');
+  }}
+
+  const swEl = document.getElementById('shellBgSwatches');
+  if (swEl) {{
+    const swatches = dark ? SHELL_BG_SWATCHES_DARK : SHELL_BG_SWATCHES_LIGHT;
+    swEl.innerHTML = swatches.map((hex) => {{
+      const sel = hex.toLowerCase() === sbg.color.toLowerCase();
+      return `<button class="sbg-chip${{sel ? ' active' : ''}}" type="button" data-sbg-color="${{hex}}" style="background:${{hex}}" aria-label="Shell color ${{hex}}" title="${{hex}}"></button>`;
+    }}).join('');
+  }}
+
+  const gradEl = document.getElementById('shellBgGradGrid');
+  if (gradEl) {{
+    const grads = STATE.shell_bg_gradients || [];
+    gradEl.innerHTML = grads.map((g) => {{
+      const sel = g.id === sbg.gradient_id;
+      const c1 = dark ? g.start_dark : g.start_light;
+      const c2 = dark ? g.end_dark : g.end_light;
+      return `
+        <button class="sbg-grad-card" type="button" role="radio" aria-checked="${{sel ? 'true' : 'false'}}" tabindex="${{sel ? '0' : '-1'}}" data-sbg-grad="${{esc(g.id)}}">
+          <div class="sbg-grad-swatch" style="background:linear-gradient(${{g.angle_deg}}deg,${{esc(c1)}},${{esc(c2)}})" aria-hidden="true"></div>
+          <div class="sbg-grad-foot">
+            <span class="sbg-grad-name">${{esc(g.label)}}</span>
+            ${{checkSvg}}
+          </div>
+        </button>
+      `;
+    }}).join('');
+  }}
+
+  const animEl = document.getElementById('shellBgAnimGrid');
+  if (animEl) {{
+    const anims = STATE.shell_bg_animated || [];
+    animEl.innerHTML = anims.map((a) => {{
+      const sel = a.id === sbg.animated_id;
+      return `
+        <button class="sbg-anim-card" type="button" role="radio" aria-checked="${{sel ? 'true' : 'false'}}" tabindex="${{sel ? '0' : '-1'}}" data-sbg-anim="${{esc(a.id)}}">
+          <div class="sbg-anim-head">
+            <span class="sbg-anim-title"><span class="bd-live-dot" aria-hidden="true"></span>${{esc(a.label)}}</span>
+            ${{checkSvg}}
+          </div>
+          <div class="sbg-anim-hint">${{esc(a.hint || '')}}</div>
+        </button>
+      `;
+    }}).join('');
+  }}
+
+  const show = (id, visible) => {{
+    const el = document.getElementById(id);
+    if (el) el.style.display = visible ? '' : 'none';
+  }};
+  show('shellBgColorRow', sbg.mode === 'color');
+  show('shellBgGradRow', sbg.mode === 'gradient');
+  show('shellBgImageRow', sbg.mode === 'image');
+  show('shellBgAnimRow', sbg.mode === 'animated');
+  show('shellBgDimRow', sbg.mode === 'image' || sbg.mode === 'animated');
+
+  const sum = document.getElementById('sumShellBg');
+  if (sum) {{
+    if (sbg.mode === 'color') sum.textContent = `Solid color · ${{sbg.color}}`;
+    else if (sbg.mode === 'gradient') {{
+      const g = (STATE.shell_bg_gradients || []).find((x) => x.id === sbg.gradient_id);
+      sum.textContent = `Gradient · ${{g ? g.label : sbg.gradient_id}}`;
+    }} else if (sbg.mode === 'image') {{
+      sum.textContent = sbg.image_url ? `Custom image · ${{sbg.dim}}% scrim` : 'Custom image · paste URL or upload';
+    }} else if (sbg.mode === 'animated') {{
+      const a = (STATE.shell_bg_animated || []).find((x) => x.id === sbg.animated_id);
+      sum.textContent = `Animated · ${{a ? a.label : sbg.animated_id}}`;
+    }} else {{
+      sum.textContent = 'Following active 60/30/10 palette';
+    }}
+  }}
+}}
+
 function resolvePresetTokens(preset, dark) {{
   if (!preset) return null;
   return dark
@@ -3331,6 +3930,79 @@ function renderBackdropGallery() {{
         </div>
         ${{checkSvg}}
       </button>
+    `;
+  }}).join('');
+}}
+
+function activeHomeWidgetsList() {{
+  const raw = STATE.config && STATE.config.home && STATE.config.home.widgets;
+  return Array.isArray(raw) ? raw.slice() : [];
+}}
+
+function searchVariantMiniThumb(id) {{
+  if (id === 'glass') return '<span style="width:100%;height:15px;border-radius:999px;background:color-mix(in srgb,var(--text) 12%,var(--surface));border:1px solid color-mix(in srgb,var(--text) 28%,var(--border))"></span>';
+  if (id === 'command') return '<span style="width:100%;height:15px;border-radius:5px;background:var(--surface);border:1px solid var(--ctrl-border);display:flex;align-items:center;justify-content:flex-end;padding:0 4px"><span style="width:8px;height:8px;border-radius:2px;background:var(--border)"></span></span>';
+  if (id === 'minimal') return '<span style="width:100%;height:2px;background:var(--accent);margin-top:8px"></span>';
+  if (id === 'accent_ring') return '<span style="width:100%;height:15px;border-radius:999px;background:var(--surface);border:1.5px solid var(--accent)"></span>';
+  if (id === 'terminal') return '<span style="width:100%;height:15px;border-radius:3px;background:var(--bg);border:1px solid var(--ctrl-border);display:flex;align-items:center;padding:0 5px;font-family:var(--font-mono);font-size:9px;color:var(--accent)">&gt;_</span>';
+  if (id === 'seek') return '<span style="width:18px;height:18px;border-radius:999px;background:var(--surface);border:1.5px solid var(--ctrl-border)"></span>';
+  if (id === 'dual') return '<span style="width:100%;display:flex;align-items:center;gap:4px"><span style="flex:1;height:15px;border-radius:999px;background:var(--surface);border:1px solid var(--rule)"></span><span style="width:15px;height:15px;border-radius:999px;background:var(--accent);flex-shrink:0"></span></span>';
+  return '<span style="width:100%;height:15px;border-radius:999px;background:var(--surface);border:1px solid var(--rule)"></span>';
+}}
+
+function renderSearchVariantGrid() {{
+  const grid = document.getElementById('sbVariantGrid');
+  if (!grid) return;
+  const activeId = (document.getElementById('cfgHomeSearchVariant') || {{}}).value || 'pill';
+  const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+  grid.innerHTML = (STATE.home_search_variants || []).map((v) => {{
+    const sel = v.id === activeId;
+    return `
+      <button class="sb-var-card${{sel ? ' active' : ''}}" type="button" role="radio" aria-checked="${{sel ? 'true' : 'false'}}" tabindex="${{sel ? '0' : '-1'}}" data-home-sb-var="${{esc(v.id)}}" title="${{esc(v.hint || '')}}">
+        <div class="sb-var-stage" aria-hidden="true">${{searchVariantMiniThumb(v.id)}}</div>
+        <div class="sb-var-head">
+          <span class="sb-var-name">${{esc(v.label)}}</span>
+          ${{checkSvg}}
+        </div>
+      </button>
+    `;
+  }}).join('');
+}}
+
+function renderHomeWidgetsManager() {{
+  const activeEl = document.getElementById('homeActiveWidgets');
+  const libEl = document.getElementById('homeWidgetsGallery');
+  if (!activeEl || !libEl) return;
+  const catalog = STATE.home_widgets || [];
+  const active = activeHomeWidgetsList();
+  if (!active.length) {{
+    activeEl.innerHTML = '<div class="empty-slot">No widgets added yet — zenko://home stays pure and minimal until you add widgets below.</div>';
+  }} else {{
+    activeEl.innerHTML = '<div class="wg-order-list">' + active.map((id, idx) => {{
+      const meta = catalog.find((w) => w.id === id) || {{ id, label: id, category: '' }};
+      return `
+        <div class="wg-order-item">
+          <span><strong>${{esc(meta.label)}}</strong> <span class="login-user">· ${{esc(meta.category)}}</span></span>
+          <div class="btn-row">
+            ${{idx > 0 ? `<button class="btn" type="button" data-home-wg-move="${{esc(id)}}" data-dir="-1">Up</button>` : ''}}
+            ${{idx < active.length - 1 ? `<button class="btn" type="button" data-home-wg-move="${{esc(id)}}" data-dir="1">Down</button>` : ''}}
+            <button class="btn" type="button" data-home-wg-toggle="${{esc(id)}}">Remove</button>
+          </div>
+        </div>
+      `;
+    }}).join('') + '</div>';
+  }}
+  libEl.innerHTML = catalog.map((w) => {{
+    const on = active.includes(w.id);
+    return `
+      <div class="wg-lib-card${{on ? ' active' : ''}}">
+        <div style="min-width:0">
+          <div class="wg-lib-name">${{esc(w.label)}}</div>
+          <div class="wg-lib-cat">${{esc(w.category)}}</div>
+          <div class="wg-lib-desc">${{esc(w.description)}}</div>
+        </div>
+        <button class="btn${{on ? ' primary' : ''}}" type="button" data-home-wg-toggle="${{esc(w.id)}}">${{on ? 'Added' : 'Add'}}</button>
+      </div>
     `;
   }}).join('');
 }}
@@ -3494,6 +4166,9 @@ function renderLivePreview(th) {{
     ctrls = `<span class="pv-ctrl-pill" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};display:inline-flex;align-items:center">${{minSvg}}</span><span class="pv-ctrl-pill" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};display:inline-flex;align-items:center">${{clsSvg}}</span>`;
   }}
   const isTopBar = activeShellLayout() === 'top_bar';
+  const sbg = activeShellBgConfig();
+  const sbgStyle = shellBgPreviewCss(sbg, th);
+  const sideTint = sbg.mode === 'theme' ? bg : 'transparent';
   const bodyHtml = isTopBar
     ? `<div style="display:flex;gap:6px;margin-bottom:6px">
         <div class="pv-tab" style="background:${{surf}};border:1px solid ${{acc}};color:${{txt}};flex:0 0 84px">Settings</div>
@@ -3507,7 +4182,7 @@ function renderLivePreview(th) {{
         <div class="pv-accent-bar" style="background:${{acc}}"></div>
       </div>`
     : `<div class="pv-body">
-        <div class="pv-side" style="background:${{bg}}">
+        <div class="pv-side" style="background:${{sideTint}}">
           <div class="pv-tab" style="background:${{surf}};border:1px solid ${{acc}};color:${{txt}}">Settings</div>
           <div class="pv-tab" style="color:${{mut}}">Start page</div>
         </div>
@@ -3520,7 +4195,7 @@ function renderLivePreview(th) {{
         </div>
       </div>`;
   host.innerHTML = `
-    <div class="preview-frame" style="background:${{bg}};border-color:${{bdr}};font-family:${{esc(pvFont)}}">
+    <div class="preview-frame" style="${{sbgStyle}}border-color:${{bdr}};font-family:${{esc(pvFont)}}">
       <div class="pv-bar" style="padding:${{padY}} 2px">
         <span class="pv-nav" style="color:${{mut}}">
           ${{sideSvg}}${{chevL}}${{chevR}}
@@ -3754,15 +4429,38 @@ function hydrateControls() {{
   renderDropdown('cfgControls', STATE.window_controls || [], th.window_controls);
   document.getElementById('cfgCompactMode').checked = Boolean(cfg.compact_mode);
 
+  const sbg = activeShellBgConfig();
+  document.getElementById('cfgShellBgMode').value = sbg.mode;
+  document.getElementById('cfgShellBgColor').value = sbg.color;
+  if (document.activeElement !== document.getElementById('cfgShellBgColorHex')) {{
+    document.getElementById('cfgShellBgColorHex').value = sbg.color;
+  }}
+  document.getElementById('cfgShellBgGrad').value = sbg.gradient_id;
+  if (document.activeElement !== document.getElementById('cfgShellBgImageUrl')) {{
+    document.getElementById('cfgShellBgImageUrl').value = sbg.image_url;
+  }}
+  document.getElementById('cfgShellBgAnim').value = sbg.animated_id;
+  document.getElementById('cfgShellBgDim').value = String(sbg.dim);
+  document.getElementById('shellBgDimVal').textContent = sbg.dim + '%';
+  renderShellBgControls();
+
   const hc = Object.assign({{
     show_clock: true,
     clock_24h: true,
     show_date: true,
     greeting_text: '',
     show_search_bar: true,
+    search_variant: 'pill',
+    search_size: 'md',
+    search_radius: 'full',
+    search_placeholder: '',
+    search_show_engine_badge: false,
+    search_show_submit: true,
     show_shortcuts: true,
     shortcut_columns: 6,
     shortcut_style: 'tiles',
+    widgets: [],
+    widget_columns: 2,
     alignment: 'center',
     backdrop: 'flat',
     wallpaper_url: '',
@@ -3776,9 +4474,20 @@ function hydrateControls() {{
     document.getElementById('cfgHomeGreeting').value = hc.greeting_text || '';
   }}
   document.getElementById('cfgHomeSearch').checked = hc.show_search_bar !== false;
+  document.getElementById('cfgHomeSearchVariant').value = hc.search_variant || 'pill';
+  renderSearchVariantGrid();
+  renderDropdown('cfgHomeSearchSize', STATE.home_search_sizes || [], hc.search_size || 'md');
+  renderDropdown('cfgHomeSearchRadius', STATE.home_search_radii || [], hc.search_radius || 'full');
+  if (document.activeElement !== document.getElementById('cfgHomeSearchPlaceholder')) {{
+    document.getElementById('cfgHomeSearchPlaceholder').value = hc.search_placeholder || '';
+  }}
+  document.getElementById('cfgHomeSearchEngBadge').checked = Boolean(hc.search_show_engine_badge);
+  document.getElementById('cfgHomeSearchSubmit').checked = hc.search_show_submit !== false;
   document.getElementById('cfgHomeShortcuts').checked = hc.show_shortcuts !== false;
   renderDropdown('cfgHomeColumns', STATE.home_columns || [], String(hc.shortcut_columns || 6));
   renderDropdown('cfgHomeStyle', STATE.home_shortcut_styles || [], hc.shortcut_style || 'tiles');
+  renderDropdown('cfgHomeWidgetCols', STATE.home_widget_columns || [], String(hc.widget_columns || 2));
+  renderHomeWidgetsManager();
   renderDropdown('cfgHomeAlign', STATE.home_alignments || [], hc.alignment || 'center');
   document.getElementById('cfgHomeBackdrop').value = hc.backdrop || 'flat';
   renderBackdropGallery();
@@ -3985,14 +4694,32 @@ function saveCurrentSettings(themePatch) {{
     show_date: document.getElementById('cfgHomeDate').checked,
     greeting_text: (document.getElementById('cfgHomeGreeting').value || '').trim().slice(0, 80),
     show_search_bar: document.getElementById('cfgHomeSearch').checked,
+    search_variant: document.getElementById('cfgHomeSearchVariant').value || 'pill',
+    search_size: document.getElementById('cfgHomeSearchSize').value || 'md',
+    search_radius: document.getElementById('cfgHomeSearchRadius').value || 'full',
+    search_placeholder: (document.getElementById('cfgHomeSearchPlaceholder').value || '').trim().slice(0, 64),
+    search_show_engine_badge: document.getElementById('cfgHomeSearchEngBadge').checked,
+    search_show_submit: document.getElementById('cfgHomeSearchSubmit').checked,
     show_shortcuts: document.getElementById('cfgHomeShortcuts').checked,
     shortcut_columns: Number(document.getElementById('cfgHomeColumns').value) || 6,
     shortcut_style: document.getElementById('cfgHomeStyle').value || 'tiles',
+    widgets: activeHomeWidgetsList(),
+    widget_columns: Number(document.getElementById('cfgHomeWidgetCols').value) || 2,
     alignment: document.getElementById('cfgHomeAlign').value || 'center',
     backdrop: document.getElementById('cfgHomeBackdrop').value || 'flat',
     wallpaper_url: (document.getElementById('cfgHomeWallpaperUrl').value || '').trim(),
     wallpaper_dim: Math.max(0, Math.min(90, Number(document.getElementById('cfgHomeWallpaperDim').value) || 0)),
     wallpaper_blur: Math.max(0, Math.min(24, Number(document.getElementById('cfgHomeWallpaperBlur').value) || 0)),
+  }};
+  const shellBgCfg = {{
+    mode: document.getElementById('cfgShellBgMode').value || 'theme',
+    color: /^#[0-9a-fA-F]{{6}}$/.test((document.getElementById('cfgShellBgColorHex').value || '').trim())
+      ? document.getElementById('cfgShellBgColorHex').value.trim()
+      : (document.getElementById('cfgShellBgColor').value || '#141417'),
+    gradient_id: document.getElementById('cfgShellBgGrad').value || 'obsidian_glow',
+    image_url: (document.getElementById('cfgShellBgImageUrl').value || '').trim(),
+    animated_id: document.getElementById('cfgShellBgAnim').value || 'aurora_drift',
+    dim: Math.max(0, Math.min(90, Number(document.getElementById('cfgShellBgDim').value) || 0)),
   }};
   const patch = {{
     search_engine: document.getElementById('cfgSearch').value,
@@ -4036,6 +4763,7 @@ function saveCurrentSettings(themePatch) {{
     theme_preset: activeThemePresetId(),
     color_mode: activeColorMode(),
     shell_layout: activeShellLayout(),
+    shell_bg: shellBgCfg,
     home: homeCfg,
     theme: nextTheme,
   }};
@@ -4044,6 +4772,7 @@ function saveCurrentSettings(themePatch) {{
     theme_preset: patch.theme_preset,
     color_mode: patch.color_mode,
     shell_layout: patch.shell_layout,
+    shell_bg: shellBgCfg,
     home: homeCfg,
   }});
   applyLiveCssVars(nextTheme);
@@ -4052,6 +4781,7 @@ function saveCurrentSettings(themePatch) {{
   renderColorModeGrid();
   renderPresetGrid();
   renderShellLayoutGrid();
+  renderShellBgControls();
   renderLivePreview(nextTheme);
   renderHomePreview(homeCfg, nextTheme);
   setStamp('Saving...');
@@ -4171,9 +4901,10 @@ function renderHomePreview(hc, th) {{
   if (dimRow) dimRow.style.display = isCustom ? '' : 'none';
   if (blurRow) blurRow.style.display = isCustom ? '' : 'none';
   const bdMeta = (STATE.home_backdrops || []).find((b) => b.id === hc.backdrop);
+  const wgCount = Array.isArray(hc.widgets) ? hc.widgets.length : 0;
   const sum = document.getElementById('sumHome');
   if (sum) {{
-    sum.textContent = `${{bdMeta ? bdMeta.label : (hc.backdrop || 'flat')}} · ${{hc.alignment || 'center'}} · ${{hc.shortcut_style || 'tiles'}} (${{hc.shortcut_columns || 6}} cols)`;
+    sum.textContent = `${{bdMeta ? bdMeta.label : (hc.backdrop || 'flat')}} · search: ${{hc.search_variant || 'pill'}} · ${{hc.shortcut_style || 'tiles'}} · ${{wgCount}} widget${{wgCount === 1 ? '' : 's'}}`;
   }}
   let bgDecor = '';
   if (hc.backdrop === 'grid') {{
@@ -4196,9 +4927,28 @@ function renderHomePreview(hc, th) {{
   const dateHtml = (hc.show_clock && hc.show_date)
     ? `<div style="font-size:9px;color:${{mut}};margin-top:2px">Wednesday, Dec 23</div>`
     : '';
-  const searchHtml = hc.show_search_bar
-    ? `<div style="width:66%;height:22px;border-radius:999px;background:${{surf}};border:1px solid ${{bdr}};display:flex;align-items:center;padding:0 9px;font-size:9px;color:${{mut}}">Search or enter address</div>`
-    : '';
+  const sbVar = hc.search_variant || 'pill';
+  const sbW = hc.search_size === 'sm' ? '52%' : (hc.search_size === 'lg' ? '78%' : '66%');
+  const sbRad = hc.search_radius === 'sharp' ? '4px' : (hc.search_radius === 'rounded' ? '7px' : (hc.search_radius === 'soft' ? '10px' : '999px'));
+  const sbPh = esc(hc.search_placeholder || 'Search or enter address');
+  let searchHtml = '';
+  if (hc.show_search_bar) {{
+    if (sbVar === 'seek') {{
+      searchHtml = `<div style="width:24px;height:24px;border-radius:999px;background:${{surf}};border:1px solid ${{bdr}};display:grid;place-items:center;font-size:9px;color:${{txt}}">○</div>`;
+    }} else if (sbVar === 'dual') {{
+      const sbBtn = hc.search_show_submit !== false ? `<span style="width:22px;height:22px;border-radius:${{sbRad}};background:${{acc}};flex-shrink:0"></span>` : '';
+      searchHtml = `<div style="width:${{sbW}};display:flex;align-items:center;gap:5px"><div style="flex:1;height:22px;border-radius:${{sbRad}};background:${{surf}};border:1px solid ${{bdr}};display:flex;align-items:center;padding:0 9px;font-size:9px;color:${{mut}}"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${{sbPh}}</span></div>${{sbBtn}}</div>`;
+    }} else if (sbVar === 'minimal') {{
+      searchHtml = `<div style="width:${{sbW}};height:20px;border-bottom:1.5px solid ${{acc}};display:flex;align-items:center;padding:0 2px;font-size:9px;color:${{mut}}">${{sbPh}}</div>`;
+    }} else {{
+      const sbBorder = sbVar === 'accent_ring' ? `1.5px solid ${{acc}}` : `1px solid ${{bdr}}`;
+      const sbBg = sbVar === 'terminal' ? bg : (sbVar === 'glass' ? `color-mix(in srgb,${{surf}} 68%,transparent)` : surf);
+      const sbPrefix = sbVar === 'terminal' ? `<span style="color:${{acc}};margin-right:4px;font-family:var(--font-mono)">&gt;</span>` : '';
+      const sbEng = hc.search_show_engine_badge ? `<span style="padding:1px 5px;border-radius:999px;background:${{bg}};border:1px solid ${{bdr}};font-size:7.5px;margin-right:5px;color:${{txt}}">DDG</span>` : '';
+      const sbBtn = hc.search_show_submit !== false ? `<span style="margin-left:auto;width:14px;height:14px;border-radius:${{sbRad}};background:${{sbVar === 'accent_ring' ? acc : txt}}"></span>` : '';
+      searchHtml = `<div style="width:${{sbW}};height:22px;border-radius:${{sbRad}};background:${{sbBg}};border:${{sbBorder}};display:flex;align-items:center;padding:0 5px 0 9px;font-size:9px;color:${{mut}}">${{sbPrefix}}${{sbEng}}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${{sbPh}}</span>${{sbBtn}}</div>`;
+    }}
+  }}
   const cols = Math.min(hc.shortcut_style === 'compact' ? 4 : (Number(hc.shortcut_columns) || 6), 8);
   let scHtml = '';
   if (hc.show_shortcuts) {{
@@ -4207,9 +4957,21 @@ function renderHomePreview(hc, th) {{
       if (hc.shortcut_style === 'compact') {{
         return `<div style="height:18px;border-radius:6px;background:${{surf}};border:1px solid ${{bdr}}"></div>`;
       }}
+      if (hc.shortcut_style === 'icon_only' || hc.shortcut_style === 'frameless') {{
+        return `<div style="display:flex;flex-direction:column;align-items:center;gap:3px"><div style="width:14px;height:14px;border-radius:4px;background:${{txt}};opacity:0.82"></div>${{hc.shortcut_style === 'icon_only' ? '' : `<div style="width:16px;height:3px;border-radius:2px;background:${{bdr}}"></div>`}}</div>`;
+      }}
       return `<div style="display:flex;flex-direction:column;align-items:center;gap:3px"><div style="width:22px;height:22px;border-radius:6px;background:${{surf}};border:1px solid ${{bdr}}"></div>${{hc.shortcut_style === 'minimal' ? '' : `<div style="width:18px;height:3px;border-radius:2px;background:${{bdr}}"></div>`}}</div>`;
     }}).join('');
-    scHtml = `<div style="display:grid;grid-template-columns:repeat(${{count}},minmax(0,1fr));gap:6px;width:${{hc.shortcut_style === 'compact' ? '72%' : '62%'}}">${{items}}</div>`;
+    scHtml = `<div style="display:grid;grid-template-columns:repeat(${{count}},minmax(0,1fr));gap:6px;width:${{hc.shortcut_style === 'compact' ? '72%' : (hc.shortcut_style === 'icon_only' ? '44%' : '62%')}}">${{items}}</div>`;
+  }}
+  let wgPrevHtml = '';
+  if (wgCount > 0) {{
+    const wgCols = Math.max(1, Math.min(3, Number(hc.widget_columns) || 2));
+    const shown = Math.min(wgCount, wgCols);
+    const wgBoxes = Array.from({{ length: shown }}, () =>
+      `<div style="height:24px;border-radius:6px;background:${{surf}};border:1px solid ${{bdr}};padding:4px 6px;display:flex;flex-direction:column;gap:3px"><div style="width:45%;height:3px;border-radius:2px;background:${{txt}};opacity:0.6"></div><div style="width:80%;height:3px;border-radius:2px;background:${{bdr}}"></div></div>`
+    ).join('');
+    wgPrevHtml = `<div style="display:grid;grid-template-columns:repeat(${{wgCols}},minmax(0,1fr));gap:5px;width:74%">${{wgBoxes}}</div>`;
   }}
   if (!document.getElementById('homePrevFrame')) {{
     host.innerHTML = `
@@ -4257,7 +5019,7 @@ function renderHomePreview(hc, th) {{
     scrimEl.style.opacity = String(dimOp);
   }}
   if (overEl) {{
-    overEl.innerHTML = `${{(greetHtml || clockHtml || dateHtml) ? `<div>${{greetHtml}}${{clockHtml}}${{dateHtml}}</div>` : ''}}${{searchHtml}}${{scHtml}}`;
+    overEl.innerHTML = `${{(greetHtml || clockHtml || dateHtml) ? `<div>${{greetHtml}}${{clockHtml}}${{dateHtml}}</div>` : ''}}${{searchHtml}}${{scHtml}}${{wgPrevHtml}}`;
   }}
   const cv = document.getElementById('homePrevCanvas');
   if (cv && window.__zenkoMountHomeBg) {{
@@ -4282,8 +5044,10 @@ function renderHomePreview(hc, th) {{
 [
   'cfgRestore', 'cfgLazyRestore', 'cfgBfcache', 'cfgHoverPreconnect',
   'cfgWidth', 'cfgHeight', 'cfgCompactMode',
+  'cfgShellBgImageUrl', 'cfgShellBgDim',
   'cfgHomeClock', 'cfgHomeClock24', 'cfgHomeDate', 'cfgHomeGreeting',
-  'cfgHomeSearch', 'cfgHomeShortcuts', 'cfgHomeWallpaperUrl', 'cfgHomeWallpaperDim', 'cfgHomeWallpaperBlur',
+  'cfgHomeSearch', 'cfgHomeSearchPlaceholder', 'cfgHomeSearchEngBadge', 'cfgHomeSearchSubmit',
+  'cfgHomeShortcuts', 'cfgHomeWallpaperUrl', 'cfgHomeWallpaperDim', 'cfgHomeWallpaperBlur',
   'cfgTrackers', 'cfgYoutubeShield', 'cfgCookieBanners', 'cfgStripTracking',
   'cfgDebounce', 'cfgHttpsFirst', 'cfgFarbling', 'cfgForgetful', 'cfgProxyUrl', 'cfgAllowlist',
   'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
@@ -4362,15 +5126,36 @@ document.getElementById('btnHomeWallClear').addEventListener('click', () => {{
   document.getElementById('cfgHomeWallpaperUrl').value = '';
   saveCurrentSettings(null);
 }});
+document.getElementById('cfgHomeSearchPlaceholder').addEventListener('input', (e) => {{
+  const curHome = Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{
+    search_placeholder: (e.target.value || '').trim().slice(0, 64),
+  }});
+  renderHomePreview(curHome, STATE.theme || {{}});
+  clearTimeout(homeGreetTimer);
+  homeGreetTimer = setTimeout(() => saveCurrentSettings(null), 260);
+}});
+
 document.getElementById('btnHomeReset').addEventListener('click', () => {{
   document.getElementById('cfgHomeClock').checked = true;
   document.getElementById('cfgHomeClock24').checked = true;
   document.getElementById('cfgHomeDate').checked = true;
   document.getElementById('cfgHomeGreeting').value = '';
   document.getElementById('cfgHomeSearch').checked = true;
+  document.getElementById('cfgHomeSearchVariant').value = 'pill';
+  renderSearchVariantGrid();
+  renderDropdown('cfgHomeSearchSize', STATE.home_search_sizes || [], 'md');
+  renderDropdown('cfgHomeSearchRadius', STATE.home_search_radii || [], 'full');
+  document.getElementById('cfgHomeSearchPlaceholder').value = '';
+  document.getElementById('cfgHomeSearchEngBadge').checked = false;
+  document.getElementById('cfgHomeSearchSubmit').checked = true;
   document.getElementById('cfgHomeShortcuts').checked = true;
   renderDropdown('cfgHomeColumns', STATE.home_columns || [], '6');
   renderDropdown('cfgHomeStyle', STATE.home_shortcut_styles || [], 'tiles');
+  renderDropdown('cfgHomeWidgetCols', STATE.home_widget_columns || [], '2');
+  STATE.config = Object.assign({{}}, STATE.config || {{}}, {{
+    home: Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{ widgets: [] }}),
+  }});
+  renderHomeWidgetsManager();
   renderDropdown('cfgHomeAlign', STATE.home_alignments || [], 'center');
   document.getElementById('cfgHomeBackdrop').value = 'flat';
   bdCatFilter = 'All';
@@ -4393,6 +5178,52 @@ document.getElementById('cfgAccentHex').addEventListener('change', (e) => {{
     document.getElementById('cfgAccentColor').value = v;
     saveCurrentSettings({{ accent: v }});
   }}
+}});
+
+document.getElementById('cfgShellBgColor').addEventListener('input', (e) => {{
+  document.getElementById('cfgShellBgColorHex').value = e.target.value;
+  document.getElementById('cfgShellBgMode').value = 'color';
+  saveCurrentSettings(null);
+}});
+document.getElementById('cfgShellBgColorHex').addEventListener('change', (e) => {{
+  const v = e.target.value.trim();
+  if (/^#[0-9a-fA-F]{{6}}$/.test(v)) {{
+    document.getElementById('cfgShellBgColor').value = v;
+    document.getElementById('cfgShellBgMode').value = 'color';
+    saveCurrentSettings(null);
+  }}
+}});
+document.getElementById('cfgShellBgDim').addEventListener('input', (e) => {{
+  document.getElementById('shellBgDimVal').textContent = e.target.value + '%';
+  STATE.config = Object.assign({{}}, STATE.config || {{}}, {{
+    shell_bg: Object.assign(activeShellBgConfig(), {{ dim: Number(e.target.value) || 0 }}),
+  }});
+  renderLivePreview(STATE.theme || {{}});
+}});
+document.getElementById('btnShellBgUpload').addEventListener('click', () => {{
+  document.getElementById('shellBgImageFile').click();
+}});
+document.getElementById('shellBgImageFile').addEventListener('change', (e) => {{
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  if (file.size > 2500000) {{
+    setStamp('Image must be under 2.5 MB');
+    return;
+  }}
+  const reader = new FileReader();
+  reader.onload = () => {{
+    const url = String(reader.result || '');
+    if (url.startsWith('data:image/')) {{
+      document.getElementById('cfgShellBgImageUrl').value = url;
+      document.getElementById('cfgShellBgMode').value = 'image';
+      saveCurrentSettings(null);
+    }}
+  }};
+  reader.readAsDataURL(file);
+}});
+document.getElementById('btnShellBgClear').addEventListener('click', () => {{
+  document.getElementById('cfgShellBgImageUrl').value = '';
+  saveCurrentSettings(null);
 }});
 
 window.addEventListener('resize', () => closeAllDropdowns(null));
@@ -4475,6 +5306,39 @@ document.addEventListener('click', (e) => {{
     return;
   }}
 
+  const sbgModeBtn = e.target.closest('[data-sbg-mode]');
+  if (sbgModeBtn) {{
+    document.getElementById('cfgShellBgMode').value = sbgModeBtn.dataset.sbgMode || 'theme';
+    saveCurrentSettings(null);
+    return;
+  }}
+
+  const sbgColorBtn = e.target.closest('[data-sbg-color]');
+  if (sbgColorBtn) {{
+    const hex = sbgColorBtn.dataset.sbgColor || '#141417';
+    document.getElementById('cfgShellBgColor').value = hex;
+    document.getElementById('cfgShellBgColorHex').value = hex;
+    document.getElementById('cfgShellBgMode').value = 'color';
+    saveCurrentSettings(null);
+    return;
+  }}
+
+  const sbgGradBtn = e.target.closest('[data-sbg-grad]');
+  if (sbgGradBtn) {{
+    document.getElementById('cfgShellBgGrad').value = sbgGradBtn.dataset.sbgGrad || 'obsidian_glow';
+    document.getElementById('cfgShellBgMode').value = 'gradient';
+    saveCurrentSettings(null);
+    return;
+  }}
+
+  const sbgAnimBtn = e.target.closest('[data-sbg-anim]');
+  if (sbgAnimBtn) {{
+    document.getElementById('cfgShellBgAnim').value = sbgAnimBtn.dataset.sbgAnim || 'aurora_drift';
+    document.getElementById('cfgShellBgMode').value = 'animated';
+    saveCurrentSettings(null);
+    return;
+  }}
+
   const bdCatBtn = e.target.closest('[data-bd-cat]');
   if (bdCatBtn) {{
     bdCatFilter = bdCatBtn.dataset.bdCat || 'All';
@@ -4488,6 +5352,47 @@ document.addEventListener('click', (e) => {{
     document.getElementById('cfgHomeBackdrop').value = nextBd;
     renderBackdropGallery();
     saveCurrentSettings(null);
+    return;
+  }}
+
+  const sbVarBtn = e.target.closest('[data-home-sb-var]');
+  if (sbVarBtn) {{
+    document.getElementById('cfgHomeSearchVariant').value = sbVarBtn.dataset.homeSbVar || 'pill';
+    renderSearchVariantGrid();
+    saveCurrentSettings(null);
+    return;
+  }}
+
+  const wgToggleBtn = e.target.closest('[data-home-wg-toggle]');
+  if (wgToggleBtn) {{
+    const wid = wgToggleBtn.dataset.homeWgToggle;
+    const cur = activeHomeWidgetsList();
+    const idx = cur.indexOf(wid);
+    if (idx >= 0) cur.splice(idx, 1);
+    else cur.push(wid);
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{
+      home: Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{ widgets: cur }}),
+    }});
+    renderHomeWidgetsManager();
+    saveCurrentSettings(null);
+    return;
+  }}
+
+  const wgMoveBtn = e.target.closest('[data-home-wg-move]');
+  if (wgMoveBtn) {{
+    const wid = wgMoveBtn.dataset.homeWgMove;
+    const dir = Number(wgMoveBtn.dataset.dir) || 0;
+    const cur = activeHomeWidgetsList();
+    const idx = cur.indexOf(wid);
+    const dst = idx + dir;
+    if (idx >= 0 && dst >= 0 && dst < cur.length) {{
+      [cur[idx], cur[dst]] = [cur[dst], cur[idx]];
+      STATE.config = Object.assign({{}}, STATE.config || {{}}, {{
+        home: Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{ widgets: cur }}),
+      }});
+      renderHomeWidgetsManager();
+      saveCurrentSettings(null);
+    }}
     return;
   }}
 
@@ -4917,7 +5822,20 @@ mod tests {
         assert!(set_html.contains("cfgCustomRules"));
         assert!(set_html.contains("colorModeGrid"));
         assert!(set_html.contains("shellLayoutGrid"));
+        assert!(set_html.contains("shellBgModeGrid"));
+        assert!(set_html.contains("shellBgGradGrid"));
+        assert!(set_html.contains("shellBgAnimGrid"));
+        assert!(set_html.contains("obsidian_glow"));
+        assert!(set_html.contains("aurora_drift"));
         assert!(set_html.contains("bdGalleryGrid"));
+        assert!(set_html.contains("sbVariantGrid"));
+        assert!(set_html.contains("homeWidgetsGallery"));
+        assert!(set_html.contains("weather"));
+        assert!(set_html.contains("stocks"));
+        assert!(set_html.contains("solar_orbit"));
+        assert!(set_html.contains("analog_clock"));
+        assert!(set_html.contains("calendar_rings"));
+        assert!(set_html.contains("icon_only"));
         assert!(set_html.contains("cfgHomeWallpaperBlur"));
         assert!(set_html.contains("antigravity"));
         assert!(set_html.contains("hyperspeed"));

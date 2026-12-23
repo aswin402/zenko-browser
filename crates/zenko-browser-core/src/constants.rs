@@ -1007,8 +1007,8 @@ pub const ZBROWSER_HOME_BACKDROPS: &[HomeBackdropDescriptor] = &[
 pub const ZBROWSER_HOME_SHORTCUT_STYLES: &[HomeOptionDescriptor] = &[
     HomeOptionDescriptor {
         id: "tiles",
-        label: "Rounded Tiles",
-        hint: "Classic 64px elevated icon tiles with labels beneath",
+        label: "Tile Cards",
+        hint: "Classic 64px elevated icon cards with labels beneath",
     },
     HomeOptionDescriptor {
         id: "compact",
@@ -1016,10 +1016,371 @@ pub const ZBROWSER_HOME_SHORTCUT_STYLES: &[HomeOptionDescriptor] = &[
         hint: "Dense horizontal favicon + title pills",
     },
     HomeOptionDescriptor {
-        id: "minimal",
-        label: "Icon Only",
-        hint: "Pure icon tiles with hover tooltips and hidden labels",
+        id: "icon_only",
+        label: "Icon Only (No Card)",
+        hint: "Pure floating site icons with card background and labels removed",
     },
+    HomeOptionDescriptor {
+        id: "frameless",
+        label: "Frameless (No Card)",
+        hint: "Card-free floating icons with clean labels beneath",
+    },
+    HomeOptionDescriptor {
+        id: "minimal",
+        label: "Minimal Tiles",
+        hint: "Elevated icon tiles with labels hidden",
+    },
+];
+
+pub const ZBROWSER_HOME_SEARCH_VARIANTS: &[HomeOptionDescriptor] = &[
+    HomeOptionDescriptor {
+        id: "pill",
+        label: "Classic Pill",
+        hint: "Clean elevated capsule bar on flat surface with crisp hairline",
+    },
+    HomeOptionDescriptor {
+        id: "glass",
+        label: "Frosted Glass",
+        hint: "Translucent blurred glass capsule tuned for wallpapers & animated shaders",
+    },
+    HomeOptionDescriptor {
+        id: "command",
+        label: "Spotlight Box",
+        hint: "Structured squircle command bar with / shortcut keycap hint",
+    },
+    HomeOptionDescriptor {
+        id: "minimal",
+        label: "Underline Minimal",
+        hint: "Borderless editorial input with animated bottom hairline",
+    },
+    HomeOptionDescriptor {
+        id: "accent_ring",
+        label: "Accent Frame",
+        hint: "Sculpted bar with 10% theme accent border and matching submit trigger",
+    },
+    HomeOptionDescriptor {
+        id: "terminal",
+        label: "Mono Prompt",
+        hint: "Monospace developer prompt bar with > prefix and crisp geometry",
+    },
+    HomeOptionDescriptor {
+        id: "seek",
+        label: "Expandable Circle",
+        hint: "Compact floating search lens at rest that springs open into a full pill",
+    },
+    HomeOptionDescriptor {
+        id: "dual",
+        label: "Split Pill",
+        hint: "Input capsule paired with a detached circular accent launch button",
+    },
+];
+
+pub const ZBROWSER_HOME_SEARCH_SIZES: &[HomeOptionDescriptor] = &[
+    HomeOptionDescriptor {
+        id: "sm",
+        label: "Compact",
+        hint: "460px max width, 40px height",
+    },
+    HomeOptionDescriptor {
+        id: "md",
+        label: "Balanced",
+        hint: "564px max width, 46px height",
+    },
+    HomeOptionDescriptor {
+        id: "lg",
+        label: "Wide",
+        hint: "680px max width, 52px height",
+    },
+];
+
+pub const ZBROWSER_HOME_SEARCH_RADII: &[HomeOptionDescriptor] = &[
+    HomeOptionDescriptor {
+        id: "sharp",
+        label: "Sharp",
+        hint: "Crisp 6px architectural corners",
+    },
+    HomeOptionDescriptor {
+        id: "rounded",
+        label: "Rounded",
+        hint: "Balanced 14px soft squircle corners",
+    },
+    HomeOptionDescriptor {
+        id: "soft",
+        label: "Soft",
+        hint: "Generous 20px smooth corners",
+    },
+    HomeOptionDescriptor {
+        id: "full",
+        label: "Full Pill",
+        hint: "Complete stadium capsule radius",
+    },
+];
+
+/// Declarative `zenko://home` widget catalog entry (zero hardcoding).
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct HomeWidgetDescriptor {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub category: &'static str,
+    pub description: &'static str,
+}
+
+pub const ZBROWSER_HOME_WIDGETS: &[HomeWidgetDescriptor] = &[
+    HomeWidgetDescriptor {
+        id: "weather",
+        label: "Live Weather",
+        category: "Environment",
+        description: "Animated live sky scene (sun, clouds, rain, snow, stars), city search & 5-day forecast",
+    },
+    HomeWidgetDescriptor {
+        id: "stocks",
+        label: "Live Stocks",
+        category: "Markets",
+        description: "Animated intraday SVG sparklines, live % moves, hover scrub & editable ticker watchlist",
+    },
+    HomeWidgetDescriptor {
+        id: "crypto",
+        label: "Crypto Markets",
+        category: "Markets",
+        description: "Live BTC, ETH, SOL & custom coins with animated area sparklines and 24h pulses",
+    },
+    HomeWidgetDescriptor {
+        id: "air_quality",
+        label: "Air Quality & UV",
+        category: "Environment",
+        description: "Dual animated radial arc gauges for live US AQI, UV Index, PM2.5 & Ozone",
+    },
+    HomeWidgetDescriptor {
+        id: "currency",
+        label: "FX Currency Pulse",
+        category: "Markets",
+        description: "Live exchange rates with animated 7-day trend sparklines & quick conversion",
+    },
+    HomeWidgetDescriptor {
+        id: "solar_orbit",
+        label: "Solar & Lunar Orbit",
+        category: "Astronomy",
+        description: "Animated sun arc from sunrise to sunset paired with a live illuminated moon phase orb",
+    },
+    HomeWidgetDescriptor {
+        id: "analog_clock",
+        label: "Chronograph Dial",
+        category: "Time",
+        description: "60fps sweeping Swiss/Braun analog timepiece with selectable world timezone",
+    },
+    HomeWidgetDescriptor {
+        id: "calendar_rings",
+        label: "Calendar & Rings",
+        category: "Time",
+        description: "Minimal monthly calendar paired with animated Day, Month & Year progress rings",
+    },
+];
+
+/// Declarative Browser Shell background mode descriptor.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct ShellBgOptionDescriptor {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub hint: &'static str,
+}
+
+pub const ZBROWSER_SHELL_BG_MODES: &[ShellBgOptionDescriptor] = &[
+    ShellBgOptionDescriptor {
+        id: "theme",
+        label: "Follow Theme",
+        hint: "Matches your active 60/30/10 palette ground cleanly",
+    },
+    ShellBgOptionDescriptor {
+        id: "color",
+        label: "Solid Color",
+        hint: "Custom solid color across the sidebar, top bar, and window frame",
+    },
+    ShellBgOptionDescriptor {
+        id: "gradient",
+        label: "Gradient",
+        hint: "Curated dual-mode atmospheric gradients adapting to Dark & Light",
+    },
+    ShellBgOptionDescriptor {
+        id: "image",
+        label: "Image",
+        hint: "Custom wallpaper URL or local image behind the browser chrome",
+    },
+    ShellBgOptionDescriptor {
+        id: "animated",
+        label: "Animated",
+        hint: "Low-CPU live animated backgrounds rendered natively inside the shell",
+    },
+];
+
+/// Declarative dual-mode gradient preset for the browser shell chrome.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct ShellGradientPreset {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub angle_deg: u16,
+    pub start_dark: &'static str,
+    pub end_dark: &'static str,
+    pub start_light: &'static str,
+    pub end_light: &'static str,
+}
+
+pub const ZBROWSER_SHELL_BG_GRADIENTS: &[ShellGradientPreset] = &[
+    ShellGradientPreset {
+        id: "obsidian_glow",
+        label: "Obsidian Vermilion",
+        angle_deg: 160,
+        start_dark: "#1c100d",
+        end_dark: "#09090b",
+        start_light: "#faede8",
+        end_light: "#f6f5f2",
+    },
+    ShellGradientPreset {
+        id: "midnight_ocean",
+        label: "Midnight Ocean",
+        angle_deg: 155,
+        start_dark: "#0c1829",
+        end_dark: "#080b12",
+        start_light: "#e8f0fa",
+        end_light: "#f4f6fa",
+    },
+    ShellGradientPreset {
+        id: "forest_mist",
+        label: "Forest Mist",
+        angle_deg: 165,
+        start_dark: "#0c1c17",
+        end_dark: "#080d0b",
+        start_light: "#e6f4ee",
+        end_light: "#f3f7f5",
+    },
+    ShellGradientPreset {
+        id: "sunset_dusk",
+        label: "Sunset Dusk",
+        angle_deg: 150,
+        start_dark: "#21121c",
+        end_dark: "#0d0a12",
+        start_light: "#f8eaf0",
+        end_light: "#f7f3f0",
+    },
+    ShellGradientPreset {
+        id: "amber_forge",
+        label: "Amber Forge",
+        angle_deg: 160,
+        start_dark: "#1f170c",
+        end_dark: "#0b0a09",
+        start_light: "#f8f1e4",
+        end_light: "#f6f4ef",
+    },
+    ShellGradientPreset {
+        id: "violet_aurora",
+        label: "Violet Aurora",
+        angle_deg: 155,
+        start_dark: "#171126",
+        end_dark: "#090910",
+        start_light: "#efeafb",
+        end_light: "#f5f4f9",
+    },
+    ShellGradientPreset {
+        id: "arctic_slate",
+        label: "Arctic Slate",
+        angle_deg: 170,
+        start_dark: "#111921",
+        end_dark: "#090c10",
+        start_light: "#eaf1f5",
+        end_light: "#f4f6f8",
+    },
+    ShellGradientPreset {
+        id: "rose_velvet",
+        label: "Rose Velvet",
+        angle_deg: 155,
+        start_dark: "#210f16",
+        end_dark: "#0b090b",
+        start_light: "#fae9ef",
+        end_light: "#f8f4f6",
+    },
+];
+
+pub const ZBROWSER_SHELL_BG_ANIMATED: &[ShellBgOptionDescriptor] = &[
+    ShellBgOptionDescriptor {
+        id: "aurora_drift",
+        label: "Aurora Drift",
+        hint: "Soft translucent atmospheric bands gliding across the shell",
+    },
+    ShellBgOptionDescriptor {
+        id: "ember_pulse",
+        label: "Ember Pulse",
+        hint: "Warm breathing orbital glow harmonized with your active accent",
+    },
+    ShellBgOptionDescriptor {
+        id: "starfield",
+        label: "Starfield",
+        hint: "Calm twinkling constellation drifting vertically along the chrome",
+    },
+    ShellBgOptionDescriptor {
+        id: "wave_mesh",
+        label: "Wave Mesh",
+        hint: "Fluid undulating harmonic wave ribbons in theme strokes",
+    },
+    ShellBgOptionDescriptor {
+        id: "prism_sweep",
+        label: "Prism Sweep",
+        hint: "Slow architectural light beam gliding smoothly across the shell",
+    },
+    ShellBgOptionDescriptor {
+        id: "cyber_grid",
+        label: "Architect Scan",
+        hint: "Subtle precision grid with a gentle traveling accent scanline",
+    },
+];
+
+pub const ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME: &str = "shell_bg_image";
+pub const ZBROWSER_HOME_FEEDS_CACHE_FILENAME: &str = "browser_home_feeds_cache.json";
+pub const ZBROWSER_HOME_STOCKS_MAX: usize = 8;
+pub const ZBROWSER_HOME_CRYPTO_MAX: usize = 6;
+pub const ZBROWSER_HOME_FX_CURRENCIES: &[&str] = &[
+    "USD", "EUR", "GBP", "INR", "JPY", "CAD", "AUD", "CHF", "SGD", "KRW",
+];
+
+/// Curated default cryptocurrency catalog (CoinGecko ID, ticker symbol, display name).
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct HomeCryptoPreset {
+    pub id: &'static str,
+    pub symbol: &'static str,
+    pub label: &'static str,
+}
+
+pub const ZBROWSER_HOME_CRYPTO_PRESETS: &[HomeCryptoPreset] = &[
+    HomeCryptoPreset { id: "bitcoin", symbol: "BTC", label: "Bitcoin" },
+    HomeCryptoPreset { id: "ethereum", symbol: "ETH", label: "Ethereum" },
+    HomeCryptoPreset { id: "solana", symbol: "SOL", label: "Solana" },
+    HomeCryptoPreset { id: "ripple", symbol: "XRP", label: "XRP" },
+    HomeCryptoPreset { id: "cardano", symbol: "ADA", label: "Cardano" },
+    HomeCryptoPreset { id: "dogecoin", symbol: "DOGE", label: "Dogecoin" },
+    HomeCryptoPreset { id: "chainlink", symbol: "LINK", label: "Chainlink" },
+    HomeCryptoPreset { id: "sui", symbol: "SUI", label: "Sui" },
+];
+
+/// Curated IANA timezones selectable inside the `world_clock` widget.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct HomeWorldClockPreset {
+    pub label: &'static str,
+    pub tz: &'static str,
+}
+
+pub const ZBROWSER_HOME_WORLD_CLOCK_PRESETS: &[HomeWorldClockPreset] = &[
+    HomeWorldClockPreset { label: "UTC", tz: "UTC" },
+    HomeWorldClockPreset { label: "San Francisco", tz: "America/Los_Angeles" },
+    HomeWorldClockPreset { label: "New York", tz: "America/New_York" },
+    HomeWorldClockPreset { label: "Toronto", tz: "America/Toronto" },
+    HomeWorldClockPreset { label: "Sao Paulo", tz: "America/Sao_Paulo" },
+    HomeWorldClockPreset { label: "London", tz: "Europe/London" },
+    HomeWorldClockPreset { label: "Paris", tz: "Europe/Paris" },
+    HomeWorldClockPreset { label: "Berlin", tz: "Europe/Berlin" },
+    HomeWorldClockPreset { label: "Dubai", tz: "Asia/Dubai" },
+    HomeWorldClockPreset { label: "Mumbai", tz: "Asia/Kolkata" },
+    HomeWorldClockPreset { label: "Singapore", tz: "Asia/Singapore" },
+    HomeWorldClockPreset { label: "Seoul", tz: "Asia/Seoul" },
+    HomeWorldClockPreset { label: "Tokyo", tz: "Asia/Tokyo" },
+    HomeWorldClockPreset { label: "Sydney", tz: "Australia/Sydney" },
 ];
 
 pub const ZBROWSER_HOME_ALIGNMENTS: &[HomeOptionDescriptor] = &[
@@ -1036,8 +1397,14 @@ pub const ZBROWSER_HOME_ALIGNMENTS: &[HomeOptionDescriptor] = &[
 ];
 
 pub const ZBROWSER_HOME_SHORTCUT_COLUMNS: &[u8] = &[4, 5, 6, 8];
+pub const ZBROWSER_HOME_WIDGET_COLUMNS: &[u8] = &[1, 2, 3];
+pub const ZBROWSER_HOME_WIDGET_DATA_FILENAME: &str = "browser_home_widgets.json";
 pub const ZBROWSER_HOME_WALLPAPER_MAX_LEN: usize = 2_500_000;
 pub const ZBROWSER_HOME_GREETING_MAX_LEN: usize = 80;
+pub const ZBROWSER_HOME_PLACEHOLDER_MAX_LEN: usize = 64;
+pub const ZBROWSER_HOME_NOTES_MAX_LEN: usize = 16_000;
+pub const ZBROWSER_HOME_TODOS_MAX: usize = 64;
+pub const ZBROWSER_HOME_WORLD_CLOCKS_MAX: usize = 8;
 
 /// Declarative free search engine descriptor shared across Zenko Browser GUI address bar,
 /// WebUI Browser Settings, and CLI diagnostics (zero hardcoding).

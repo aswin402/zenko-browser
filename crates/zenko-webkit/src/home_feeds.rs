@@ -1,0 +1,647 @@
+//! Zero-API-key, privacy-first native HTTPS feed fetcher & local TTL cache for
+//! visual animated `zenko://home` widgets (Open-Meteo Weather & Air Quality, Yahoo Finance
+//! Stocks, CoinGecko Crypto, Frankfurter FX Currency) plus shell background image caching.
+//!
+//! Only fetches feeds for widgets the user has explicitly enabled, with strict HTTPS domain
+//! allowlisting, bounded timeouts, bounded response sizes, and owner-only `0600` disk caching.
+
+use base64::Engine;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+use zenko_browser_core::{
+    HomeWidgetsData, ZBROWSER_HOME_WALLPAPER_MAX_LEN, ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME,
+    load_home_feeds_cache, save_home_feeds_cache, write_owner_only_atomic,
+};
+
+const FEED_MAX_BYTES: &str = "393216";
+const FEED_TIMEOUT_SECS: &str = "8";
+const WEATHER_TTL_SECS: u64 = 900;
+const AQI_TTL_SECS: u64 = 1200;
+const STOCKS_TTL_SECS: u64 = 120;
+const CRYPTO_TTL_SECS: u64 = 120;
+const CURRENCY_TTL_SECS: u64 = 1800;
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn percent_encode_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 12);
+    for b in raw.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+fn curl_fetch_https_json(url: &str) -> Option<Value> {
+    if !url.starts_with("https://") {
+        return None;
+    }
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--max-time",
+            FEED_TIMEOUT_SECS,
+            "--max-filesize",
+            FEED_MAX_BYTES,
+            "-H",
+            "Accept: application/json",
+            "-A",
+            "ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)",
+            url,
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+    serde_json::from_slice::<Value>(&out.stdout).ok()
+}
+
+fn downsample_series(vals: &[f64], max_points: usize) -> Vec<f64> {
+    let finite: Vec<f64> = vals.iter().copied().filter(|v| v.is_finite()).collect();
+    if finite.len() <= max_points || max_points < 2 {
+        return finite;
+    }
+    let mut out = Vec::with_capacity(max_points);
+    let last = finite.len() - 1;
+    for i in 0..max_points {
+        let idx = (i * last) / (max_points - 1);
+        out.push((finite[idx] * 10000.0).round() / 10000.0);
+    }
+    out
+}
+
+/// Converts Unix days since 1970-01-01 into `(year, month, day)` using Howard Hinnant's
+/// deterministic civil-from-days algorithm (zero external date crates).
+fn civil_date_from_unix_secs(secs: u64) -> String {
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = match z >= 0 {
+        true => z / 146_097,
+        false => (z - 146_096) / 146_097,
+    };
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = match mp < 10 {
+        true => mp + 3,
+        false => mp - 9,
+    };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}")
+}
+
+fn fetch_weather_feed(lat: f64, lon: f64) -> Option<Value> {
+    let url = format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={lat:.4}&longitude={lon:.4}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max&timezone=auto&forecast_days=5"
+    );
+    let raw = curl_fetch_https_json(&url)?;
+    let cur = raw.get("current")?;
+    let temp_c = cur.get("temperature_2m").and_then(Value::as_f64)?;
+    let feels_c = cur
+        .get("apparent_temperature")
+        .and_then(Value::as_f64)
+        .unwrap_or(temp_c);
+    let humidity = cur
+        .get("relative_humidity_2m")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+        .round() as i64;
+    let wind_kmh = cur
+        .get("wind_speed_10m")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let code = cur.get("weather_code").and_then(Value::as_i64).unwrap_or(0);
+    let is_day = cur.get("is_day").and_then(Value::as_i64).unwrap_or(1) != 0;
+
+    let hourly_raw: Vec<f64> = raw
+        .pointer("/hourly/temperature_2m")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .take(24)
+                .filter_map(Value::as_f64)
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let hourly = downsample_series(&hourly_raw, 12);
+
+    let times = raw
+        .pointer("/daily/time")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let codes = raw
+        .pointer("/daily/weather_code")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mins = raw
+        .pointer("/daily/temperature_2m_min")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let maxs = raw
+        .pointer("/daily/temperature_2m_max")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let sunrises = raw
+        .pointer("/daily/sunrise")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let sunsets = raw
+        .pointer("/daily/sunset")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let uvs = raw
+        .pointer("/daily/uv_index_max")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let mut daily = Vec::with_capacity(5);
+    for i in 0..times.len().min(5) {
+        daily.push(json!({
+            "date": times.get(i).and_then(Value::as_str).unwrap_or(""),
+            "code": codes.get(i).and_then(Value::as_i64).unwrap_or(0),
+            "min_c": mins.get(i).and_then(Value::as_f64).unwrap_or(temp_c),
+            "max_c": maxs.get(i).and_then(Value::as_f64).unwrap_or(temp_c),
+        }));
+    }
+
+    let sunrise = sunrises
+        .first()
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let sunset = sunsets
+        .first()
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let uv_max = uvs.first().and_then(Value::as_f64).unwrap_or(0.0);
+    let tz = raw
+        .get("timezone")
+        .and_then(Value::as_str)
+        .unwrap_or("UTC")
+        .to_string();
+
+    Some(json!({
+        "temp_c": (temp_c * 10.0).round() / 10.0,
+        "feels_c": (feels_c * 10.0).round() / 10.0,
+        "humidity": humidity,
+        "wind_kmh": (wind_kmh * 10.0).round() / 10.0,
+        "code": code,
+        "is_day": is_day,
+        "sunrise": sunrise,
+        "sunset": sunset,
+        "uv_max": (uv_max * 10.0).round() / 10.0,
+        "timezone": tz,
+        "hourly": hourly,
+        "daily": daily,
+    }))
+}
+
+fn fetch_air_quality_feed(lat: f64, lon: f64) -> Option<Value> {
+    let url = format!(
+        "https://air-quality-api.open-meteo.com/v1/air-quality?latitude={lat:.4}&longitude={lon:.4}&current=us_aqi,pm2_5,pm10,ozone,uv_index&timezone=auto"
+    );
+    let raw = curl_fetch_https_json(&url)?;
+    let cur = raw.get("current")?;
+    Some(json!({
+        "us_aqi": cur.get("us_aqi").and_then(Value::as_f64).unwrap_or(0.0).round() as i64,
+        "pm2_5": cur.get("pm2_5").and_then(Value::as_f64).unwrap_or(0.0),
+        "pm10": cur.get("pm10").and_then(Value::as_f64).unwrap_or(0.0),
+        "ozone": cur.get("ozone").and_then(Value::as_f64).unwrap_or(0.0),
+        "uv_index": cur.get("uv_index").and_then(Value::as_f64).unwrap_or(0.0),
+    }))
+}
+
+/// Resolves city names via Open-Meteo's free zero-key Geocoding API.
+pub fn geocode_weather_city(query: &str) -> Vec<Value> {
+    let trimmed = query.trim();
+    if trimmed.len() < 2 || trimmed.len() > 64 {
+        return Vec::new();
+    }
+    let url = format!(
+        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=5&language=en&format=json",
+        percent_encode_component(trimmed)
+    );
+    let Some(raw) = curl_fetch_https_json(&url) else {
+        return Vec::new();
+    };
+    raw.get("results")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let name = item.get("name")?.as_str()?;
+                    let lat = item.get("latitude")?.as_f64()?;
+                    let lon = item.get("longitude")?.as_f64()?;
+                    let country = item.get("country").and_then(Value::as_str).unwrap_or("");
+                    let admin1 = item.get("admin1").and_then(Value::as_str).unwrap_or("");
+                    Some(json!({
+                        "name": name,
+                        "admin1": admin1,
+                        "country": country,
+                        "lat": lat,
+                        "lon": lon,
+                    }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn fetch_single_stock(symbol: &str) -> Option<Value> {
+    let enc = percent_encode_component(symbol);
+    let url = format!(
+        "https://query1.finance.yahoo.com/v8/finance/chart/{enc}?range=1d&interval=15m"
+    );
+    let raw = curl_fetch_https_json(&url)?;
+    let res = raw.pointer("/chart/result/0")?;
+    let meta = res.get("meta")?;
+    let price = meta.get("regularMarketPrice").and_then(Value::as_f64)?;
+    let prev = meta
+        .get("chartPreviousClose")
+        .or_else(|| meta.get("previousClose"))
+        .and_then(Value::as_f64)
+        .unwrap_or(price);
+    let change_pct = match prev > 0.0 {
+        true => ((price - prev) / prev) * 100.0,
+        false => 0.0,
+    };
+    let closes: Vec<f64> = res
+        .pointer("/indicators/quote/0/close")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(Value::as_f64).collect())
+        .unwrap_or_default();
+    let mut spark = downsample_series(&closes, 22);
+    if spark.len() < 2 {
+        spark = vec![prev, price];
+    }
+    Some(json!({
+        "symbol": symbol,
+        "name": meta.get("shortName").or_else(|| meta.get("longName")).and_then(Value::as_str).unwrap_or(symbol),
+        "price": (price * 100.0).round() / 100.0,
+        "change_pct": (change_pct * 100.0).round() / 100.0,
+        "currency": meta.get("currency").and_then(Value::as_str).unwrap_or("USD"),
+        "spark": spark,
+    }))
+}
+
+fn fetch_stocks_feed(symbols: &[String]) -> Option<Value> {
+    let mut items = Vec::with_capacity(symbols.len());
+    for sym in symbols {
+        if let Some(q) = fetch_single_stock(sym) {
+            items.push(q);
+        }
+    }
+    if items.is_empty() {
+        return None;
+    }
+    Some(json!({ "items": items }))
+}
+
+fn fetch_crypto_feed(ids: &[String]) -> Option<Value> {
+    let joined = ids
+        .iter()
+        .map(|s| percent_encode_component(s))
+        .collect::<Vec<_>>()
+        .join(",");
+    let url = format!(
+        "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids={joined}&order=market_cap_desc&sparkline=true&price_change_percentage=24h"
+    );
+    let raw = curl_fetch_https_json(&url)?;
+    let arr = raw.as_array()?;
+    let mut items = Vec::with_capacity(arr.len());
+    for c in arr {
+        let Some(id) = c.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(price) = c.get("current_price").and_then(Value::as_f64) else {
+            continue;
+        };
+        let change_24h = c
+            .get("price_change_percentage_24h")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        let spark_raw: Vec<f64> = c
+            .pointer("/sparkline_in_7d/price")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        let spark = downsample_series(&spark_raw, 24);
+        items.push(json!({
+            "id": id,
+            "symbol": c.get("symbol").and_then(Value::as_str).unwrap_or(id).to_ascii_uppercase(),
+            "name": c.get("name").and_then(Value::as_str).unwrap_or(id),
+            "price": price,
+            "change_24h": (change_24h * 100.0).round() / 100.0,
+            "spark": spark,
+        }));
+    }
+    if items.is_empty() {
+        return None;
+    }
+    Some(json!({ "items": items }))
+}
+
+fn fetch_currency_feed(base: &str, targets: &[String]) -> Option<Value> {
+    let now = now_unix_secs();
+    let start_date = civil_date_from_unix_secs(now.saturating_sub(10 * 86_400));
+    let to_csv = targets.join(",");
+    let url = format!(
+        "https://api.frankfurter.app/{start_date}..?from={}&to={}",
+        percent_encode_component(base),
+        percent_encode_component(&to_csv),
+    );
+    let raw = curl_fetch_https_json(&url)?;
+    let rates_obj = raw.get("rates").and_then(Value::as_object)?;
+    let mut dates: Vec<&String> = rates_obj.keys().collect();
+    dates.sort();
+    let latest_date = dates.last().map(|s| s.as_str()).unwrap_or("");
+    let mut out_rates = Vec::with_capacity(targets.len());
+    for code in targets {
+        let mut series = Vec::with_capacity(dates.len());
+        for d in &dates {
+            if let Some(v) = rates_obj
+                .get(*d)
+                .and_then(|day| day.get(code))
+                .and_then(Value::as_f64)
+            {
+                series.push(v);
+            }
+        }
+        let Some(&latest) = series.last() else {
+            continue;
+        };
+        let first = series.first().copied().unwrap_or(latest);
+        let pct = match first > 0.0 {
+            true => ((latest - first) / first) * 100.0,
+            false => 0.0,
+        };
+        out_rates.push(json!({
+            "code": code,
+            "rate": latest,
+            "change_pct": (pct * 100.0).round() / 100.0,
+            "spark": downsample_series(&series, 10),
+        }));
+    }
+    if out_rates.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "base": base,
+        "updated": latest_date,
+        "rates": out_rates,
+    }))
+}
+
+fn is_cache_fresh(cache: &Value, key: &str, expected_sig: &str, ttl_secs: u64, force: bool) -> bool {
+    if force {
+        return false;
+    }
+    let Some(entry) = cache.get(key) else {
+        return false;
+    };
+    let sig_ok = entry
+        .get("sig")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s == expected_sig);
+    let fetched_at = entry.get("ts").and_then(Value::as_u64).unwrap_or(0);
+    sig_ok && now_unix_secs().saturating_sub(fetched_at) < ttl_secs
+}
+
+/// Fetches only the live feeds required by `enabled_widgets`, honoring local TTL caching and
+/// persisting any freshly retrieved entries atomically into `browser_home_feeds_cache.json`.
+pub fn fetch_enabled_home_feeds(
+    data_dir: &Path,
+    enabled_widgets: &[String],
+    prefs: &HomeWidgetsData,
+    force: bool,
+) -> Value {
+    let clean = prefs.sanitized();
+    let mut cache = load_home_feeds_cache(data_dir);
+    let now = now_unix_secs();
+    let mut dirty = false;
+
+    let want_weather = enabled_widgets
+        .iter()
+        .any(|w| matches!(w.as_str(), "weather" | "solar_orbit"));
+    let want_aqi = enabled_widgets.iter().any(|w| w == "air_quality");
+    let want_stocks = enabled_widgets.iter().any(|w| w == "stocks");
+    let want_crypto = enabled_widgets.iter().any(|w| w == "crypto");
+    let want_fx = enabled_widgets.iter().any(|w| w == "currency");
+
+    let geo_sig = format!("{:.3},{:.3}", clean.weather_lat, clean.weather_lon);
+    if want_weather && !is_cache_fresh(&cache, "weather", &geo_sig, WEATHER_TTL_SECS, force)
+        && let Some(data) = fetch_weather_feed(clean.weather_lat, clean.weather_lon)
+        && let Some(obj) = cache.as_object_mut()
+    {
+        obj.insert("weather".into(), json!({ "ts": now, "sig": geo_sig, "data": data }));
+        dirty = true;
+    }
+
+    if want_aqi && !is_cache_fresh(&cache, "air_quality", &geo_sig, AQI_TTL_SECS, force)
+        && let Some(data) = fetch_air_quality_feed(clean.weather_lat, clean.weather_lon)
+        && let Some(obj) = cache.as_object_mut()
+    {
+        obj.insert("air_quality".into(), json!({ "ts": now, "sig": geo_sig, "data": data }));
+        dirty = true;
+    }
+
+    let stock_sig = clean.stock_symbols.join(",");
+    if want_stocks && !is_cache_fresh(&cache, "stocks", &stock_sig, STOCKS_TTL_SECS, force)
+        && let Some(data) = fetch_stocks_feed(&clean.stock_symbols)
+        && let Some(obj) = cache.as_object_mut()
+    {
+        obj.insert("stocks".into(), json!({ "ts": now, "sig": stock_sig, "data": data }));
+        dirty = true;
+    }
+
+    let crypto_sig = clean.crypto_ids.join(",");
+    if want_crypto && !is_cache_fresh(&cache, "crypto", &crypto_sig, CRYPTO_TTL_SECS, force)
+        && let Some(data) = fetch_crypto_feed(&clean.crypto_ids)
+        && let Some(obj) = cache.as_object_mut()
+    {
+        obj.insert("crypto".into(), json!({ "ts": now, "sig": crypto_sig, "data": data }));
+        dirty = true;
+    }
+
+    let fx_sig = format!("{}:{}", clean.fx_base, clean.fx_targets.join(","));
+    if want_fx && !is_cache_fresh(&cache, "currency", &fx_sig, CURRENCY_TTL_SECS, force)
+        && let Some(data) = fetch_currency_feed(&clean.fx_base, &clean.fx_targets)
+        && let Some(obj) = cache.as_object_mut()
+    {
+        obj.insert("currency".into(), json!({ "ts": now, "sig": fx_sig, "data": data }));
+        dirty = true;
+    }
+
+    if dirty {
+        let _ = save_home_feeds_cache(data_dir, &cache);
+    }
+    cache
+}
+
+fn fnv1a64_hex(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn is_safe_remote_image_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .split('@')
+        .next_back()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".local")
+        || host.starts_with("127.")
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || host.starts_with("169.254.")
+        || host.starts_with('[')
+    {
+        return false;
+    }
+    true
+}
+
+/// Decodes a `data:image/...;base64,...` shell wallpaper immediately into `<data_dir>/shell_bg_image.<hash>.<ext>`
+/// so GTK3 CSS `url("file://...")` can display uploaded shell wallpapers cleanly.
+pub fn materialize_shell_bg_data_url(data_dir: &Path, raw_url: &str) -> Option<PathBuf> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() || trimmed.len() > ZBROWSER_HOME_WALLPAPER_MAX_LEN {
+        return None;
+    }
+    let (ext, b64) = if let Some(rest) = trimmed.strip_prefix("data:image/png;base64,") {
+        ("png", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("data:image/jpeg;base64,") {
+        ("jpg", rest)
+    } else if let Some(rest) = trimmed.strip_prefix("data:image/webp;base64,") {
+        ("webp", rest)
+    } else {
+        return None;
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()?;
+    if bytes.is_empty() || bytes.len() > ZBROWSER_HOME_WALLPAPER_MAX_LEN {
+        return None;
+    }
+    let tag = fnv1a64_hex(&bytes);
+    let path = data_dir.join(format!("{ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME}_{tag}.{ext}"));
+    if !path.exists() {
+        let _ = std::fs::create_dir_all(data_dir);
+        write_owner_only_atomic(&path, &bytes).ok()?;
+    }
+    Some(path)
+}
+
+/// Returns a cached local image path for a remote shell background URL if already downloaded,
+/// or downloads it synchronously (intended for background threads).
+pub fn fetch_and_cache_shell_bg_remote(data_dir: &Path, raw_url: &str) -> Option<PathBuf> {
+    if !is_safe_remote_image_url(raw_url) {
+        return None;
+    }
+    let tag = fnv1a64_hex(raw_url.trim().as_bytes());
+    let path = data_dir.join(format!("{ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME}_{tag}.img"));
+    if path.exists() {
+        return Some(path);
+    }
+    let cap = ZBROWSER_HOME_WALLPAPER_MAX_LEN.to_string();
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https,http",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            &cap,
+            "-A",
+            "ZenkoBrowser/1.0",
+            raw_url.trim(),
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() || out.stdout.is_empty() || out.stdout.len() > ZBROWSER_HOME_WALLPAPER_MAX_LEN {
+        return None;
+    }
+    let _ = std::fs::create_dir_all(data_dir);
+    write_owner_only_atomic(&path, &out.stdout).ok()?;
+    Some(path)
+}
+
+/// Returns the already-cached local path for a remote shell background URL without blocking.
+pub fn cached_shell_bg_remote_path(data_dir: &Path, raw_url: &str) -> Option<PathBuf> {
+    if !is_safe_remote_image_url(raw_url) {
+        return None;
+    }
+    let tag = fnv1a64_hex(raw_url.trim().as_bytes());
+    let path = data_dir.join(format!("{ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME}_{tag}.img"));
+    path.exists().then_some(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil_date_downsample_and_shell_bg_data_url_work() {
+        assert_eq!(civil_date_from_unix_secs(0), "1970-01-01");
+        assert_eq!(civil_date_from_unix_secs(1_735_689_600), "2025-01-01");
+
+        let ds = downsample_series(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], 3);
+        assert_eq!(ds, vec![1.0, 3.0, 6.0]);
+
+        assert!(is_safe_remote_image_url("https://images.unsplash.com/photo.jpg"));
+        assert!(!is_safe_remote_image_url("http://127.0.0.1/secret.png"));
+        assert!(!is_safe_remote_image_url("http://169.254.169.254/latest"));
+        assert!(!is_safe_remote_image_url("file:///etc/passwd"));
+
+        let dir = std::env::temp_dir().join(format!("zenko_shell_bg_{}", zenko_browser_core::new_id()));
+        let b64 = base64::engine::general_purpose::STANDARD.encode([137u8, 80, 78, 71, 13, 10, 26, 10]);
+        let path = materialize_shell_bg_data_url(&dir, &format!("data:image/png;base64,{b64}"))
+            .expect("materialize png");
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

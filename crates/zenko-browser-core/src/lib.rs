@@ -8,6 +8,7 @@ pub mod config;
 pub mod constants;
 pub mod error;
 pub mod history;
+pub mod home_widgets;
 pub mod privacy;
 pub mod redact;
 pub mod registry;
@@ -27,6 +28,7 @@ pub use history::{
     current_utc_rfc3339, format_unix_secs_rfc3339, record_history_visit_with_timestamp,
     sanitize_history_url,
 };
+pub use home_widgets::*;
 pub use privacy::*;
 pub use redact::{sanitize_untrusted_markup, scrub_json, scrub_secrets};
 pub use registry::*;

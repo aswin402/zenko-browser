@@ -8,6 +8,7 @@
 
 #![cfg(any(target_os = "macos", target_os = "windows"))]
 
+use crate::home_feeds::{fetch_enabled_home_feeds, geocode_weather_city};
 use crate::ipc::{
     broadcast_event, cleanup_bound_socket, send_rpc_response, set_stdout_rpc_enabled,
     start_ipc_socket_server,
@@ -30,8 +31,9 @@ use wry::{
 };
 use zenko_browser_core::{
     AdblockEngine, AdblockLevel, AdblockStats, BrowserConfig, BrowserThemeColors, BrowserVault,
-    HomePageConfig, NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings,
-    WorkspaceStore, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
+    HomePageConfig, HomeWidgetsData, NavigationPrivacyOptions, SavedLoginMeta,
+    ShellBackgroundConfig, StandaloneBrowserSettings, WorkspaceStore,
+    ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
     ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_PAGE_URI,
     ZBROWSER_PALETTE_FLOAT_WIDTH_PX, ZBROWSER_PALETTE_PAGE_URI, ZBROWSER_READER_PAGE_URI,
     ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SIDEBAR_PAGE_URI,
@@ -41,9 +43,11 @@ use zenko_browser_core::{
     current_native_backend_id, delete_bookmark, delete_bookmark_category, delete_custom_bang,
     delete_pinned_shortcut, extract_url_host, find_font_preset, generate_session_farble_seed,
     generate_strong_password, load_bookmark_categories, load_bookmarks_store, load_custom_bangs,
-    load_pinned_shortcuts, load_workspace_store, normalize_human_url_input_with_bangs,
+    load_home_widgets_data, load_pinned_shortcuts, load_workspace_store,
+    normalize_human_url_input_with_bangs,
     parse_hex_rgb, record_history_visit, rename_bookmark_category, sample_system_health,
-    sanitize_navigation_url, save_standalone_browser_settings, step_zoom_level,
+    sanitize_navigation_url, save_home_widgets_data, save_standalone_browser_settings,
+    step_zoom_level,
     strip_tracking_params, update_bookmark, upsert_custom_bang, upsert_pinned_shortcut,
     validate_proxy_url, write_owner_only_atomic,
 };
@@ -101,6 +105,7 @@ pub struct CrossLaunchConfig {
     pub theme_preset: String,
     pub color_mode: String,
     pub shell_layout: String,
+    pub shell_bg: ShellBackgroundConfig,
     pub home_config: HomePageConfig,
     pub theme: BrowserThemeColors,
 }
@@ -122,6 +127,8 @@ enum CrossEvent {
     },
     OpenUrlInNewTab(String),
     DownloadStarted,
+    HomeFeedsReady(Value),
+    GeoCitiesReady(Vec<Value>),
 }
 
 struct SharedRenderState {
@@ -474,6 +481,7 @@ impl CrossApp {
             "devtools_open": self.devtools_open,
             "sidebar_pinned": self.sidebar_pinned,
             "shell_layout": self.cfg.shell_layout,
+            "shell_bg": self.cfg.shell_bg,
             "human_takeover": self.human_takeover,
             "zoom_pct": zoom_pct,
             "downloads_count": self.downloads_count,
@@ -492,6 +500,28 @@ impl CrossApp {
         let _ = self.sidebar_view.evaluate_script(&format!(
             "if (window.__zenkoSidebarSync) window.__zenkoSidebarSync({safe});"
         ));
+    }
+
+    fn trigger_home_feeds_fetch(&self, force: bool) {
+        let needs_network = self.cfg.home_config.widgets.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "weather" | "solar_orbit" | "air_quality" | "stocks" | "crypto" | "currency"
+            )
+        });
+        if !needs_network {
+            return;
+        }
+        let data_dir = self.cfg.data_dir.clone();
+        let enabled = self.cfg.home_config.widgets.clone();
+        let prefs = load_home_widgets_data(&self.cfg.data_dir);
+        let proxy = self.proxy.clone();
+        let _ = std::thread::Builder::new()
+            .name("zenko-home-feeds".into())
+            .spawn(move || {
+                let feeds = fetch_enabled_home_feeds(&data_dir, &enabled, &prefs, force);
+                let _ = proxy.send_event(CrossEvent::HomeFeedsReady(feeds));
+            });
     }
 
     fn spawn_tab_webview(&mut self, tab_id: &str, logical_url: &str) -> Result<WebView, String> {
@@ -1140,6 +1170,104 @@ impl CrossApp {
                     let _ = delete_pinned_shortcut(&self.cfg.data_dir, id);
                 }
             }
+            "home_update" => {
+                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                let mut zcfg = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                let bcfg = &mut zcfg.browser;
+                let mut eng_changed = false;
+                if let Some(s) = payload.get("search_engine").and_then(Value::as_str)
+                    && !s.trim().is_empty()
+                {
+                    let norm = s.trim().to_ascii_lowercase();
+                    bcfg.search_engine = norm.clone();
+                    if self.cfg.search_engine != norm {
+                        self.cfg.search_engine = norm;
+                        eng_changed = true;
+                    }
+                }
+                if let Some(home_val) = payload.get("home")
+                    && let Ok(h) = serde_json::from_value::<HomePageConfig>(home_val.clone())
+                {
+                    let clean = h.sanitized();
+                    bcfg.home = clean.clone();
+                    self.cfg.home_config = clean;
+                }
+                let _ = save_standalone_browser_settings(&cfg_path, bcfg, &self.cfg.theme);
+                self.sync_shared_render_state(Some(bcfg));
+                self.sync_open_home_tabs();
+                if eng_changed {
+                    let safe_eng = safe_json_for_script(&json!(&self.cfg.search_engine));
+                    for tab in &self.tabs {
+                        if tab.url.starts_with(ZBROWSER_START_PAGE_URI)
+                            && let Some(ref v) = tab.view
+                        {
+                            let _ = v.evaluate_script(&format!(
+                                "if (window.__zenkoSyncSearchEngine) window.__zenkoSyncSearchEngine({safe_eng});"
+                            ));
+                        }
+                    }
+                }
+                let sync_payload = build_settings_state_payload_with_shield(
+                    &self.cfg.data_dir,
+                    &self.cfg.profile_dir,
+                    bcfg,
+                    &self.cfg.theme,
+                    None,
+                    0,
+                    None,
+                );
+                let safe = safe_json_for_script(&sync_payload);
+                for tab in &self.tabs {
+                    if tab.url.starts_with(ZBROWSER_SETTINGS_PAGE_URI)
+                        && let Some(ref v) = tab.view
+                    {
+                        let _ = v.evaluate_script(&format!(
+                            "if (window.__zenkoSyncState) window.__zenkoSyncState({safe});"
+                        ));
+                    }
+                }
+            }
+            "home_widgets_data_save" => {
+                if let Some(data_val) = payload.get("data")
+                    && let Ok(parsed) = serde_json::from_value::<HomeWidgetsData>(data_val.clone())
+                    && let Ok(saved) = save_home_widgets_data(&self.cfg.data_dir, &parsed)
+                {
+                    let safe = safe_json_for_script(&json!(&saved));
+                    for tab in &self.tabs {
+                        if tab.url.starts_with(ZBROWSER_START_PAGE_URI)
+                            && let Some(ref v) = tab.view
+                        {
+                            let _ = v.evaluate_script(&format!(
+                                "if (window.__zenkoSyncWidgetData) window.__zenkoSyncWidgetData({safe});"
+                            ));
+                        }
+                    }
+                    if payload.get("refetch").and_then(Value::as_bool) == Some(true) {
+                        self.trigger_home_feeds_fetch(true);
+                    }
+                }
+            }
+            "home_feeds_fetch" => {
+                let force = payload.get("force").and_then(Value::as_bool).unwrap_or(false);
+                self.trigger_home_feeds_fetch(force);
+            }
+            "home_weather_geocode" => {
+                let query = payload
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if query.len() >= 2 {
+                    let proxy = self.proxy.clone();
+                    let _ = std::thread::Builder::new()
+                        .name("zenko-geo".into())
+                        .spawn(move || {
+                            let results = geocode_weather_city(&query);
+                            let _ = proxy.send_event(CrossEvent::GeoCitiesReady(results));
+                        });
+                }
+            }
             "settings_save" => {
                 let patch = payload.get("patch").unwrap_or(payload);
                 let cfg_path = StandaloneBrowserSettings::default_config_path();
@@ -1169,6 +1297,13 @@ impl CrossApp {
                     bcfg.shell_layout = s.to_string();
                     self.cfg.shell_layout = s.to_string();
                     self.layout_all();
+                }
+                if let Some(sbg_val) = patch.get("shell_bg")
+                    && let Ok(sbg) = serde_json::from_value::<ShellBackgroundConfig>(sbg_val.clone())
+                {
+                    let clean = sbg.sanitized();
+                    bcfg.shell_bg = clean.clone();
+                    self.cfg.shell_bg = clean;
                 }
                 if let Some(home_val) = patch.get("home")
                     && let Ok(h) = serde_json::from_value::<HomePageConfig>(home_val.clone())
@@ -1210,6 +1345,7 @@ impl CrossApp {
                 self.sync_shared_render_state(Some(bcfg));
                 self.apply_live_appearance();
                 self.sync_open_home_tabs();
+                self.trigger_home_feeds_fetch(false);
                 self.sync_sidebar_ui();
                 let sync_payload = build_settings_state_payload_with_shield(
                     &self.cfg.data_dir,
@@ -1707,6 +1843,30 @@ pub fn run_cross_browser(cfg: CrossLaunchConfig) -> Result<(), String> {
                 CrossEvent::DownloadStarted => {
                     app.downloads_count += 1;
                     app.sync_sidebar_ui();
+                }
+                CrossEvent::HomeFeedsReady(feeds) => {
+                    let safe = safe_json_for_script(&feeds);
+                    for tab in &app.tabs {
+                        if tab.url.starts_with(ZBROWSER_START_PAGE_URI)
+                            && let Some(ref v) = tab.view
+                        {
+                            let _ = v.evaluate_script(&format!(
+                                "if (window.__zenkoSyncHomeFeeds) window.__zenkoSyncHomeFeeds({safe});"
+                            ));
+                        }
+                    }
+                }
+                CrossEvent::GeoCitiesReady(cities) => {
+                    let safe = safe_json_for_script(&json!(cities));
+                    for tab in &app.tabs {
+                        if tab.url.starts_with(ZBROWSER_START_PAGE_URI)
+                            && let Some(ref v) = tab.view
+                        {
+                            let _ = v.evaluate_script(&format!(
+                                "if (window.__zenkoSyncGeoCities) window.__zenkoSyncGeoCities({safe});"
+                            ));
+                        }
+                    }
                 }
                 CrossEvent::WebMessage { origin, body } => {
                     if let Ok(env) = serde_json::from_str::<Value>(&body) {

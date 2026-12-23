@@ -17,9 +17,10 @@ use crate::chrome::{
     ChromeExtraCallbacks, ChromeHandles, SidebarBookmarksCallbacks, SidebarTabCallbacks,
     SidebarTabRenderItem, apply_chrome_icons, apply_devtools_stage_frame,
     apply_gtk_prefer_dark_theme, apply_shell_layout_chrome,
-    apply_sidebar_stage_frame, apply_theme_css_with_font, apply_viewport_stage_geometry,
+    apply_sidebar_stage_frame, apply_theme_css_with_shell, apply_viewport_stage_geometry,
     attach_minimal_chrome,
-    build_webkit_scrollbar_user_css, compute_devtools_pane_size, ease_in_out_cubic, ease_out_cubic,
+    build_webkit_scrollbar_user_css, compute_devtools_pane_size, draw_shell_animated_bg_cairo,
+    ease_in_out_cubic, ease_out_cubic,
     focus_url_bar, hide_find_bar, hide_glance_bar, hide_palette_bar, hide_shield_bar,
     hide_sidebar_bm_folder_bar, hide_vault_prompt, is_find_bar_visible, is_glance_bar_visible,
     is_palette_bar_visible, is_shield_bar_visible, is_sidebar_bm_folder_bar_visible,
@@ -70,6 +71,10 @@ use crate::ffi::{
     WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
     WEBKIT_USER_STYLE_LEVEL_USER, WEBKIT_WEBSITE_DATA_MEMORY_CACHE, WebKitApi,
 };
+use crate::home_feeds::{
+    cached_shell_bg_remote_path, fetch_and_cache_shell_bg_remote, fetch_enabled_home_feeds,
+    geocode_weather_city, materialize_shell_bg_data_url,
+};
 use crate::icons::{ChromeIcon, IconPackStyle, icon_inner_svg};
 use crate::input::{
     apply_webkit_focus_state, synthesize_gdk_click, synthesize_gdk_drag, synthesize_gdk_key,
@@ -101,7 +106,8 @@ use zenko_browser_core::{
     AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY,
     BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserThemeColors, BrowserVault,
     ColorBreakdown, CustomBang, DownloadRisk, EffectiveMemoryBudget, HomePageConfig,
-    NavigationPrivacyOptions, NetworkProxySpec, RgbColor, SavedLoginMeta, StandaloneBrowserSettings, VaultCredentialPolicy,
+    HomeWidgetsData, NavigationPrivacyOptions, NetworkProxySpec, RgbColor, SavedLoginMeta,
+    ShellBackgroundConfig, StandaloneBrowserSettings, VaultCredentialPolicy,
     WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS,
     WEB_STUDIO_TECH_PROBE_JS, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID,
     ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
@@ -141,12 +147,13 @@ use zenko_browser_core::{
     detect_tech_stack, extract_url_host, find_container_preset, find_memory_saver_preset,
     generate_default_strong_password, generate_session_farble_seed, is_credential_origin_match,
     is_domain_in_list, is_local_or_private_host, load_bookmark_categories, load_bookmarks_store,
-    load_custom_bangs, load_pinned_shortcuts, load_vault_credential_policy, load_zoom_memory,
+    load_custom_bangs, load_home_widgets_data, load_pinned_shortcuts, load_vault_credential_policy,
+    load_zoom_memory,
     parse_hex_rgb, parse_network_proxy_spec, record_history_visit_with_timestamp,
     remove_vault_credential_policy, rename_bookmark_category, sample_system_health,
     sanitize_asset_filename, sanitize_bulk_folder_name, sanitize_credential_meta_url,
     sanitize_navigation_url,
-    save_custom_adblock_rules, save_standalone_browser_settings, save_vault_credential_policy,
+    save_custom_adblock_rules, save_home_widgets_data, save_standalone_browser_settings, save_vault_credential_policy,
     save_zoom_memory, step_zoom_level, strip_tracking_params, update_bookmark_item,
     upsert_bookmark_item, upsert_custom_bang, upsert_pinned_shortcut, write_owner_only_atomic,
 };
@@ -216,6 +223,7 @@ pub struct SidecarLaunchConfig {
     pub theme_preset: String,
     pub color_mode: String,
     pub shell_layout: String,
+    pub shell_bg: ShellBackgroundConfig,
     pub home_config: HomePageConfig,
     pub theme: BrowserThemeColors,
 }
@@ -477,6 +485,10 @@ struct EngineState {
     theme_preset: String,
     color_mode: String,
     shell_layout: String,
+    shell_bg: ShellBackgroundConfig,
+    shell_bg_image_path: Option<PathBuf>,
+    shell_bg_anim_timer: c_uint,
+    shell_bg_anim_start: Instant,
     home_config: HomePageConfig,
     active_bookmarked: bool,
     theme: BrowserThemeColors,
@@ -3047,6 +3059,151 @@ extern "C" fn on_view_draw(view: *mut c_void, cr: *mut c_void, _user: *mut c_voi
     0
 }
 
+extern "C" fn on_shell_bg_draw(
+    widget: *mut c_void,
+    cr: *mut c_void,
+    _user: *mut c_void,
+) -> GBoolean {
+    if widget.is_null() || cr.is_null() {
+        return 0;
+    }
+    ENGINE.with(|cell| {
+        let Ok(borrow) = cell.try_borrow() else {
+            return;
+        };
+        let Some(state) = borrow.as_ref() else {
+            return;
+        };
+        if !state.gui || state.shell_bg.mode != "animated" {
+            return;
+        }
+        let mut alloc = GtkAllocation {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+        if let Some(get_alloc) = state.api.gtk_widget_get_allocation {
+            unsafe { get_alloc(widget, &mut alloc) };
+        }
+        let w = f64::from(alloc.width.max(1));
+        let h = f64::from(alloc.height.max(1));
+        let t = state.shell_bg_anim_start.elapsed().as_secs_f64();
+        draw_shell_animated_bg_cairo(&state.api, cr, w, h, &state.theme, &state.shell_bg, t);
+    });
+    0
+}
+
+extern "C" fn on_shell_bg_anim_tick(_user: *mut c_void) -> GBoolean {
+    let mut keep_going = false;
+    ENGINE.with(|cell| {
+        let Ok(borrow) = cell.try_borrow() else {
+            return;
+        };
+        let Some(state) = borrow.as_ref() else {
+            return;
+        };
+        if !state.gui || state.shell_bg.mode != "animated" {
+            return;
+        }
+        keep_going = true;
+        state.queue_shell_bg_redraw();
+    });
+    match keep_going {
+        true => G_SOURCE_CONTINUE,
+        false => G_SOURCE_REMOVE,
+    }
+}
+
+struct ShellBgImageReadyMsg {
+    url: String,
+    path: PathBuf,
+}
+
+extern "C" fn on_shell_bg_image_ready(user_data: *mut c_void) -> GBoolean {
+    if user_data.is_null() {
+        return G_SOURCE_REMOVE;
+    }
+    let msg = unsafe { *Box::from_raw(user_data as *mut ShellBgImageReadyMsg) };
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if state.shell_bg.mode == "image" && state.shell_bg.image_url.trim() == msg.url {
+            state.shell_bg_image_path = Some(msg.path);
+            apply_theme_css_with_shell(
+                &state.api,
+                state.chrome.css_provider,
+                &state.theme,
+                &state.font_preset,
+                &state.shell_bg,
+                state.shell_bg_image_path.as_deref(),
+            );
+            state.queue_shell_bg_redraw();
+        }
+    });
+    G_SOURCE_REMOVE
+}
+
+extern "C" fn on_home_feeds_ready(user_data: *mut c_void) -> GBoolean {
+    if user_data.is_null() {
+        return G_SOURCE_REMOVE;
+    }
+    let feeds = unsafe { *Box::from_raw(user_data as *mut Value) };
+    ENGINE.with(|cell| {
+        let Ok(borrow) = cell.try_borrow() else {
+            return;
+        };
+        let Some(state) = borrow.as_ref() else {
+            return;
+        };
+        let safe = safe_json_for_script(&feeds);
+        let expr = format!(
+            "(() => {{ if (window.__zenkoSyncHomeFeeds) window.__zenkoSyncHomeFeeds({safe}); }})()"
+        );
+        for tab in &state.tabs {
+            if !tab.view.is_null() {
+                let (u, _) = state.tab_url_and_title(tab.view);
+                if u.starts_with(ZBROWSER_START_PAGE_URI) {
+                    fire_and_forget_js(state.api, tab.view, &expr);
+                }
+            }
+        }
+    });
+    G_SOURCE_REMOVE
+}
+
+extern "C" fn on_geo_cities_ready(user_data: *mut c_void) -> GBoolean {
+    if user_data.is_null() {
+        return G_SOURCE_REMOVE;
+    }
+    let cities = unsafe { *Box::from_raw(user_data as *mut Vec<Value>) };
+    ENGINE.with(|cell| {
+        let Ok(borrow) = cell.try_borrow() else {
+            return;
+        };
+        let Some(state) = borrow.as_ref() else {
+            return;
+        };
+        let safe = safe_json_for_script(&json!(cities));
+        let expr = format!(
+            "(() => {{ if (window.__zenkoSyncGeoCities) window.__zenkoSyncGeoCities({safe}); }})()"
+        );
+        for tab in &state.tabs {
+            if !tab.view.is_null() {
+                let (u, _) = state.tab_url_and_title(tab.view);
+                if u.starts_with(ZBROWSER_START_PAGE_URI) {
+                    fire_and_forget_js(state.api, tab.view, &expr);
+                }
+            }
+        }
+    });
+    G_SOURCE_REMOVE
+}
+
 extern "C" fn on_devtools_stage_draw(
     _widget: *mut c_void,
     cr: *mut c_void,
@@ -4950,6 +5107,97 @@ extern "C" fn on_internal_script_message(
                 let _ = delete_pinned_shortcut(&state.data_dir, id);
                 state.push_shortcuts_sync();
             }
+            "home_update" => {
+                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                let mut loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                let bcfg = &mut loaded.browser;
+                let mut engine_changed = false;
+                if let Some(se) = obj.get("search_engine").and_then(Value::as_str)
+                    && !se.trim().is_empty()
+                {
+                    let norm_se = se.trim().to_ascii_lowercase();
+                    bcfg.search_engine = norm_se.clone();
+                    if state.search_engine != norm_se {
+                        state.search_engine = norm_se;
+                        engine_changed = true;
+                    }
+                }
+                if let Some(hp) = obj.get("home")
+                    && let Ok(parsed_home) = serde_json::from_value::<HomePageConfig>(hp.clone())
+                {
+                    let clean_home = parsed_home.sanitized();
+                    bcfg.home = clean_home.clone();
+                    state.home_config = clean_home;
+                }
+                let _ = save_standalone_browser_settings(&cfg_path, bcfg, &state.theme);
+                state.sync_open_home_tabs();
+                if engine_changed {
+                    let safe_eng = safe_json_for_script(&json!(&state.search_engine));
+                    let expr = format!(
+                        "(() => {{ if (window.__zenkoSyncSearchEngine) window.__zenkoSyncSearchEngine({safe_eng}); }})()"
+                    );
+                    for tab in &state.tabs {
+                        if !tab.view.is_null() {
+                            let (u, _) = state.tab_url_and_title(tab.view);
+                            if u.starts_with(ZBROWSER_START_PAGE_URI) {
+                                fire_and_forget_js(state.api, tab.view, &expr);
+                            }
+                        }
+                    }
+                }
+                for tab in &state.tabs {
+                    if !tab.view.is_null() {
+                        let (u, _) = state.tab_url_and_title(tab.view);
+                        if u.starts_with(ZBROWSER_SETTINGS_PAGE_URI) {
+                            state.push_settings_sync(tab.view, bcfg, None);
+                        }
+                    }
+                }
+            }
+            "home_widgets_data_save" => {
+                if let Some(data_val) = obj.get("data")
+                    && let Ok(parsed) = serde_json::from_value::<HomeWidgetsData>(data_val.clone())
+                    && let Ok(saved) = save_home_widgets_data(&state.data_dir, &parsed)
+                {
+                    let safe_data = safe_json_for_script(&json!(&saved));
+                    let expr = format!(
+                        "(() => {{ if (window.__zenkoSyncWidgetData) window.__zenkoSyncWidgetData({safe_data}); }})()"
+                    );
+                    for tab in &state.tabs {
+                        if !tab.view.is_null() {
+                            let (u, _) = state.tab_url_and_title(tab.view);
+                            if u.starts_with(ZBROWSER_START_PAGE_URI) {
+                                fire_and_forget_js(state.api, tab.view, &expr);
+                            }
+                        }
+                    }
+                    if obj.get("refetch").and_then(Value::as_bool) == Some(true) {
+                        state.trigger_home_feeds_fetch(true);
+                    }
+                }
+            }
+            "home_feeds_fetch" => {
+                let force = obj.get("force").and_then(Value::as_bool).unwrap_or(false);
+                state.trigger_home_feeds_fetch(force);
+            }
+            "home_weather_geocode" => {
+                let query = obj
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if query.len() >= 2 {
+                    let idle_fn = state.api.g_idle_add;
+                    let _ = std::thread::Builder::new()
+                        .name("zenko-geo".into())
+                        .spawn(move || {
+                            let results = geocode_weather_city(&query);
+                            let ptr = Box::into_raw(Box::new(results)) as *mut c_void;
+                            unsafe { idle_fn(on_geo_cities_ready, ptr) };
+                        });
+                }
+            }
             "open_category_tabs" => {
                 let cat = obj.get("category").and_then(Value::as_str).unwrap_or("").trim();
                 if cat.is_empty() {
@@ -5288,6 +5536,14 @@ extern "C" fn on_internal_script_message(
                         layout_changed = true;
                     }
                 }
+                if let Some(sbg_val) = patch.get("shell_bg")
+                    && let Ok(parsed_sbg) =
+                        serde_json::from_value::<ShellBackgroundConfig>(sbg_val.clone())
+                {
+                    let clean_sbg = parsed_sbg.sanitized();
+                    bcfg.shell_bg = clean_sbg.clone();
+                    state.shell_bg = clean_sbg;
+                }
                 let mut home_changed = false;
                 if let Some(hp) = patch.get("home")
                     && let Ok(parsed_home) = serde_json::from_value::<HomePageConfig>(hp.clone())
@@ -5304,12 +5560,26 @@ extern "C" fn on_internal_script_message(
                     .and_then(|v| serde_json::from_value::<BrowserThemeColors>(v.clone()).ok())
                     .unwrap_or_else(|| state.theme.clone());
                 state.apply_live_theme(next_theme);
+                state.sync_shell_bg_live();
                 if layout_changed {
                     let next_layout = state.shell_layout.clone();
                     state.apply_shell_layout(&next_layout);
                 }
                 if home_changed {
                     state.sync_open_home_tabs();
+                    state.trigger_home_feeds_fetch(false);
+                }
+                let safe_eng = safe_json_for_script(&json!(&state.search_engine));
+                let eng_expr = format!(
+                    "(() => {{ if (window.__zenkoSyncSearchEngine) window.__zenkoSyncSearchEngine({safe_eng}); }})()"
+                );
+                for tab in &state.tabs {
+                    if !tab.view.is_null() {
+                        let (u, _) = state.tab_url_and_title(tab.view);
+                        if u.starts_with(ZBROWSER_START_PAGE_URI) {
+                            fire_and_forget_js(state.api, tab.view, &eng_expr);
+                        }
+                    }
                 }
 
                 let toast = match save_standalone_browser_settings(&cfg_path, bcfg, &state.theme) {
@@ -5889,6 +6159,23 @@ fn create_container_window(
                     1, // G_CONNECT_AFTER
                 );
             }
+            let sig_shell_draw = WebKitApi::cstring("draw");
+            for shell_w in [
+                handles.sidebar_event_box,
+                handles.topbar_box,
+                handles.sidebar_hotedge,
+            ] {
+                if !shell_w.is_null() {
+                    (api.g_signal_connect_data)(
+                        shell_w,
+                        sig_shell_draw.as_ptr(),
+                        on_shell_bg_draw as *const c_void,
+                        ptr::null_mut(),
+                        ptr::null(),
+                        0,
+                    );
+                }
+            }
             handles
         } else {
             ChromeHandles::default()
@@ -5945,6 +6232,7 @@ impl EngineState {
                 loaded.browser.theme_preset = self.theme_preset.clone();
                 loaded.browser.color_mode = self.color_mode.clone();
                 loaded.browser.shell_layout = self.shell_layout.clone();
+                loaded.browser.shell_bg = self.shell_bg.clone();
                 loaded.browser.home = self.home_config.clone();
                 loaded.browser.proxy_url = self.proxy_url.clone();
                 (
@@ -6209,6 +6497,114 @@ impl EngineState {
         self.sync_shield_badge_ui();
     }
 
+    fn cancel_shell_bg_anim_timer(&mut self) {
+        if self.shell_bg_anim_timer != 0 {
+            unsafe { (self.api.g_source_remove)(self.shell_bg_anim_timer) };
+            self.shell_bg_anim_timer = 0;
+        }
+    }
+
+    fn queue_shell_bg_redraw(&self) {
+        let Some(q_draw) = self.api.gtk_widget_queue_draw else {
+            return;
+        };
+        let vis_fn = self.api.gtk_widget_get_visible;
+        for w in [
+            self.chrome.sidebar_event_box,
+            self.chrome.topbar_box,
+            self.chrome.sidebar_hotedge,
+        ] {
+            if !w.is_null() {
+                let is_vis = vis_fn.map(|f| unsafe { f(w) != 0 }).unwrap_or(true);
+                if is_vis {
+                    unsafe { q_draw(w) };
+                }
+            }
+        }
+    }
+
+    fn sync_shell_bg_live(&mut self) {
+        if self.shell_bg.mode == "image" && !self.shell_bg.image_url.trim().is_empty() {
+            let raw = self.shell_bg.image_url.trim().to_string();
+            if raw.starts_with("data:image/") {
+                self.shell_bg_image_path = materialize_shell_bg_data_url(&self.data_dir, &raw);
+            } else if raw.starts_with("https://") || raw.starts_with("http://") {
+                if let Some(cached) = cached_shell_bg_remote_path(&self.data_dir, &raw) {
+                    self.shell_bg_image_path = Some(cached);
+                } else {
+                    self.shell_bg_image_path = None;
+                    let data_dir = self.data_dir.clone();
+                    let idle_fn = self.api.g_idle_add;
+                    let _ = std::thread::Builder::new()
+                        .name("zenko-shell-bg".into())
+                        .spawn(move || {
+                            if let Some(path) = fetch_and_cache_shell_bg_remote(&data_dir, &raw) {
+                                let msg = Box::new(ShellBgImageReadyMsg { url: raw, path });
+                                unsafe {
+                                    idle_fn(on_shell_bg_image_ready, Box::into_raw(msg) as *mut c_void)
+                                };
+                            }
+                        });
+                }
+            } else {
+                self.shell_bg_image_path = None;
+            }
+        } else {
+            self.shell_bg_image_path = None;
+        }
+
+        apply_theme_css_with_shell(
+            &self.api,
+            self.chrome.css_provider,
+            &self.theme,
+            &self.font_preset,
+            &self.shell_bg,
+            self.shell_bg_image_path.as_deref(),
+        );
+
+        if self.gui && self.shell_bg.mode == "animated" {
+            if self.shell_bg_anim_timer == 0 {
+                self.shell_bg_anim_start = Instant::now();
+                self.shell_bg_anim_timer = unsafe {
+                    (self.api.g_timeout_add_full)(
+                        G_PRIORITY_DEFAULT,
+                        33,
+                        on_shell_bg_anim_tick,
+                        ptr::null_mut(),
+                        None,
+                    )
+                };
+            }
+            self.queue_shell_bg_redraw();
+        } else {
+            self.cancel_shell_bg_anim_timer();
+            self.queue_shell_bg_redraw();
+        }
+    }
+
+    fn trigger_home_feeds_fetch(&self, force: bool) {
+        let needs_network = self.home_config.widgets.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "weather" | "solar_orbit" | "air_quality" | "stocks" | "crypto" | "currency"
+            )
+        });
+        if !needs_network {
+            return;
+        }
+        let data_dir = self.data_dir.clone();
+        let enabled = self.home_config.widgets.clone();
+        let prefs = load_home_widgets_data(&self.data_dir);
+        let idle_fn = self.api.g_idle_add;
+        let _ = std::thread::Builder::new()
+            .name("zenko-home-feeds".into())
+            .spawn(move || {
+                let feeds = fetch_enabled_home_feeds(&data_dir, &enabled, &prefs, force);
+                let ptr = Box::into_raw(Box::new(feeds)) as *mut c_void;
+                unsafe { idle_fn(on_home_feeds_ready, ptr) };
+            });
+    }
+
     fn sync_open_home_tabs(&self) {
         let safe_home = safe_json_for_script(&json!(&self.home_config));
         let expr = format!(
@@ -6228,7 +6624,14 @@ impl EngineState {
         let prefer_dark = !theme.mode.trim().eq_ignore_ascii_case("light");
         apply_gtk_prefer_dark_theme(&self.api, prefer_dark);
         crate::cairo_icons::clear_cairo_icon_cache();
-        apply_theme_css_with_font(&self.api, self.chrome.css_provider, &theme, &self.font_preset);
+        apply_theme_css_with_shell(
+            &self.api,
+            self.chrome.css_provider,
+            &theme,
+            &self.font_preset,
+            &self.shell_bg,
+            self.shell_bg_image_path.as_deref(),
+        );
         apply_chrome_icons(
             &self.api,
             &self.chrome,
@@ -10088,6 +10491,9 @@ impl EngineState {
                 if self.compact_mode {
                     set_compact_mode_chrome(&self.api, &self.chrome, true);
                 }
+                self.sync_shell_bg_live();
+            } else {
+                self.cancel_shell_bg_anim_timer();
             }
 
             let preset = find_memory_saver_preset(&self.memory_saver_mode);
@@ -13378,6 +13784,10 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             true => "top_bar".to_string(),
             false => "left_sidebar".to_string(),
         },
+        shell_bg: cfg.shell_bg.sanitized(),
+        shell_bg_image_path: None,
+        shell_bg_anim_timer: 0,
+        shell_bg_anim_start: Instant::now(),
         home_config: cfg.home_config.sanitized(),
         active_bookmarked: false,
         theme: cfg.theme,
@@ -13445,6 +13855,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         if state.compact_mode {
             set_compact_mode_chrome(&state.api, &state.chrome, true);
         }
+        state.sync_shell_bg_live();
     }
     unsafe { (api.gtk_widget_show_all)(state.window) };
     if state.gui && state.shell_layout == "top_bar" {
@@ -13589,6 +14000,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             st.cancel_devtools_spacer_sync();
             st.cancel_stage_sync_idle();
             st.cancel_palette_close_timer();
+            st.cancel_shell_bg_anim_timer();
             if st.idle_hibernate_timer != 0 {
                 unsafe { (st.api.g_source_remove)(st.idle_hibernate_timer) };
                 st.idle_hibernate_timer = 0;
