@@ -815,6 +815,84 @@ pub async fn probe_standalone_browser_socket(data_dir: &Path) -> Value {
     })
 }
 
+/// Sends a single JSON-RPC call to a live standalone `zenko-browser` UNIX socket if present.
+/// Returns `Ok(None)` if no standalone desktop browser is currently listening.
+#[cfg(unix)]
+pub async fn call_standalone_browser_rpc(
+    data_dir: &Path,
+    method: &str,
+    params: &Value,
+) -> Result<Option<Value>> {
+    let sock_path = browser_ipc_socket_path(data_dir);
+    if !sock_path.exists() {
+        return Ok(None);
+    }
+    let connect_timeout = Duration::from_millis(ZBROWSER_IPC_CONNECT_TIMEOUT_MS);
+    let Ok(Ok(stream)) =
+        tokio::time::timeout(connect_timeout, tokio::net::UnixStream::connect(&sock_path)).await
+    else {
+        return Ok(None);
+    };
+    let (read_half, mut write_half) = stream.into_split();
+    let mut lines = BufReader::new(read_half).lines();
+    let Ok(Ok(Some(hs_line))) = tokio::time::timeout(connect_timeout, lines.next_line()).await
+    else {
+        return Ok(None);
+    };
+    let hs: Value = serde_json::from_str(&hs_line).unwrap_or(Value::Null);
+    if hs.get("ready").and_then(Value::as_bool) != Some(true) {
+        return Ok(None);
+    }
+    let req_line = format!(
+        "{}\n",
+        json!({
+            "id": 1u64,
+            "method": method,
+            "params": params,
+        })
+    );
+    write_half
+        .write_all(req_line.as_bytes())
+        .await
+        .map_err(|e| BrowserError::Tool(format!("IPC write failed: {e}")))?;
+    write_half
+        .flush()
+        .await
+        .map_err(|e| BrowserError::Tool(format!("IPC flush failed: {e}")))?;
+    let rpc_timeout = Duration::from_secs(15);
+    for _ in 0..8 {
+        match tokio::time::timeout(rpc_timeout, lines.next_line()).await {
+            Ok(Ok(Some(line))) => {
+                if let Ok(v) = serde_json::from_str::<Value>(&line)
+                    && v.get("id").and_then(Value::as_u64) == Some(1)
+                {
+                    if let Some(err) = v.get("error").and_then(Value::as_str) {
+                        return Err(BrowserError::Tool(err.to_string()));
+                    }
+                    return Ok(Some(v.get("result").cloned().unwrap_or(v)));
+                }
+            }
+            Ok(Ok(None)) => break,
+            Ok(Err(e)) => return Err(BrowserError::Tool(format!("IPC read failed: {e}"))),
+            Err(_) => {
+                return Err(BrowserError::Tool(format!(
+                    "IPC `{method}` timed out after 15s"
+                )));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(not(unix))]
+pub async fn call_standalone_browser_rpc(
+    _data_dir: &Path,
+    _method: &str,
+    _params: &Value,
+) -> Result<Option<Value>> {
+    Ok(None)
+}
+
 /// Resolves an upload file's MIME type via O(log K) binary search over the centralized
 /// sorted `ZBROWSER_UPLOAD_MIME_TYPES` table (zero hardcoding / zero regex).
 pub(crate) fn infer_upload_mime(path: &Path) -> &'static str {
@@ -1754,6 +1832,10 @@ impl BrowserBackend for WebKitBackend {
             obj.insert("backend".into(), json!(self.backend_name()));
         }
         Ok(val)
+    }
+
+    async fn customize(&mut self, payload: Value) -> Result<Value> {
+        self.rpc.call("customize", payload, 15).await
     }
 
     async fn shutdown(&mut self) -> Result<()> {

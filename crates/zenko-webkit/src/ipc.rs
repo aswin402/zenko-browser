@@ -309,6 +309,83 @@ fn forward_urls_over_stream<R: BufRead, W: Write>(
     Ok(true)
 }
 
+fn send_single_rpc_over_stream<R: BufRead, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    method: &str,
+    params: &Value,
+) -> io::Result<Option<Value>> {
+    let mut handshake = String::new();
+    if reader.read_line(&mut handshake)? == 0 {
+        return Ok(None);
+    }
+    let Ok(hs_val) = serde_json::from_str::<Value>(&handshake) else {
+        return Ok(None);
+    };
+    if hs_val.get("ready").and_then(Value::as_bool) != Some(true) {
+        return Ok(None);
+    }
+    let frame = json!({
+        "id": 1u64,
+        "method": method,
+        "params": params,
+    });
+    writeln!(writer, "{frame}")?;
+    writer.flush()?;
+    Ok(read_reply_for_id(reader, 1))
+}
+
+/// Sends a single RPC method + params to an already-running standalone `zenko-browser`
+/// instance over its owner-only IPC socket. Returns `Ok(None)` when no live instance is running.
+pub fn try_send_rpc_to_existing_instance(
+    socket_path: &Path,
+    method: &str,
+    params: &Value,
+) -> io::Result<Option<Value>> {
+    #[cfg(unix)]
+    {
+        let stream = match UnixStream::connect(socket_path) {
+            Ok(s) => s,
+            Err(_) => return Ok(None),
+        };
+        let timeout = Duration::from_secs(15);
+        let _ = stream.set_read_timeout(Some(timeout));
+        let _ = stream.set_write_timeout(Some(timeout));
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut writer = stream;
+        send_single_rpc_over_stream(&mut reader, &mut writer, method, params)
+    }
+    #[cfg(windows)]
+    {
+        let meta_path = windows_ipc_meta_path(socket_path);
+        let Ok(raw) = std::fs::read_to_string(&meta_path) else {
+            return Ok(None);
+        };
+        let Ok(meta) = serde_json::from_str::<Value>(&raw) else {
+            return Ok(None);
+        };
+        let (Some(addr), Some(token)) = (
+            meta.get("addr").and_then(Value::as_str),
+            meta.get("token").and_then(Value::as_str),
+        ) else {
+            return Ok(None);
+        };
+        let stream = match std::net::TcpStream::connect(addr) {
+            Ok(s) => s,
+            Err(_) => return Ok(None),
+        };
+        let timeout = Duration::from_secs(15);
+        let _ = stream.set_read_timeout(Some(timeout));
+        let _ = stream.set_write_timeout(Some(timeout));
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut writer = stream;
+        let auth = json!({ "auth": token });
+        writeln!(writer, "{auth}")?;
+        writer.flush()?;
+        send_single_rpc_over_stream(&mut reader, &mut writer, method, params)
+    }
+}
+
 /// Attempts to forward URLs / focus to an already-running standalone `zenko-browser` instance.
 /// Returns `Ok(true)` if forwarded cleanly, `Ok(false)` if no live instance is listening.
 pub fn try_forward_to_existing_instance(socket_path: &Path, urls: &[String]) -> io::Result<bool> {

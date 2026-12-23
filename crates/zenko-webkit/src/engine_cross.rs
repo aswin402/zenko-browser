@@ -8,6 +8,7 @@
 
 #![cfg(any(target_os = "macos", target_os = "windows"))]
 
+use crate::customize::{CustomizeApplyEffect, execute_customize_op};
 use crate::home_feeds::{fetch_enabled_home_feeds, geocode_weather_city};
 use crate::ipc::{
     broadcast_event, cleanup_bound_socket, send_rpc_response, set_stdout_rpc_enabled,
@@ -33,26 +34,28 @@ use zenko_browser_core::{
     AdblockEngine, AdblockLevel, AdblockStats, BrowserConfig, BrowserThemeColors, BrowserVault,
     HomePageConfig, HomeWidgetsData, NavigationPrivacyOptions, SavedLoginMeta,
     ShellBackgroundConfig, StandaloneBrowserSettings, WorkspaceStore,
-    ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
+    ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME, ZBROWSER_ASSET_URI_PREFIX,
     ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_PAGE_URI,
     ZBROWSER_PALETTE_FLOAT_WIDTH_PX, ZBROWSER_PALETTE_PAGE_URI, ZBROWSER_READER_PAGE_URI,
     ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SIDEBAR_PAGE_URI,
     ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI, ZBROWSER_VAULT_ENC_FILENAME,
     ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX, add_bookmark,
-    add_bookmark_category, build_active_adblock_ruleset_with_options, compile_farbling_script,
-    current_native_backend_id, delete_bookmark, delete_bookmark_category, delete_custom_bang,
-    delete_pinned_shortcut, extract_url_host, find_font_preset, generate_session_farble_seed,
+    add_bookmark_category, asset_mime_for_path, build_active_adblock_ruleset_with_options,
+    compile_farbling_script, current_native_backend_id, delete_bookmark, delete_bookmark_category,
+    delete_custom_bang, delete_pinned_shortcut, extract_url_host, generate_session_farble_seed,
     generate_strong_password, load_bookmark_categories, load_bookmarks_store, load_custom_bangs,
-    load_home_widgets_data, load_pinned_shortcuts, load_workspace_store,
-    normalize_human_url_input_with_bangs,
-    parse_hex_rgb, record_history_visit, rename_bookmark_category, sample_system_health,
+    load_custom_studio, load_home_widgets_data, load_pinned_shortcuts, load_workspace_store,
+    normalize_human_url_input_with_bangs, parse_hex_rgb, record_history_visit,
+    rename_bookmark_category, resolve_asset_file_path, resolve_font_spec, sample_system_health,
     sanitize_navigation_url, save_home_widgets_data, save_standalone_browser_settings,
     step_zoom_level,
     strip_tracking_params, update_bookmark, upsert_custom_bang, upsert_pinned_shortcut,
     validate_proxy_url, write_owner_only_atomic,
 };
 use zenko_ui::devtools::render_devtools_page_html;
-use zenko_ui::icons::{ChromeIcon, IconPackStyle, icon_inner_svg};
+use zenko_ui::icons::{
+    ChromeIcon, IconPackStyle, build_custom_fonts_face_css, icon_inner_svg,
+};
 use zenko_ui::internal_pages::{
     build_bookmarks_state_payload, build_settings_state_payload_with_shield,
     render_bookmarks_page_html, render_crash_recovery_html,
@@ -280,6 +283,29 @@ fn build_zenko_protocol_response(
     raw_uri: &str,
 ) -> Response<Cow<'static, [u8]>> {
     let trimmed_raw = raw_uri.trim();
+    if let Some(asset_rest) = trimmed_raw
+        .strip_prefix(ZBROWSER_ASSET_URI_PREFIX)
+        .or_else(|| trimmed_raw.strip_prefix("http://zenko.asset/"))
+        .or_else(|| trimmed_raw.strip_prefix("https://zenko.asset/"))
+    {
+        let canonical = format!("{ZBROWSER_ASSET_URI_PREFIX}{asset_rest}");
+        if let Ok(st) = shared.read()
+            && let Some(path) = resolve_asset_file_path(&st.data_dir, &canonical)
+            && let Ok(bytes) = std::fs::read(&path)
+        {
+            let mime = asset_mime_for_path(&path);
+            return Response::builder()
+                .status(StatusCode::OK)
+                .header(CONTENT_TYPE, mime)
+                .body(Cow::Owned(bytes))
+                .unwrap_or_else(|_| Response::new(Cow::Borrowed(b"")));
+        }
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .body(Cow::Borrowed(b""))
+            .unwrap_or_else(|_| Response::new(Cow::Borrowed(b"")));
+    }
     if let Some(bg_path) = trimmed_raw
         .strip_prefix("zenko://bg/")
         .or_else(|| trimmed_raw.strip_prefix("http://zenko.bg/"))
@@ -474,6 +500,15 @@ impl CrossApp {
                 })
             })
             .collect();
+        let studio = load_custom_studio(&self.cfg.data_dir);
+        let shell_custom_layers = if self.cfg.shell_bg.mode == "animated" {
+            studio
+                .find_background(&self.cfg.shell_bg.animated_id)
+                .map(|b| b.shell_layers.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         json!({
             "active_url": active_url,
             "active_bookmarked": active_bookmarked,
@@ -482,6 +517,7 @@ impl CrossApp {
             "sidebar_pinned": self.sidebar_pinned,
             "shell_layout": self.cfg.shell_layout,
             "shell_bg": self.cfg.shell_bg,
+            "shell_custom_layers": shell_custom_layers,
             "human_takeover": self.human_takeover,
             "zoom_pct": zoom_pct,
             "downloads_count": self.downloads_count,
@@ -846,7 +882,9 @@ impl CrossApp {
             true => "light",
             false => "dark",
         };
-        let font = find_font_preset(&self.cfg.font_preset);
+        let studio = load_custom_studio(&self.cfg.data_dir);
+        let custom_fonts_css = build_custom_fonts_face_css(&studio.fonts);
+        let font = resolve_font_spec(&self.cfg.data_dir, &self.cfg.font_preset);
         let ip = IconPackStyle::parse(&self.cfg.icon_pack);
         let payload = json!({
             "bg": theme.bg,
@@ -856,6 +894,7 @@ impl CrossApp {
             "muted": theme.muted,
             "accent": theme.accent,
             "scheme": scheme,
+            "custom_fonts_css": custom_fonts_css,
             "font_ui": font.css_stack,
             "font_display": font.display_stack,
             "font_mono": font.mono_stack,
@@ -1459,6 +1498,70 @@ impl CrossApp {
                     self.custom_bangs = load_custom_bangs(&self.cfg.data_dir);
                 }
             }
+            "pick_image_file" | "pick_font_file" => {
+                let target = if op == "pick_font_file" {
+                    "font"
+                } else {
+                    payload
+                        .get("target")
+                        .and_then(Value::as_str)
+                        .unwrap_or("home")
+                };
+                let safe_t = safe_json_for_script(&json!(target));
+                if let Some(tab) = self.tabs.get(self.active_idx)
+                    && let Some(ref v) = tab.view
+                {
+                    let _ = v.evaluate_script(&format!(
+                        "if (window.__zenkoTriggerFileFallback) window.__zenkoTriggerFileFallback({safe_t});"
+                    ));
+                }
+            }
+            "import_image_data" | "import_image_url" => {
+                let target = payload
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .unwrap_or("home");
+                let source = payload
+                    .get("data_url")
+                    .or_else(|| payload.get("url"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                if let Ok(effect) = execute_customize_op(
+                    &self.cfg.data_dir,
+                    &cfg_path,
+                    &json!({ "op": "image_import", "source": source, "target": target }),
+                ) {
+                    self.apply_customize_effect(effect);
+                }
+            }
+            "import_custom_font"
+            | "delete_custom_font"
+            | "import_custom_icon_pack"
+            | "delete_custom_icon_pack"
+            | "import_custom_background"
+            | "delete_custom_background"
+            | "upsert_custom_widget"
+            | "delete_custom_widget" => {
+                let mapped_op = match op {
+                    "import_custom_font" => "font_import",
+                    "delete_custom_font" => "font_delete",
+                    "import_custom_icon_pack" => "icon_pack_upsert",
+                    "delete_custom_icon_pack" => "icon_pack_delete",
+                    "import_custom_background" => "background_upsert",
+                    "delete_custom_background" => "background_delete",
+                    "upsert_custom_widget" => "widget_upsert",
+                    _ => "widget_delete",
+                };
+                let mut params = payload.clone();
+                if let Some(obj) = params.as_object_mut() {
+                    obj.insert("op".into(), json!(mapped_op));
+                }
+                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                if let Ok(effect) = execute_customize_op(&self.cfg.data_dir, &cfg_path, &params) {
+                    self.apply_customize_effect(effect);
+                }
+            }
             "bm_create" | "bm_update" | "bm_delete" => {
                 let state = build_bookmarks_state_payload(&self.cfg.data_dir, None);
                 let safe = safe_json_for_script(&state);
@@ -1474,6 +1577,83 @@ impl CrossApp {
                 self.sync_sidebar_ui();
             }
             _ => {}
+        }
+    }
+
+    fn apply_customize_effect(&mut self, effect: CustomizeApplyEffect) {
+        let bcfg = effect.updated_browser.clone();
+        self.cfg.search_engine = bcfg.search_engine.clone();
+        self.cfg.color_mode = bcfg.color_mode.clone();
+        self.cfg.theme_preset = bcfg.theme_preset.clone();
+        self.cfg.font_preset = bcfg.font_preset.clone();
+        self.cfg.icon_pack = bcfg.icon_pack.clone();
+        self.cfg.shell_layout = bcfg.shell_layout.clone();
+        self.cfg.compact_mode = bcfg.compact_mode;
+        self.cfg.shell_bg = bcfg.shell_bg.clone();
+        self.cfg.home_config = bcfg.home.clone();
+        if effect.reload_theme {
+            self.cfg.theme = effect.updated_theme.clone();
+        }
+        self.sync_shared_render_state(Some(&bcfg));
+        if effect.reload_theme {
+            self.apply_live_appearance();
+        }
+        if effect.reload_shell_layout {
+            self.layout_all();
+        }
+        if effect.reload_studio {
+            let studio = load_custom_studio(&self.cfg.data_dir);
+            let safe_studio = safe_json_for_script(&json!(&studio));
+            for tab in &self.tabs {
+                if tab.url.starts_with(ZBROWSER_START_PAGE_URI)
+                    && let Some(ref v) = tab.view
+                {
+                    let _ = v.evaluate_script(&format!(
+                        "if (window.__zenkoSyncCustomStudio) window.__zenkoSyncCustomStudio({safe_studio});"
+                    ));
+                }
+            }
+        }
+        if effect.reload_home {
+            self.sync_open_home_tabs();
+            self.trigger_home_feeds_fetch(false);
+        }
+        if let Some((ref wid, ref data)) = effect.widget_data_push {
+            let safe_id = safe_json_for_script(&json!(wid));
+            let safe_data = safe_json_for_script(data);
+            for tab in &self.tabs {
+                if tab.url.starts_with(ZBROWSER_START_PAGE_URI)
+                    && let Some(ref v) = tab.view
+                {
+                    let _ = v.evaluate_script(&format!(
+                        "if (window.__zenkoUpdateCustomWidgetData) window.__zenkoUpdateCustomWidgetData({safe_id}, {safe_data});"
+                    ));
+                }
+            }
+        }
+        if effect.reload_shell_bg || effect.reload_shell_layout || effect.reload_theme {
+            self.sync_sidebar_ui();
+        }
+        if effect.reload_settings {
+            let sync_payload = build_settings_state_payload_with_shield(
+                &self.cfg.data_dir,
+                &self.cfg.profile_dir,
+                &bcfg,
+                &self.cfg.theme,
+                None,
+                0,
+                effect.toast.as_deref(),
+            );
+            let safe = safe_json_for_script(&sync_payload);
+            for tab in &self.tabs {
+                if tab.url.starts_with(ZBROWSER_SETTINGS_PAGE_URI)
+                    && let Some(ref v) = tab.view
+                {
+                    let _ = v.evaluate_script(&format!(
+                        "if (window.__zenkoSyncState) window.__zenkoSyncState({safe});"
+                    ));
+                }
+            }
         }
     }
 
@@ -1629,6 +1809,17 @@ impl CrossApp {
                     self.sync_sidebar_ui();
                 }
                 send_rpc_response(RpcResponse::ok(id, json!({ "ok": true })));
+            }
+            "customize" => {
+                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                match execute_customize_op(&self.cfg.data_dir, &cfg_path, &req.params) {
+                    Ok(effect) => {
+                        let resp = effect.response.clone();
+                        self.apply_customize_effect(effect);
+                        send_rpc_response(RpcResponse::ok(id, resp));
+                    }
+                    Err(err) => send_rpc_response(RpcResponse::err(id, err)),
+                }
             }
             "shutdown" | "close" => {
                 send_rpc_response(RpcResponse::ok(id, json!({ "shutdown": true })));

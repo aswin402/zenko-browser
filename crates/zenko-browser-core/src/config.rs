@@ -1,6 +1,7 @@
 //! Browser configuration & lightweight standalone `zenko.toml` loader (zero coupling to `ZenkoConfig`).
 
 use crate::constants::*;
+use crate::custom_studio::is_valid_custom_id;
 use crate::error::{BrowserError, Result};
 use crate::types::BrowserThemeColors;
 use crate::vault::write_owner_only_atomic;
@@ -192,6 +193,28 @@ fn is_valid_hex6(raw: &str) -> bool {
         && s.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
+fn is_safe_background_image_ref(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > ZBROWSER_HOME_WALLPAPER_MAX_LEN
+        || trimmed
+            .chars()
+            .any(|c| matches!(c, '\r' | '\n' | '"' | '\'' | '(' | ')' | '<' | '>'))
+    {
+        return false;
+    }
+    trimmed.starts_with(ZBROWSER_ASSET_URI_PREFIX)
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("http://")
+        || trimmed.starts_with("data:image/png;base64,")
+        || trimmed.starts_with("data:image/jpeg;base64,")
+        || trimmed.starts_with("data:image/jpg;base64,")
+        || trimmed.starts_with("data:image/webp;base64,")
+        || trimmed.starts_with("data:image/gif;base64,")
+        || trimmed.starts_with("data:image/avif;base64,")
+        || trimmed.starts_with("data:image/svg+xml;base64,")
+}
+
 impl ShellBackgroundConfig {
     /// Returns a validated copy constrained to declarative shell background registries and safe URLs.
     #[must_use]
@@ -211,21 +234,16 @@ impl ShellBackgroundConfig {
             .find(|g| g.id == grad_lc)
             .map_or_else(default_shell_bg_gradient, |g| g.id.to_string());
         let anim_lc = self.animated_id.trim().to_ascii_lowercase();
-        let animated_id = ZBROWSER_SHELL_BG_ANIMATED
-            .iter()
-            .find(|a| a.id == anim_lc)
-            .map_or_else(default_shell_bg_animated, |a| a.id.to_string());
+        let animated_id = if is_valid_custom_id(&anim_lc, ZBROWSER_CUSTOM_BG_ID_PREFIX) {
+            anim_lc
+        } else {
+            ZBROWSER_SHELL_BG_ANIMATED
+                .iter()
+                .find(|a| a.id == anim_lc)
+                .map_or_else(default_shell_bg_animated, |a| a.id.to_string())
+        };
         let raw_img = self.image_url.trim();
-        let img_safe = !raw_img.is_empty()
-            && raw_img.len() <= ZBROWSER_HOME_WALLPAPER_MAX_LEN
-            && !raw_img
-                .chars()
-                .any(|c| matches!(c, '\r' | '\n' | '"' | '\'' | '(' | ')' | '<' | '>'))
-            && (raw_img.starts_with("https://")
-                || raw_img.starts_with("http://")
-                || raw_img.starts_with("data:image/png;base64,")
-                || raw_img.starts_with("data:image/jpeg;base64,")
-                || raw_img.starts_with("data:image/webp;base64,"));
+        let img_safe = is_safe_background_image_ref(raw_img);
         Self {
             mode,
             color,
@@ -391,10 +409,17 @@ impl HomePageConfig {
         let mut widgets: Vec<String> = Vec::with_capacity(self.widgets.len());
         for raw_w in &self.widgets {
             let w_lc = raw_w.trim().to_ascii_lowercase();
-            if let Some(desc) = ZBROWSER_HOME_WIDGETS.iter().find(|d| d.id == w_lc)
-                && !widgets.iter().any(|existing| existing == desc.id)
+            let valid_id = ZBROWSER_HOME_WIDGETS
+                .iter()
+                .find(|d| d.id == w_lc)
+                .map(|d| d.id.to_string())
+                .or_else(|| {
+                    is_valid_custom_id(&w_lc, ZBROWSER_CUSTOM_WIDGET_ID_PREFIX).then_some(w_lc)
+                });
+            if let Some(id) = valid_id
+                && !widgets.iter().any(|existing| existing == &id)
             {
-                widgets.push(desc.id.to_string());
+                widgets.push(id);
             }
         }
         let align_lc = self.alignment.trim().to_ascii_lowercase();
@@ -403,10 +428,14 @@ impl HomePageConfig {
             .find(|d| d.id == align_lc)
             .map_or_else(default_home_alignment, |d| d.id.to_string());
         let bd_lc = self.backdrop.trim().to_ascii_lowercase();
-        let backdrop = ZBROWSER_HOME_BACKDROPS
-            .iter()
-            .find(|d| d.id == bd_lc)
-            .map_or_else(default_home_backdrop, |d| d.id.to_string());
+        let backdrop = if is_valid_custom_id(&bd_lc, ZBROWSER_CUSTOM_BG_ID_PREFIX) {
+            bd_lc
+        } else {
+            ZBROWSER_HOME_BACKDROPS
+                .iter()
+                .find(|d| d.id == bd_lc)
+                .map_or_else(default_home_backdrop, |d| d.id.to_string())
+        };
         let greeting_text: String = self
             .greeting_text
             .trim()
@@ -415,14 +444,7 @@ impl HomePageConfig {
             .take(ZBROWSER_HOME_GREETING_MAX_LEN)
             .collect();
         let raw_wp = self.wallpaper_url.trim();
-        let wp_safe = !raw_wp.is_empty()
-            && raw_wp.len() <= ZBROWSER_HOME_WALLPAPER_MAX_LEN
-            && !raw_wp.chars().any(|c| matches!(c, '\r' | '\n' | '"' | '\'' | '(' | ')' | '<' | '>'))
-            && (raw_wp.starts_with("https://")
-                || raw_wp.starts_with("http://")
-                || raw_wp.starts_with("data:image/png;base64,")
-                || raw_wp.starts_with("data:image/jpeg;base64,")
-                || raw_wp.starts_with("data:image/webp;base64,"));
+        let wp_safe = is_safe_background_image_ref(raw_wp);
         Self {
             show_clock: self.show_clock,
             clock_24h: self.clock_24h,

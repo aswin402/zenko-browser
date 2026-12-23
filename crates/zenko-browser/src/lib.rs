@@ -1753,6 +1753,68 @@ impl BrowserManager {
         Ok(res)
     }
 
+    /// Unified AI Agent browser customization entry point.
+    ///
+    /// Supports creating/customizing visual animated widgets (`widget_upsert`, `widget_update_data`,
+    /// `widget_delete`), custom animated home/shell backgrounds (`background_upsert`), custom fonts
+    /// (`font_import`), custom vector icon packs (`icon_pack_upsert`), background image imports
+    /// (`image_import`), theme/layout patches (`apply`), and inspection (`status`).
+    ///
+    /// Automatically applies live inside an active WebKit session or running standalone desktop
+    /// `zenko-browser` (`zenko-browser.sock`), and falls back cleanly to offline CLI persistence
+    /// when no browser window is currently open.
+    pub async fn customize(&self, payload: Value) -> Result<Value> {
+        {
+            let mut guard = self.session.lock().await;
+            if let Some(active) = guard.as_mut() {
+                if active.backend.is_alive()
+                    && active.backend.backend_name() == ZBROWSER_BACKEND_ID_WEBKIT
+                {
+                    let res = active.backend.customize(payload).await?;
+                    active.last_action = Some("customized browser appearance/studio".into());
+                    drop(guard);
+                    self.touch_activity();
+                    return Ok(res);
+                }
+            }
+        }
+        if let Some(res) =
+            crate::webkit::call_standalone_browser_rpc(&self.data_dir, "customize", &payload)
+                .await?
+        {
+            return Ok(res);
+        }
+        let bin = crate::discovery::discover_desktop_browser_binary().ok_or_else(|| {
+            BrowserError::Tool(
+                "zenko-browser / zenko-webkit binary not found for offline customization".into(),
+            )
+        })?;
+        let json_str = serde_json::to_string(&payload)
+            .map_err(|e| BrowserError::Tool(format!("failed encoding customize payload: {e}")))?;
+        let out = tokio::process::Command::new(&bin)
+            .arg("customize")
+            .arg("--data-dir")
+            .arg(&self.data_dir)
+            .arg("--json")
+            .arg(&json_str)
+            .output()
+            .await
+            .map_err(|e| BrowserError::Tool(format!("failed running customize CLI: {e}")))?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !out.status.success() {
+            let msg = if !stderr.trim().is_empty() {
+                stderr.trim().to_string()
+            } else {
+                stdout.trim().to_string()
+            };
+            return Err(BrowserError::Tool(format!("customize failed: {msg}")));
+        }
+        serde_json::from_str::<Value>(stdout.trim()).map_err(|e| {
+            BrowserError::Tool(format!("invalid JSON from customize CLI: {e} ({stdout})"))
+        })
+    }
+
     async fn check_human_takeover_locked(active: &mut ActiveSession, action: &str) -> Option<Value> {
         let mut paused = active.backend.is_human_takeover();
         if !paused && active.backend.mode() == BrowserDisplayMode::Gui {

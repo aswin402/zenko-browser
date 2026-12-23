@@ -6,6 +6,7 @@ pub mod adblock;
 pub mod bookmarks;
 pub mod config;
 pub mod constants;
+pub mod custom_studio;
 pub mod error;
 pub mod history;
 pub mod home_widgets;
@@ -23,6 +24,7 @@ pub use adblock::*;
 pub use bookmarks::*;
 pub use config::*;
 pub use constants::*;
+pub use custom_studio::*;
 pub use error::{BrowserError, Result};
 pub use history::{
     current_utc_rfc3339, format_unix_secs_rfc3339, record_history_visit_with_timestamp,

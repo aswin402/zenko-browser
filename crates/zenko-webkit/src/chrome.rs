@@ -8,8 +8,9 @@
 use crate::ffi::{
     GDK_2BUTTON_PRESS, GDK_BUTTON_PRESS, GDK_BUTTON_PRESS_MASK, GDK_CROSSING_NORMAL,
     GDK_ENTER_NOTIFY_MASK, GDK_INTERP_BILINEAR, GDK_LEAVE_NOTIFY_MASK, GDK_NOTIFY_INFERIOR,
-    GDK_POINTER_MOTION_MASK, GList, GTK_ALIGN_CENTER, GTK_ALIGN_START, GTK_ORIENTATION_HORIZONTAL,
-    GTK_ORIENTATION_VERTICAL, GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER,
+    GDK_POINTER_MOTION_MASK, GList, GTK_ALIGN_CENTER, GTK_ALIGN_START,
+    GTK_FILE_CHOOSER_ACTION_OPEN, GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL,
+    GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER, GTK_RESPONSE_ACCEPT, GTK_RESPONSE_CANCEL,
     GTK_STYLE_PROVIDER_PRIORITY_USER, GdkEventButton, GdkEventCrossing, GtkTreeIter,
     PANGO_ELLIPSIZE_END, WebKitApi,
 };
@@ -20,7 +21,8 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use zenko_browser_core::{
-    BrowserBookmark, BrowserThemeColors, CustomBang, ShellBackgroundConfig, ZBROWSER_APP_ID,
+    BrowserBookmark, BrowserThemeColors, CustomBang, ShellAnimLayer, ShellBackgroundConfig,
+    ZBROWSER_APP_ID,
     ZBROWSER_APP_NAME, ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_CONTAINER_PRESETS,
     ZBROWSER_DEFAULT_FONT_PRESET, ZBROWSER_DEFAULT_ICON_PACK, ZBROWSER_DESKTOP_BINARY,
     ZBROWSER_DESKTOP_CATEGORIES, ZBROWSER_DESKTOP_COMMENT, ZBROWSER_DESKTOP_GENERIC_NAME,
@@ -1214,7 +1216,6 @@ fn build_shell_bg_override_css(
 ) -> String {
     let clean = shell_bg.sanitized();
     let is_light = theme.mode.trim().eq_ignore_ascii_case("light");
-    let dim_alpha = (f64::from(clean.dim) / 100.0).clamp(0.0, 0.90);
     let translucent_controls = format!(
         r#"
 box#zenko-sidebar,
@@ -1286,25 +1287,20 @@ layout#zenko-viewport-stage {{
             )
         }
         "image" => {
-            let Some(path) = shell_image_path else {
-                return String::new();
-            };
-            let raw_path = path.to_string_lossy();
-            if raw_path.contains('"') || raw_path.contains('\n') || raw_path.contains('\r') {
+            if shell_image_path.is_none() {
                 return String::new();
             }
+            // Transparent shell chrome containers so Cairo paints the decoded image with exact
+            // aspect-fill (`cover`) center crop + readability scrim underneath (immune to GTK3 CSS
+            // `alpha()` / WebP pixbuf URL quirks!).
             format!(
                 r#"
-window#zenko-window,
-headerbar#zenko-topbar,
 eventbox#zenko-sidebar-box,
 eventbox#zenko-sidebar-hotedge,
-box#zenko-topbar,
-layout#zenko-sidebar-stage {{
-    background-color: {bg};
-    background-image: linear-gradient(alpha({bg}, {dim_alpha:.2}), alpha({bg}, {dim_alpha:.2})), url("file://{raw_path}");
-    background-size: cover;
-    background-position: center;
+box#zenko-sidebar,
+box#zenko-topbar {{
+    background-color: transparent;
+    background-image: none;
 }}
 {translucent_controls}
 "#
@@ -1332,13 +1328,25 @@ pub fn build_zenko_gtk_css_with_shell(
     shell_bg: &ShellBackgroundConfig,
     shell_image_path: Option<&Path>,
 ) -> String {
+    build_zenko_gtk_css_with_shell_and_font(theme, font_preset_id, None, shell_bg, shell_image_path)
+}
+
+pub fn build_zenko_gtk_css_with_shell_and_font(
+    theme: &BrowserThemeColors,
+    font_preset_id: &str,
+    custom_gtk_font: Option<&str>,
+    shell_bg: &ShellBackgroundConfig,
+    shell_image_path: Option<&Path>,
+) -> String {
     let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
     let surface = sanitize_css_color(&theme.surface, "#141417");
     let border = sanitize_css_color(&theme.border, "#26262b");
     let text = sanitize_css_color(&theme.text, "#f5f5f6");
     let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
     let accent = sanitize_css_color(&theme.accent, "#ea5829");
-    let gtk_font = find_font_preset(font_preset_id).gtk_family;
+    let gtk_font = custom_gtk_font
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| find_font_preset(font_preset_id).gtk_family);
     let shell_bg_css = build_shell_bg_override_css(theme, &bg, &surface, shell_bg, shell_image_path);
 
     let drag_h = ZBROWSER_TOP_DRAG_STRIP_PX;
@@ -2815,6 +2823,337 @@ pub fn draw_shell_animated_bg_cairo(
     }
 }
 
+/// Decodes a local image file (PNG, JPEG, WebP, GIF, SVG) into a newly-referenced `GdkPixbuf*`
+/// for zero-flicker Cairo shell background rendering (caller must `g_object_unref`).
+pub fn decode_shell_image_pixbuf(api: &WebKitApi, path: &Path) -> *mut c_void {
+    let Ok(bytes) = std::fs::read(path) else {
+        return ptr::null_mut();
+    };
+    if bytes.is_empty() {
+        return ptr::null_mut();
+    }
+    decode_bytes_pixbuf(api, &bytes)
+}
+
+/// Renders a decoded `GdkPixbuf*` directly onto a GTK3 shell container via Cairo with true
+/// aspect-fill (`object-fit: cover`) center-crop and a theme-matched readability scrim.
+pub fn draw_shell_image_bg_cairo(
+    api: &WebKitApi,
+    cr: *mut c_void,
+    width: f64,
+    height: f64,
+    pixbuf: *mut c_void,
+    theme: &BrowserThemeColors,
+    dim: u8,
+) {
+    if cr.is_null() || width <= 1.0 || height <= 1.0 {
+        return;
+    }
+    let (Some(save), Some(restore), Some(set_rgba), Some(paint)) = (
+        api.cairo_save,
+        api.cairo_restore,
+        api.cairo_set_source_rgba,
+        api.cairo_paint,
+    ) else {
+        return;
+    };
+    let (br, bg_g, bb) = parse_hex_rgb(&theme.bg).unwrap_or((10, 10, 11));
+    unsafe {
+        save(cr);
+        set_rgba(
+            cr,
+            f64::from(br) / 255.0,
+            f64::from(bg_g) / 255.0,
+            f64::from(bb) / 255.0,
+            1.0,
+        );
+        paint(cr);
+
+        if !pixbuf.is_null()
+            && let (
+                Some(get_w),
+                Some(get_h),
+                Some(translate),
+                Some(scale),
+                Some(set_pb),
+            ) = (
+                api.gdk_pixbuf_get_width,
+                api.gdk_pixbuf_get_height,
+                api.cairo_translate,
+                api.cairo_scale,
+                api.gdk_cairo_set_source_pixbuf,
+            )
+        {
+            let iw = f64::from(get_w(pixbuf).max(1));
+            let ih = f64::from(get_h(pixbuf).max(1));
+            let cover = (width / iw).max(height / ih);
+            let dx = (width - iw * cover) * 0.5;
+            let dy = (height - ih * cover) * 0.5;
+            save(cr);
+            translate(cr, dx, dy);
+            scale(cr, cover, cover);
+            set_pb(cr, pixbuf, 0.0, 0.0);
+            paint(cr);
+            restore(cr);
+        }
+
+        let scrim_alpha = (f64::from(dim.min(90)) / 100.0).clamp(0.0, 0.90);
+        if scrim_alpha > 0.005 {
+            set_rgba(
+                cr,
+                f64::from(br) / 255.0,
+                f64::from(bg_g) / 255.0,
+                f64::from(bb) / 255.0,
+                scrim_alpha,
+            );
+            paint(cr);
+        }
+        restore(cr);
+    }
+}
+
+/// Renders AI-generated custom parametric animation layers (`ShellAnimLayer`) natively onto a
+/// GTK3 shell container via Cairo at 30fps.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_shell_custom_layers_cairo(
+    api: &WebKitApi,
+    cr: *mut c_void,
+    width: f64,
+    height: f64,
+    theme: &BrowserThemeColors,
+    layers: &[ShellAnimLayer],
+    dim: u8,
+    t: f64,
+) {
+    if cr.is_null() || width <= 1.0 || height <= 1.0 {
+        return;
+    }
+    let (Some(save), Some(restore), Some(set_rgba), Some(paint)) = (
+        api.cairo_save,
+        api.cairo_restore,
+        api.cairo_set_source_rgba,
+        api.cairo_paint,
+    ) else {
+        return;
+    };
+    let (br, bg_g, bb) = parse_hex_rgb(&theme.bg).unwrap_or((10, 10, 11));
+    let intensity = (1.0 - (f64::from(dim.min(90)) / 120.0)).clamp(0.18, 1.0);
+    let resolve_layer_rgb = |col: &str| -> (u8, u8, u8) {
+        match col {
+            "text" => parse_hex_rgb(&theme.text).unwrap_or((245, 245, 246)),
+            "surface" => parse_hex_rgb(&theme.surface).unwrap_or((20, 20, 23)),
+            "muted" => parse_hex_rgb(&theme.muted).unwrap_or((161, 161, 170)),
+            "border" => parse_hex_rgb(&theme.border).unwrap_or((38, 38, 43)),
+            "accent" => parse_hex_rgb(&theme.accent).unwrap_or((234, 88, 41)),
+            hex => parse_hex_rgb(hex)
+                .or_else(|| parse_hex_rgb(&theme.accent))
+                .unwrap_or((234, 88, 41)),
+        }
+    };
+
+    unsafe {
+        save(cr);
+        set_rgba(
+            cr,
+            f64::from(br) / 255.0,
+            f64::from(bg_g) / 255.0,
+            f64::from(bb) / 255.0,
+            1.0,
+        );
+        paint(cr);
+
+        for (li, layer) in layers.iter().enumerate() {
+            let (r, g, b) = resolve_layer_rgb(&layer.color);
+            let a = (layer.alpha * intensity).clamp(0.01, 0.85);
+            let lt = t * layer.speed + (li as f64) * 1.1;
+            match layer.kind.as_str() {
+                "wave" => {
+                    if let (Some(move_to), Some(line_to), Some(set_lw), Some(stroke)) = (
+                        api.cairo_move_to,
+                        api.cairo_line_to,
+                        api.cairo_set_line_width,
+                        api.cairo_stroke,
+                    ) {
+                        set_lw(cr, (1.4 * layer.scale).clamp(0.8, 4.0));
+                        set_rgba(cr, f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0, a);
+                        let n = usize::from(layer.count.clamp(1, 12));
+                        for k in 0..n {
+                            let fk = k as f64;
+                            let y0 = height * (0.12 + 0.76 * (fk / (n.max(1) as f64)));
+                            for s in 0..=18 {
+                                let u = (s as f64) / 18.0;
+                                let x = u * width;
+                                let y = y0 + (u * 5.0 + lt + fk * 0.9).sin() * 14.0 * layer.scale;
+                                if s == 0 {
+                                    move_to(cr, x, y);
+                                } else {
+                                    line_to(cr, x, y);
+                                }
+                            }
+                            stroke(cr);
+                        }
+                    }
+                }
+                "particles" => {
+                    if let (Some(arc), Some(fill)) = (api.cairo_arc, api.cairo_fill) {
+                        let n = u32::from(layer.count.clamp(4, 48));
+                        for i in 0..n {
+                            let h1 = i.wrapping_mul(2_654_435_761).wrapping_add(li as u32 * 97);
+                            let h2 = h1.wrapping_mul(1_597_334_677);
+                            let px = (f64::from(h1 & 0xFFFF) / 65535.0) * width;
+                            let py = ((f64::from(h2 & 0xFFFF) / 65535.0) * height
+                                + lt * (12.0 + f64::from(i % 5) * 4.0))
+                                .rem_euclid(height);
+                            let tw = 0.4 + 0.6 * (lt * 2.2 + f64::from(i)).sin().abs();
+                            set_rgba(
+                                cr,
+                                f64::from(r) / 255.0,
+                                f64::from(g) / 255.0,
+                                f64::from(b) / 255.0,
+                                a * tw,
+                            );
+                            arc(cr, px, py, (1.5 * layer.scale).clamp(0.8, 5.0), 0.0, std::f64::consts::TAU);
+                            fill(cr);
+                        }
+                    }
+                }
+                "beam" => {
+                    if let (Some(move_to), Some(line_to), Some(close_path), Some(fill)) = (
+                        api.cairo_move_to,
+                        api.cairo_line_to,
+                        api.cairo_close_path,
+                        api.cairo_fill,
+                    ) {
+                        let pos = ((lt * 0.2).fract()) * (width + height + 140.0) - 70.0;
+                        let wb = 64.0 * layer.scale;
+                        set_rgba(cr, f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0, a);
+                        move_to(cr, pos - wb, 0.0);
+                        line_to(cr, pos + wb, 0.0);
+                        line_to(cr, pos + wb - height * 0.4, height);
+                        line_to(cr, pos - wb - height * 0.4, height);
+                        close_path(cr);
+                        fill(cr);
+                    }
+                }
+                "grid" => {
+                    if let (Some(move_to), Some(line_to), Some(set_lw), Some(stroke)) = (
+                        api.cairo_move_to,
+                        api.cairo_line_to,
+                        api.cairo_set_line_width,
+                        api.cairo_stroke,
+                    ) {
+                        let cell = (28.0 * layer.scale).clamp(14.0, 64.0);
+                        set_lw(cr, 1.0);
+                        set_rgba(cr, f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0, a);
+                        let mut x = 0.0;
+                        while x <= width {
+                            move_to(cr, x, 0.0);
+                            line_to(cr, x, height);
+                            x += cell;
+                        }
+                        let mut y = (lt * 10.0) % cell;
+                        while y <= height {
+                            move_to(cr, 0.0, y);
+                            line_to(cr, width, y);
+                            y += cell;
+                        }
+                        stroke(cr);
+                    }
+                }
+                _ => {
+                    if let (Some(arc), Some(fill)) = (api.cairo_arc, api.cairo_fill) {
+                        let n = u32::from(layer.count.clamp(1, 8));
+                        for i in 0..n {
+                            let fi = f64::from(i);
+                            let cx = width * (0.2 + 0.6 * (0.5 + 0.5 * (lt * 0.5 + fi * 1.3).sin()));
+                            let cy = height * (0.18 + 0.64 * (0.5 + 0.5 * (lt * 0.4 + fi * 1.7).cos()));
+                            let rad = width.max(height * 0.4) * 0.34 * layer.scale;
+                            set_rgba(
+                                cr,
+                                f64::from(r) / 255.0,
+                                f64::from(g) / 255.0,
+                                f64::from(b) / 255.0,
+                                a,
+                            );
+                            arc(cr, cx, cy, rad.max(18.0), 0.0, std::f64::consts::TAU);
+                            fill(cr);
+                        }
+                    }
+                }
+            }
+        }
+        restore(cr);
+    }
+}
+
+/// Opens a native GTK3 `GtkFileChooserDialog` for selecting a local image or font file cleanly,
+/// bypassing WebKit2GTK sandboxed `<input type="file">` restrictions.
+pub fn pick_native_file_gtk(
+    api: &WebKitApi,
+    parent_window: *mut c_void,
+    title: &str,
+    filter_label: &str,
+    patterns: &[&str],
+) -> Option<PathBuf> {
+    let (Some(dlg_new), Some(dlg_run), Some(get_file)) = (
+        api.gtk_file_chooser_dialog_new,
+        api.gtk_dialog_run,
+        api.gtk_file_chooser_get_filename,
+    ) else {
+        return None;
+    };
+    let c_title = WebKitApi::cstring(title);
+    let c_cancel = WebKitApi::cstring("Cancel");
+    let c_open = WebKitApi::cstring("Select");
+    unsafe {
+        let dlg = dlg_new(
+            c_title.as_ptr(),
+            parent_window,
+            GTK_FILE_CHOOSER_ACTION_OPEN,
+            c_cancel.as_ptr(),
+            GTK_RESPONSE_CANCEL,
+            c_open.as_ptr(),
+            GTK_RESPONSE_ACCEPT,
+            ptr::null::<libc::c_char>(),
+        );
+        if dlg.is_null() {
+            return None;
+        }
+        if let (Some(f_new), Some(f_name), Some(f_pat), Some(add_f)) = (
+            api.gtk_file_filter_new,
+            api.gtk_file_filter_set_name,
+            api.gtk_file_filter_add_pattern,
+            api.gtk_file_chooser_add_filter,
+        ) {
+            let filter = f_new();
+            if !filter.is_null() {
+                let c_lbl = WebKitApi::cstring(filter_label);
+                f_name(filter, c_lbl.as_ptr());
+                for pat in patterns {
+                    let c_pat = WebKitApi::cstring(pat);
+                    f_pat(filter, c_pat.as_ptr());
+                }
+                add_f(dlg, filter);
+            }
+        }
+        let resp = dlg_run(dlg);
+        let picked = if resp == GTK_RESPONSE_ACCEPT {
+            let raw = get_file(dlg);
+            if raw.is_null() {
+                None
+            } else {
+                let s = WebKitApi::cstr_to_string(raw);
+                (api.g_free)(raw as *mut c_void);
+                (!s.is_empty()).then(|| PathBuf::from(s))
+            }
+        } else {
+            None
+        };
+        (api.gtk_widget_destroy)(dlg);
+        picked
+    }
+}
+
 /// Propagates Dark / Light color scheme preference to GTK3 + WebKit2GTK (`prefers-color-scheme`)
 /// so every loaded website and native control updates live when the user toggles Dark / Light / System.
 pub fn apply_gtk_prefer_dark_theme(api: &WebKitApi, prefer_dark: bool) {
@@ -2884,11 +3223,37 @@ pub fn apply_theme_css_with_shell(
     shell_bg: &ShellBackgroundConfig,
     shell_image_path: Option<&Path>,
 ) {
+    apply_theme_css_with_shell_and_font(
+        api,
+        provider,
+        theme,
+        font_preset_id,
+        None,
+        shell_bg,
+        shell_image_path,
+    );
+}
+
+pub fn apply_theme_css_with_shell_and_font(
+    api: &WebKitApi,
+    provider: *mut c_void,
+    theme: &BrowserThemeColors,
+    font_preset_id: &str,
+    custom_gtk_font: Option<&str>,
+    shell_bg: &ShellBackgroundConfig,
+    shell_image_path: Option<&Path>,
+) {
     if provider.is_null() {
         return;
     }
     if let Some(load_fn) = api.gtk_css_provider_load_from_data {
-        let css = build_zenko_gtk_css_with_shell(theme, font_preset_id, shell_bg, shell_image_path);
+        let css = build_zenko_gtk_css_with_shell_and_font(
+            theme,
+            font_preset_id,
+            custom_gtk_font,
+            shell_bg,
+            shell_image_path,
+        );
         let c_css = WebKitApi::cstring(&css);
         unsafe {
             let _ = load_fn(provider, c_css.as_ptr(), -1, ptr::null_mut());

@@ -339,5 +339,14 @@ pub trait BrowserBackend: Send + Sync {
         Ok(serde_json::json!({ "trimmed": false, "backend": self.backend_name() }))
     }
 
+    /// Applies an AI/CLI browser customization op (widgets, animated backgrounds, themes,
+    /// fonts, icon packs, shell/home background images) live inside the active native engine.
+    async fn customize(&mut self, _payload: Value) -> Result<Value> {
+        Err(BrowserError::Tool(format!(
+            "live `customize` requires native Zenko Browser / WebKit backend (active: `{}`).",
+            self.backend_name()
+        )))
+    }
+
     async fn shutdown(&mut self) -> Result<()>;
 }

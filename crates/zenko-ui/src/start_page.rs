@@ -8,7 +8,10 @@
 use crate::home_backgrounds::{
     ZENKO_HOME_BACKGROUNDS_JS, ZENKO_HOME_BG_HOST_CSS, decompress_background_js,
 };
-use crate::icons::{ChromeIcon, IconPackStyle, ZENKO_ICON_MOTION_CSS, render_web_icon_svg};
+use crate::icons::{
+    ChromeIcon, IconPackStyle, ZENKO_ICON_MOTION_CSS, build_custom_fonts_face_css,
+    render_web_icon_svg,
+};
 use crate::internal_pages::safe_json_for_script;
 use serde_json::json;
 use std::collections::HashSet;
@@ -21,8 +24,8 @@ use zenko_browser_core::{
     ZBROWSER_HOME_SHORTCUT_COLUMNS, ZBROWSER_HOME_SHORTCUT_STYLES, ZBROWSER_HOME_WIDGET_COLUMNS,
     ZBROWSER_HOME_WIDGETS, ZBROWSER_HOME_WORLD_CLOCK_PRESETS, ZBROWSER_SEARCH_BANGS,
     ZBROWSER_SEARCH_ENGINES, ZBROWSER_URL_AUTOCOMPLETE_MAX, find_browser_search_engine,
-    find_font_preset, load_custom_bangs, load_home_feeds_cache, load_home_widgets_data,
-    load_pinned_shortcuts,
+    load_custom_bangs, load_custom_studio, load_home_feeds_cache, load_home_widgets_data,
+    load_pinned_shortcuts, resolve_font_spec,
 };
 
 fn escape_html(raw: &str) -> String {
@@ -191,8 +194,17 @@ pub fn render_start_page_html_with_home(
         true => "light",
         false => "dark",
     };
-    let font = find_font_preset(font_preset_id);
-    let icon_anim = match IconPackStyle::parse(icon_pack_id).is_animated() {
+    let custom_studio = load_custom_studio(data_dir);
+    let custom_fonts_css = build_custom_fonts_face_css(&custom_studio.fonts);
+    let custom_studio_json = safe_json_for_script(&json!({
+        "widgets": custom_studio.widgets,
+        "backgrounds": custom_studio.backgrounds,
+    }));
+    let font = resolve_font_spec(data_dir, font_preset_id);
+    let custom_icon_anim = custom_studio
+        .find_icon_pack(icon_pack_id)
+        .map(|p| p.animated);
+    let icon_anim = match custom_icon_anim.unwrap_or_else(|| IconPackStyle::parse(icon_pack_id).is_animated()) {
         true => "true",
         false => "false",
     };
@@ -283,6 +295,7 @@ pub fn render_start_page_html_with_home(
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>{app_name}</title>
+<style id="zenkoCustomFonts">{custom_fonts_css}</style>
 <style>
 :root {{
   color-scheme: {scheme};
@@ -382,6 +395,35 @@ body[data-backdrop="custom"].has-wall .bg-wall {{ opacity: 1; }}
   transition: opacity 220ms ease;
 }}
 body[data-backdrop="custom"].has-wall .bg-scrim {{ opacity: var(--wall-dim, 0.55); }}
+.bg-custom-frame {{
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms ease;
+}}
+body.has-custom-bg .bg-custom-frame {{ opacity: 1; }}
+.wg-card.span-2 {{ grid-column: 1 / -1; }}
+.wg-custom-frame {{
+  width: 100%;
+  border: 0;
+  display: block;
+  border-radius: 10px;
+  background: transparent;
+}}
+.wg-ai-tag {{
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+}}
 
 .canvas {{
   position: relative;
@@ -1856,6 +1898,7 @@ body.has-wall .wg-card {{
   <div class="bg-grid"></div>
   <div class="bg-glow"></div>
   <div class="bg-rb-host" id="bgCanvas" aria-hidden="true"></div>
+  <iframe class="bg-custom-frame" id="bgCustomFrame" sandbox="allow-scripts" title="Custom background" aria-hidden="true"></iframe>
 </div>
 <main class="canvas">
   <header class="time-head" id="timeHead">
@@ -1919,8 +1962,9 @@ body.has-wall .wg-card {{
   </div>
   <div class="dr-tabs" role="tablist">
     <button class="dr-tab active" type="button" data-dr-tab="widgets" role="tab">Widgets</button>
-    <button class="dr-tab" type="button" data-dr-tab="search" role="tab">Search Box</button>
+    <button class="dr-tab" type="button" data-dr-tab="search" role="tab">Search</button>
     <button class="dr-tab" type="button" data-dr-tab="shortcuts" role="tab">Shortcuts</button>
+    <button class="dr-tab" type="button" data-dr-tab="backdrop" role="tab">Backdrop</button>
   </div>
   <div class="dr-body" id="drBody"></div>
   <div class="dr-foot">
@@ -1940,9 +1984,11 @@ let SHORTCUTS = {shortcuts_json};
 let HOME_CFG = {home_json};
 let WIDGET_PREFS = {widget_prefs_json};
 let HOME_FEEDS = {feeds_cache_json};
+let CUSTOM_STUDIO = {custom_studio_json};
 let BG_PAL = {init_pal_json};
 const BG_CTRL = window.__zenkoMountHomeBg ? window.__zenkoMountHomeBg(document.getElementById('bgCanvas')) : null;
 if (BG_CTRL) BG_CTRL.setPalette(BG_PAL);
+let mountedCustomBgId = '';
 
 let editingId = null;
 let drawerOpen = false;
@@ -1971,6 +2017,7 @@ const shortcutsWrapEl = document.getElementById('shortcutsWrap');
 const widgetsWrapEl = document.getElementById('widgetsWrap');
 const widgetsGridEl = document.getElementById('widgetsGrid');
 const bgWallEl = document.getElementById('bgWall');
+const bgCustomFrameEl = document.getElementById('bgCustomFrame');
 const gridEl = document.getElementById('shortcutsGrid');
 const editorEl = document.getElementById('scEditor');
 const edTitleEl = document.getElementById('scEdTitle');
@@ -2072,6 +2119,53 @@ function persistHomePatch(patch, extra) {{
   if (drawerOpen) renderDrawerBody();
 }}
 
+function buildSandboxedCssVars(pal) {{
+  const p = pal || BG_PAL || {{}};
+  const cs = getComputedStyle(document.documentElement);
+  const fUi = cs.getPropertyValue('--font-ui').trim() || 'system-ui, sans-serif';
+  const fMono = cs.getPropertyValue('--font-mono').trim() || 'ui-monospace, monospace';
+  return `:root{{color-scheme:${{p.scheme || 'dark'}};--bg:${{p.bg || '#0a0a0b'}};--surface:${{p.surface || '#141417'}};--border:${{p.border || '#26262b'}};--text:${{p.text || '#f5f5f6'}};--muted:${{p.muted || '#a1a1aa'}};--accent:${{p.accent || '#ea5829'}};--raised:color-mix(in srgb,var(--text) 7%,var(--surface));--font-ui:${{fUi}};--font-mono:${{fMono}};}}`;
+}}
+
+function safeScriptPayload(obj) {{
+  return JSON.stringify(obj == null ? {{}} : obj).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026');
+}}
+
+function safeInlineScript(code) {{
+  return String(code || '').replace(/<\/script/gi, '<\\/script');
+}}
+
+function buildCustomBgSrcdoc(spec, pal) {{
+  const pJson = safeScriptPayload(pal || BG_PAL);
+  const vars = buildSandboxedCssVars(pal);
+  const userCss = String(spec.css || '').replace(/<\/style/gi, '<\\/style');
+  const userHtml = String(spec.html || '');
+  const userJs = safeInlineScript(spec.script || '');
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${{vars}}*{{box-sizing:border-box;margin:0;padding:0;}}html,body{{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:var(--font-ui);}}#zenkoBgCanvas{{position:fixed;inset:0;width:100%;height:100%;display:block;}}${{userCss}}</style></head><body><canvas id="zenkoBgCanvas"></canvas>${{userHtml}}<script>window.ZENKO_THEME=${{pJson}};window.addEventListener('message',(e)=>{{const m=e&&e.data;if(!m||m.type!=='zenko-theme'||!m.theme)return;window.ZENKO_THEME=m.theme;const r=document.documentElement.style;if(m.theme.scheme)r.colorScheme=m.theme.scheme;for(const k of ['bg','surface','border','text','muted','accent'])if(m.theme[k])r.setProperty('--'+k,m.theme[k]);if(typeof window.onZenkoTheme==='function')try{{window.onZenkoTheme(m.theme);}}catch(_){{}}}});try{{${{userJs}}}}catch(err){{console.error(err);}}if(typeof window.render==='function'){{const cv=document.getElementById('zenkoBgCanvas');const ctx=cv&&cv.getContext('2d');if(ctx){{const loop=(ts)=>{{const dpr=Math.min(window.devicePixelRatio||1,2);const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){{cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);}}ctx.setTransform(dpr,0,0,dpr,0,0);try{{window.render(ctx,w,h,ts*0.001,window.ZENKO_THEME);}}catch(_){{}}requestAnimationFrame(loop);}};requestAnimationFrame(loop);}}}}<\/script></body></html>`;
+}}
+
+function buildCustomWidgetSrcdoc(spec, pal) {{
+  const pJson = safeScriptPayload(pal || BG_PAL);
+  const dJson = safeScriptPayload(spec.data == null ? {{}} : spec.data);
+  const vars = buildSandboxedCssVars(pal);
+  const userCss = String(spec.css || '').replace(/<\/style/gi, '<\\/style');
+  const userHtml = String(spec.html || '');
+  const userJs = safeInlineScript(spec.script || '');
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${{vars}}*{{box-sizing:border-box;margin:0;padding:0;}}html,body{{width:100%;height:100%;overflow:hidden;background:transparent;color:var(--text);font:13px/1.45 var(--font-ui);-webkit-font-smoothing:antialiased;}}${{userCss}}</style></head><body>${{userHtml}}<script>window.ZENKO_THEME=${{pJson}};window.ZENKO_DATA=${{dJson}};window.addEventListener('message',(e)=>{{const m=e&&e.data;if(!m)return;if(m.type==='zenko-theme'&&m.theme){{window.ZENKO_THEME=m.theme;const r=document.documentElement.style;if(m.theme.scheme)r.colorScheme=m.theme.scheme;for(const k of ['bg','surface','border','text','muted','accent'])if(m.theme[k])r.setProperty('--'+k,m.theme[k]);if(typeof window.onZenkoTheme==='function')try{{window.onZenkoTheme(m.theme);}}catch(_){{}}}}else if(m.type==='zenko-data'){{window.ZENKO_DATA=m.data;if(typeof window.onZenkoData==='function')try{{window.onZenkoData(m.data);}}catch(_){{}}}}}});try{{${{userJs}}}}catch(err){{console.error(err);}}<\/script></body></html>`;
+}}
+
+function broadcastThemeToSandboxedFrames() {{
+  const msg = {{ type: 'zenko-theme', theme: BG_PAL }};
+  if (bgCustomFrameEl && bgCustomFrameEl.contentWindow) {{
+    try {{ bgCustomFrameEl.contentWindow.postMessage(msg, '*'); }} catch (_) {{}}
+  }}
+  document.querySelectorAll('.wg-custom-frame').forEach((fr) => {{
+    if (fr.contentWindow) {{
+      try {{ fr.contentWindow.postMessage(msg, '*'); }} catch (_) {{}}
+    }}
+  }});
+}}
+
 function applyHomeConfig(cfg) {{
   HOME_CFG = Object.assign({{
     show_clock: true,
@@ -2143,7 +2237,7 @@ function applyHomeConfig(cfg) {{
   document.documentElement.style.setProperty('--wall-dim', String(dim));
   document.documentElement.style.setProperty('--wall-blur', blurPx + 'px');
   const wp = String(HOME_CFG.wallpaper_url || '').trim();
-  const safeWp = wp && (wp.startsWith('https://') || wp.startsWith('http://') || wp.startsWith('data:image/'));
+  const safeWp = wp && (wp.startsWith('zenko://asset/') || wp.startsWith('https://') || wp.startsWith('http://') || wp.startsWith('data:image/'));
   if (HOME_CFG.backdrop === 'custom' && safeWp) {{
     bgWallEl.style.backgroundImage = 'url("' + wp.replace(/["\\\r\n]/g, '') + '")';
     document.body.classList.add('has-wall');
@@ -2151,9 +2245,27 @@ function applyHomeConfig(cfg) {{
     bgWallEl.style.backgroundImage = '';
     document.body.classList.remove('has-wall');
   }}
-  const isAnim = !!(BG_CTRL && BG_CTRL.isAnimated(HOME_CFG.backdrop || 'flat'));
-  document.body.classList.toggle('has-anim-bg', isAnim);
-  if (BG_CTRL) BG_CTRL.setMode(HOME_CFG.backdrop || 'flat');
+  const bdId = String(HOME_CFG.backdrop || 'flat');
+  const customBg = (CUSTOM_STUDIO && Array.isArray(CUSTOM_STUDIO.backgrounds))
+    ? CUSTOM_STUDIO.backgrounds.find((b) => b.id === bdId)
+    : null;
+  if (customBg && bgCustomFrameEl) {{
+    if (mountedCustomBgId !== customBg.id) {{
+      mountedCustomBgId = customBg.id;
+      bgCustomFrameEl.srcdoc = buildCustomBgSrcdoc(customBg, BG_PAL);
+    }}
+    document.body.classList.add('has-custom-bg', 'has-anim-bg');
+    if (BG_CTRL) BG_CTRL.setMode('flat');
+  }} else {{
+    if (mountedCustomBgId && bgCustomFrameEl) {{
+      mountedCustomBgId = '';
+      bgCustomFrameEl.removeAttribute('srcdoc');
+    }}
+    document.body.classList.remove('has-custom-bg');
+    const isAnim = !!(BG_CTRL && BG_CTRL.isAnimated(bdId));
+    document.body.classList.toggle('has-anim-bg', isAnim);
+    if (BG_CTRL) BG_CTRL.setMode(bdId);
+  }}
   updateClock();
   renderWidgets();
 }}
@@ -2251,6 +2363,28 @@ function wgHeaderHtml(id, label, idx, total, liveDot, extraHtml) {{
 }}
 
 function renderSingleWidget(id, idx, total) {{
+  const customW = (CUSTOM_STUDIO && Array.isArray(CUSTOM_STUDIO.widgets))
+    ? CUSTOM_STUDIO.widgets.find((w) => w.id === id)
+    : null;
+  if (customW) {{
+    const ico = customW.icon_svg
+      ? `<svg class="wg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${{customW.icon_svg}}</svg>`
+      : '<svg class="wg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"/></svg>';
+    const spanCls = customW.col_span === 2 ? ' span-2' : '';
+    const hPx = Math.max(110, Math.min(440, Number(customW.height_px) || 220));
+    const tag = customW.author === 'user' ? 'Custom' : 'AI';
+    const srcdoc = esc(buildCustomWidgetSrcdoc(customW, BG_PAL));
+    const titleHtml = `${{ico}}<span class="wg-title">${{esc(customW.label)}}</span><span class="wg-ai-tag">${{tag}}</span>`;
+    return `
+      <article class="wg-card${{spanCls}}" data-wg-id="${{esc(customW.id)}}">
+        <div class="wg-content">
+          ${{wgHeaderHtml(customW.id, customW.label, idx, total, true, titleHtml)}}
+          <iframe class="wg-custom-frame" data-cw-id="${{esc(customW.id)}}" sandbox="allow-scripts" style="height:${{hPx}}px" title="${{esc(customW.label)}}" srcdoc="${{srcdoc}}"></iframe>
+        </div>
+      </article>
+    `;
+  }}
+
   const meta = (HOME_CATALOG.widgets || []).find((w) => w.id === id);
   if (!meta) return '';
 
@@ -2831,6 +2965,24 @@ function renderDrawerBody() {{
     const colsHtml = (HOME_CATALOG.widget_columns || [1, 2, 3]).map((n) =>
       `<button class="dr-chip${{Number(HOME_CFG.widget_columns) === n ? ' active' : ''}}" type="button" data-dr-wg-cols="${{n}}">${{n}} col${{n === 1 ? '' : 's'}}</button>`
     ).join('');
+    const customList = (CUSTOM_STUDIO && Array.isArray(CUSTOM_STUDIO.widgets)) ? CUSTOM_STUDIO.widgets : [];
+    const customHtml = customList.length ? `
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="dr-sec-lbl"><span>AI &amp; Custom widgets</span><span>${{customList.length}}</span></div>
+        ${{customList.map((w) => {{
+          const on = active.includes(w.id);
+          return `
+            <div class="dr-wg-item${{on ? ' active' : ''}}">
+              <div style="min-width:0">
+                <div class="dr-wg-name">${{esc(w.label)}} <span class="wg-ai-tag" style="margin-left:4px">${{w.author === 'user' ? 'Custom' : 'AI'}}</span></div>
+                <div class="dr-wg-desc">${{esc(w.description || w.category || 'Custom sandboxed widget')}}</div>
+              </div>
+              <button class="wg-mini-btn${{on ? ' accent' : ''}}" type="button" data-dr-toggle-wg="${{esc(w.id)}}">${{on ? 'Added' : '+ Add'}}</button>
+            </div>
+          `;
+        }}).join('')}}
+      </div>
+    ` : '';
     const listHtml = (HOME_CATALOG.widgets || []).map((w) => {{
       const on = active.includes(w.id);
       return `
@@ -2848,10 +3000,69 @@ function renderDrawerBody() {{
         <div class="dr-sec-lbl"><span>Widget grid columns</span><span>${{active.length}} active</span></div>
         <div class="dr-seg">${{colsHtml}}</div>
       </div>
+      ${{customHtml}}
       <div style="display:flex;flex-direction:column;gap:8px">
         <div class="dr-sec-lbl"><span>Visual animated widgets</span></div>
         ${{listHtml}}
       </div>
+    `;
+    return;
+  }}
+
+  if (drawerTab === 'backdrop') {{
+    const curBd = String(HOME_CFG.backdrop || 'flat');
+    const customBgs = (CUSTOM_STUDIO && Array.isArray(CUSTOM_STUDIO.backgrounds))
+      ? CUSTOM_STUDIO.backgrounds.filter((b) => b.target !== 'shell')
+      : [];
+    const quickModes = [
+      {{ id: 'flat', label: 'Flat' }},
+      {{ id: 'grid', label: 'Grid' }},
+      {{ id: 'dots', label: 'Dots' }},
+      {{ id: 'glow', label: 'Glow' }},
+      {{ id: 'custom', label: 'Image' }},
+    ];
+    const modeChips = quickModes.map((m) =>
+      `<button class="dr-chip${{curBd === m.id ? ' active' : ''}}" type="button" data-dr-backdrop="${{m.id}}">${{m.label}}</button>`
+    ).join('');
+    const customBgHtml = customBgs.length ? `
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="dr-sec-lbl"><span>AI &amp; Custom backgrounds</span><span>${{customBgs.length}}</span></div>
+        ${{customBgs.map((b) => `
+          <div class="dr-wg-item${{curBd === b.id ? ' active' : ''}}">
+            <div style="min-width:0">
+              <div class="dr-wg-name">${{esc(b.label)}}</div>
+              <div class="dr-wg-desc">${{esc(b.description || b.category || 'Custom animation')}}</div>
+            </div>
+            <button class="wg-mini-btn${{curBd === b.id ? ' accent' : ''}}" type="button" data-dr-backdrop="${{esc(b.id)}}">${{curBd === b.id ? 'Active' : 'Use'}}</button>
+          </div>
+        `).join('')}}
+      </div>
+    ` : '';
+    const dim = Number(HOME_CFG.wallpaper_dim ?? 55);
+    const blur = Number(HOME_CFG.wallpaper_blur ?? 0);
+    drBodyEl.innerHTML = `
+      <div>
+        <div class="dr-sec-lbl"><span>Surface backdrop</span></div>
+        <div class="dr-seg" style="flex-wrap:wrap">${{modeChips}}</div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <div class="dr-sec-lbl"><span>Background image</span></div>
+        <input class="wg-in" id="drWallUrl" type="text" value="${{esc(HOME_CFG.wallpaper_url || '')}}" placeholder="https://... or /path/to/image.png" />
+        <div style="display:flex;gap:6px">
+          <button class="wg-mini-btn accent" type="button" id="drWallPick" style="flex:1">Upload image</button>
+          <button class="wg-mini-btn" type="button" id="drWallApply">Apply URL</button>
+          <button class="wg-mini-btn" type="button" id="drWallClear">Clear</button>
+        </div>
+        <div class="dr-row">
+          <span>Scrim dim (${{dim}}%)</span>
+          <input id="drWallDim" type="range" min="0" max="90" step="5" value="${{dim}}" style="width:120px;accent-color:var(--accent)" />
+        </div>
+        <div class="dr-row">
+          <span>Image blur (${{blur}}px)</span>
+          <input id="drWallBlur" type="range" min="0" max="24" step="1" value="${{blur}}" style="width:120px;accent-color:var(--accent)" />
+        </div>
+      </div>
+      ${{customBgHtml}}
     `;
     return;
   }}
@@ -3014,6 +3225,28 @@ window.__zenkoSyncSearchEngine = (engId) => {{
     renderEngineMenu();
   }}
 }};
+window.__zenkoSyncCustomStudio = (studio) => {{
+  if (studio && typeof studio === 'object') {{
+    CUSTOM_STUDIO = {{
+      widgets: Array.isArray(studio.widgets) ? studio.widgets : [],
+      backgrounds: Array.isArray(studio.backgrounds) ? studio.backgrounds : [],
+    }};
+    mountedCustomBgId = '';
+    applyHomeConfig(HOME_CFG);
+    if (drawerOpen) renderDrawerBody();
+  }}
+}};
+window.__zenkoUpdateCustomWidgetData = (wid, nextData) => {{
+  if (!wid) return;
+  if (CUSTOM_STUDIO && Array.isArray(CUSTOM_STUDIO.widgets)) {{
+    const hit = CUSTOM_STUDIO.widgets.find((w) => w.id === wid);
+    if (hit) hit.data = nextData;
+  }}
+  const fr = document.querySelector(`.wg-custom-frame[data-cw-id="${{wid}}"]`);
+  if (fr && fr.contentWindow) {{
+    try {{ fr.contentWindow.postMessage({{ type: 'zenko-data', data: nextData }}, '*'); }} catch (_) {{}}
+  }}
+}};
 
 /* ── Event Wiring ── */
 homeFabEl.addEventListener('click', () => setDrawerOpen(!drawerOpen));
@@ -3048,6 +3281,24 @@ drawerEl.addEventListener('click', (e) => {{
   if (scStyle) {{ persistHomePatch({{ shortcut_style: scStyle.dataset.drScStyle }}); return; }}
   const scCols = e.target.closest('[data-dr-sc-cols]');
   if (scCols) {{ persistHomePatch({{ shortcut_columns: Number(scCols.dataset.drScCols) || 6 }}); return; }}
+  const bdPick = e.target.closest('[data-dr-backdrop]');
+  if (bdPick) {{ persistHomePatch({{ backdrop: bdPick.dataset.drBackdrop }}); return; }}
+  if (e.target.closest('#drWallPick')) {{
+    postInternal({{ op: 'pick_image_file', target: 'home' }});
+    return;
+  }}
+  if (e.target.closest('#drWallApply')) {{
+    const inp = document.getElementById('drWallUrl');
+    const url = (inp && inp.value || '').trim();
+    if (url) {{
+      postInternal({{ op: 'import_image_url', target: 'home', url }});
+    }}
+    return;
+  }}
+  if (e.target.closest('#drWallClear')) {{
+    persistHomePatch({{ wallpaper_url: '', backdrop: 'flat' }});
+    return;
+  }}
   const tog = e.target.closest('[data-dr-toggle]');
   if (tog) {{
     const key = tog.dataset.drToggle;
@@ -3064,6 +3315,12 @@ drawerEl.addEventListener('input', (e) => {{
     syncSearchPlaceholder();
     clearTimeout(drPhTimer);
     drPhTimer = setTimeout(() => persistHomePatch({{ search_placeholder: val }}), 260);
+  }} else if (e.target && e.target.id === 'drWallDim') {{
+    const v = Math.max(0, Math.min(90, Number(e.target.value) || 0));
+    persistHomePatch({{ wallpaper_dim: v }});
+  }} else if (e.target && e.target.id === 'drWallBlur') {{
+    const v = Math.max(0, Math.min(24, Number(e.target.value) || 0));
+    persistHomePatch({{ wallpaper_blur: v }});
   }}
 }});
 
@@ -3343,6 +3600,11 @@ window.__zenkoApplyAppearance = (ap) => {{
     font_mono: ap.font_mono || BG_PAL.font_mono,
   }});
   if (BG_CTRL) BG_CTRL.setPalette(BG_PAL);
+  if (typeof ap.custom_fonts_css === 'string') {{
+    const fs = document.getElementById('zenkoCustomFonts');
+    if (fs) fs.textContent = ap.custom_fonts_css;
+  }}
+  broadcastThemeToSandboxedFrames();
   if (typeof ap.icon_anim === 'boolean') {{
     document.documentElement.dataset.iconAnim = ap.icon_anim ? 'true' : 'false';
   }}
@@ -3373,6 +3635,7 @@ requestHomeFeeds(false);
         font_display = font.display_stack,
         font_mono = font.mono_stack,
         font_tracking = font.letter_spacing,
+        custom_fonts_css = custom_fonts_css,
         icon_motion_css = ZENKO_ICON_MOTION_CSS,
         home_bg_host_css = ZENKO_HOME_BG_HOST_CSS,
         home_bg_js = ZENKO_HOME_BACKGROUNDS_JS,

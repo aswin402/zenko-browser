@@ -27,6 +27,7 @@ pub mod ffi;
 #[cfg(target_os = "linux")]
 mod input;
 
+pub mod customize;
 pub mod home_feeds;
 pub mod ipc;
 
@@ -77,7 +78,7 @@ fn print_help(default_standalone: bool) {
     };
     println!(
         "{ZBROWSER_APP_NAME} v{} — Ultra-light native cross-platform browser powered by Zenko\n\n\
-USAGE:\n  {bin} [OPTIONS] [URL ...]\n\n\
+USAGE:\n  {bin} [OPTIONS] [URL ...]\n  {bin} customize [--json '<json>' | --file <path> | status | image-import <src> | widget-list | ...]\n\n\
 OPTIONS:\n  \
   --standalone            Launch as standalone desktop browser (default for zenko-browser)\n  \
   --rpc                   Launch in stdin/stdout NDJSON sidecar mode (default for zenko-webkit)\n  \
@@ -101,8 +102,223 @@ OPTIONS:\n  \
     );
 }
 
+fn run_customize_cli(raw_args: &[String]) -> i32 {
+    let mut data_dir: Option<PathBuf> = None;
+    let mut socket_override: Option<PathBuf> = None;
+    let mut json_raw: Option<String> = None;
+    let mut json_file: Option<PathBuf> = None;
+    let mut target: Option<String> = None;
+    let mut scope: Option<String> = None;
+    let mut dim: Option<u64> = None;
+    let mut blur: Option<u64> = None;
+    let mut positionals: Vec<String> = Vec::new();
+
+    let mut i = 0usize;
+    while i < raw_args.len() {
+        match raw_args[i].as_str() {
+            "-h" | "--help" => {
+                println!(
+                    "zenko-browser customize — Live AI & CLI customization interface\n\n\
+USAGE:\n  \
+  zenko-browser customize --json '{{\"op\":\"status\"}}'\n  \
+  zenko-browser customize --file <payload.json>\n  \
+  zenko-browser customize status\n  \
+  zenko-browser customize image-import <path-or-url> [--target home|shell|both] [--dim 45] [--blur 0]\n  \
+  zenko-browser customize widget-list | bg-list | font-list | icon-pack-list\n  \
+  zenko-browser customize widget-delete <id> | bg-delete <id> | font-delete <id> | icon-pack-delete <id>\n  \
+  zenko-browser customize reset [--scope home|shell_bg|theme|all]\n\n\
+OPTIONS:\n  \
+  --data-dir <path>   Override Zenko data directory\n  \
+  --socket <path>     Override live IPC socket path"
+                );
+                return 0;
+            }
+            "--data-dir" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    data_dir = Some(PathBuf::from(v));
+                    i += 1;
+                }
+            }
+            "--socket" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    socket_override = Some(PathBuf::from(v));
+                    i += 1;
+                }
+            }
+            "--json" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    json_raw = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--file" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    json_file = Some(PathBuf::from(v));
+                    i += 1;
+                }
+            }
+            "--target" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    target = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--scope" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    scope = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--dim" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    dim = v.parse::<u64>().ok();
+                    i += 1;
+                }
+            }
+            "--blur" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    blur = v.parse::<u64>().ok();
+                    i += 1;
+                }
+            }
+            other => positionals.push(other.to_string()),
+        }
+        i += 1;
+    }
+
+    let payload: serde_json::Value = if let Some(raw) = json_raw {
+        match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": format!("invalid --json: {e}") }));
+                return 1;
+            }
+        }
+    } else if let Some(path) = json_file {
+        match std::fs::read_to_string(&path).and_then(|s| {
+            serde_json::from_str(&s)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        }) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": format!("invalid --file: {e}") }));
+                return 1;
+            }
+        }
+    } else {
+        let sub = positionals.first().map(String::as_str).unwrap_or("status");
+        match sub {
+            "status" | "get" => serde_json::json!({ "op": "status" }),
+            "widget-list" => serde_json::json!({ "op": "widget_list" }),
+            "bg-list" | "background-list" => serde_json::json!({ "op": "background_list" }),
+            "font-list" => serde_json::json!({ "op": "font_list" }),
+            "icon-pack-list" => serde_json::json!({ "op": "icon_pack_list" }),
+            "widget-delete" => serde_json::json!({
+                "op": "widget_delete",
+                "id": positionals.get(1).cloned().unwrap_or_default(),
+            }),
+            "bg-delete" | "background-delete" => serde_json::json!({
+                "op": "background_delete",
+                "id": positionals.get(1).cloned().unwrap_or_default(),
+            }),
+            "font-delete" => serde_json::json!({
+                "op": "font_delete",
+                "id": positionals.get(1).cloned().unwrap_or_default(),
+            }),
+            "icon-pack-delete" => serde_json::json!({
+                "op": "icon_pack_delete",
+                "id": positionals.get(1).cloned().unwrap_or_default(),
+            }),
+            "image-import" => {
+                let mut obj = serde_json::json!({
+                    "op": "image_import",
+                    "source": positionals.get(1).cloned().unwrap_or_default(),
+                    "target": target.unwrap_or_else(|| "home".to_string()),
+                });
+                if let Some(d) = dim {
+                    obj["dim"] = serde_json::json!(d);
+                }
+                if let Some(b) = blur {
+                    obj["blur"] = serde_json::json!(b);
+                }
+                obj
+            }
+            "reset" => serde_json::json!({
+                "op": "reset",
+                "scope": scope.unwrap_or_else(|| "all".to_string()),
+            }),
+            other => {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({
+                        "ok": false,
+                        "error": format!("unknown customize subcommand `{other}` (use --json or --help)")
+                    })
+                );
+                return 1;
+            }
+        }
+    };
+
+    let zcfg = StandaloneBrowserSettings::load_or_default(
+        &StandaloneBrowserSettings::default_config_path(),
+    );
+    let default_data_dir = zcfg.resolved_data_dir();
+    let resolved_data_dir = data_dir.unwrap_or_else(|| default_data_dir.clone());
+    let cfg_path = if resolved_data_dir == default_data_dir {
+        StandaloneBrowserSettings::default_config_path()
+    } else {
+        resolved_data_dir.join("zenko.toml")
+    };
+    let sock_path = socket_override
+        .unwrap_or_else(|| resolved_data_dir.join(ZBROWSER_IPC_SOCKET_NAME));
+
+    // Try live IPC first so any running standalone desktop window updates instantaneously.
+    if let Ok(Some(reply)) = ipc::try_send_rpc_to_existing_instance(&sock_path, "customize", &payload) {
+        if let Some(err) = reply.get("error").and_then(serde_json::Value::as_str) {
+            eprintln!("{}", serde_json::json!({ "ok": false, "live": true, "error": err }));
+            return 1;
+        }
+        let mut out = reply
+            .get("result")
+            .cloned()
+            .unwrap_or(reply);
+        if let Some(map) = out.as_object_mut() {
+            map.insert("live".into(), serde_json::json!(true));
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".into())
+        );
+        return 0;
+    }
+
+    // No live desktop instance listening — apply directly to data_dir + zenko.toml.
+    match customize::execute_customize_op(&resolved_data_dir, &cfg_path, &payload) {
+        Ok(effect) => {
+            let mut out = effect.response;
+            if let Some(map) = out.as_object_mut() {
+                map.insert("live".into(), serde_json::json!(false));
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".into())
+            );
+            0
+        }
+        Err(err) => {
+            eprintln!("{}", serde_json::json!({ "ok": false, "live": false, "error": err }));
+            1
+        }
+    }
+}
+
 pub fn run_cli(default_standalone: bool) {
-    let mut args = std::env::args().skip(1);
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    if raw_args.first().map(String::as_str) == Some("customize") {
+        std::process::exit(run_customize_cli(&raw_args[1..]));
+    }
+    let mut args = raw_args.into_iter();
     let mut standalone = default_standalone;
     let mut gui = default_standalone;
     let mut private_mode = false;

@@ -1399,12 +1399,49 @@ pub const ZBROWSER_HOME_ALIGNMENTS: &[HomeOptionDescriptor] = &[
 pub const ZBROWSER_HOME_SHORTCUT_COLUMNS: &[u8] = &[4, 5, 6, 8];
 pub const ZBROWSER_HOME_WIDGET_COLUMNS: &[u8] = &[1, 2, 3];
 pub const ZBROWSER_HOME_WIDGET_DATA_FILENAME: &str = "browser_home_widgets.json";
-pub const ZBROWSER_HOME_WALLPAPER_MAX_LEN: usize = 2_500_000;
+pub const ZBROWSER_HOME_WALLPAPER_MAX_LEN: usize = 12_000_000;
 pub const ZBROWSER_HOME_GREETING_MAX_LEN: usize = 80;
 pub const ZBROWSER_HOME_PLACEHOLDER_MAX_LEN: usize = 64;
 pub const ZBROWSER_HOME_NOTES_MAX_LEN: usize = 16_000;
 pub const ZBROWSER_HOME_TODOS_MAX: usize = 64;
 pub const ZBROWSER_HOME_WORLD_CLOCKS_MAX: usize = 8;
+
+/// AI Studio & Custom Assets constants (custom widgets, animations, fonts, icon packs, wallpapers).
+pub const ZBROWSER_CUSTOM_STUDIO_FILENAME: &str = "custom_studio.json";
+pub const ZBROWSER_ASSETS_DIR_NAME: &str = "assets";
+pub const ZBROWSER_ASSET_URI_PREFIX: &str = "zenko://asset/";
+pub const ZBROWSER_CUSTOM_WIDGET_ID_PREFIX: &str = "cw_";
+pub const ZBROWSER_CUSTOM_BG_ID_PREFIX: &str = "cbg_";
+pub const ZBROWSER_CUSTOM_FONT_ID_PREFIX: &str = "cfont_";
+pub const ZBROWSER_CUSTOM_ICON_ID_PREFIX: &str = "cicon_";
+pub const ZBROWSER_ASSET_IMAGE_MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const ZBROWSER_ASSET_FONT_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const ZBROWSER_CUSTOM_WIDGETS_MAX: usize = 24;
+pub const ZBROWSER_CUSTOM_BACKGROUNDS_MAX: usize = 24;
+pub const ZBROWSER_CUSTOM_FONTS_MAX: usize = 24;
+pub const ZBROWSER_CUSTOM_ICON_PACKS_MAX: usize = 16;
+pub const ZBROWSER_CUSTOM_CODE_MAX_BYTES: usize = 128 * 1024;
+pub const ZBROWSER_CUSTOMIZE_OPS: &[&str] = &[
+    "status",
+    "get",
+    "apply",
+    "set",
+    "widget_upsert",
+    "widget_update_data",
+    "widget_delete",
+    "widget_list",
+    "background_upsert",
+    "background_delete",
+    "background_list",
+    "font_import",
+    "font_delete",
+    "font_list",
+    "icon_pack_upsert",
+    "icon_pack_delete",
+    "icon_pack_list",
+    "image_import",
+    "reset",
+];
 
 /// Declarative free search engine descriptor shared across Zenko Browser GUI address bar,
 /// WebUI Browser Settings, and CLI diagnostics (zero hardcoding).

@@ -108,6 +108,9 @@ pub const CAIRO_FORMAT_ARGB32: c_int = 0;
 pub const CAIRO_FORMAT_A1: c_int = 3;
 pub const CAIRO_STATUS_SUCCESS: c_int = 0;
 pub const GDK_INTERP_BILINEAR: c_int = 2;
+pub const GTK_FILE_CHOOSER_ACTION_OPEN: c_int = 0;
+pub const GTK_RESPONSE_ACCEPT: c_int = -3;
+pub const GTK_RESPONSE_CANCEL: c_int = -6;
 
 #[repr(C)]
 pub struct GdkEventMotion {
@@ -458,6 +461,15 @@ pub struct WebKitApi {
     pub gtk_css_provider_load_from_data: Option<unsafe extern "C" fn(*mut c_void, *const c_char, isize, *mut *mut GError) -> GBoolean>,
     pub gtk_style_context_add_provider_for_screen: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, c_uint)>,
     pub gtk_main_do_event: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub gtk_file_chooser_dialog_new: Option<
+        unsafe extern "C" fn(*const c_char, *mut c_void, c_int, *const c_char, ...) -> *mut c_void,
+    >,
+    pub gtk_dialog_run: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    pub gtk_file_chooser_get_filename: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_char>,
+    pub gtk_file_filter_new: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub gtk_file_filter_set_name: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub gtk_file_filter_add_pattern: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub gtk_file_chooser_add_filter: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
 
     // GDK3 (Theme CSS Screen + DPI Floor + Native Pointer/Keyboard Synthesis)
     pub gdk_screen_get_default: Option<unsafe extern "C" fn() -> *mut c_void>,
@@ -488,13 +500,16 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void, *mut c_void, c_int, c_int)>,
     pub gdk_pixbuf_get_from_surface:
         Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int) -> *mut c_void>,
+    pub gdk_cairo_set_source_pixbuf: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, f64, f64)>,
 
-    // Optional GdkPixbuf (embedded Zenko Browser PNG app & topbar icon)
+    // Optional GdkPixbuf (embedded Zenko Browser PNG app & topbar icon + shell background images)
     pub gdk_pixbuf_loader_new: Option<unsafe extern "C" fn() -> *mut c_void>,
     pub gdk_pixbuf_loader_write: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut *mut GError) -> GBoolean>,
     pub gdk_pixbuf_loader_close: Option<unsafe extern "C" fn(*mut c_void, *mut *mut GError) -> GBoolean>,
     pub gdk_pixbuf_loader_get_pixbuf: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub gdk_pixbuf_scale_simple: Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int) -> *mut c_void>,
+    pub gdk_pixbuf_get_width: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    pub gdk_pixbuf_get_height: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
 
     // Optional glibc heap trim (`flutterff-rs` RAM diet)
     pub malloc_trim: Option<unsafe extern "C" fn(usize) -> c_int>,
@@ -517,6 +532,7 @@ pub struct WebKitApi {
     pub cairo_create: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub cairo_save: Option<unsafe extern "C" fn(*mut c_void)>,
     pub cairo_restore: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub cairo_translate: Option<unsafe extern "C" fn(*mut c_void, f64, f64)>,
     pub cairo_scale: Option<unsafe extern "C" fn(*mut c_void, f64, f64)>,
     pub cairo_set_source_rgba: Option<unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64)>,
     pub cairo_set_line_width: Option<unsafe extern "C" fn(*mut c_void, f64)>,
@@ -1174,6 +1190,13 @@ impl WebKitApi {
                     "gtk_style_context_add_provider_for_screen",
                 ),
                 gtk_main_do_event: load_opt_sym(gtk, "gtk_main_do_event"),
+                gtk_file_chooser_dialog_new: load_opt_sym(gtk, "gtk_file_chooser_dialog_new"),
+                gtk_dialog_run: load_opt_sym(gtk, "gtk_dialog_run"),
+                gtk_file_chooser_get_filename: load_opt_sym(gtk, "gtk_file_chooser_get_filename"),
+                gtk_file_filter_new: load_opt_sym(gtk, "gtk_file_filter_new"),
+                gtk_file_filter_set_name: load_opt_sym(gtk, "gtk_file_filter_set_name"),
+                gtk_file_filter_add_pattern: load_opt_sym(gtk, "gtk_file_filter_add_pattern"),
+                gtk_file_chooser_add_filter: load_opt_sym(gtk, "gtk_file_chooser_add_filter"),
 
                 gdk_screen_get_default: load_opt_sym(gdk, "gdk_screen_get_default"),
                 gdk_screen_get_rgba_visual: load_opt_sym(gdk, "gdk_screen_get_rgba_visual"),
@@ -1198,12 +1221,15 @@ impl WebKitApi {
                     "gdk_window_shape_combine_region",
                 ),
                 gdk_pixbuf_get_from_surface: load_opt_sym(gdk, "gdk_pixbuf_get_from_surface"),
+                gdk_cairo_set_source_pixbuf: load_opt_sym(gdk, "gdk_cairo_set_source_pixbuf"),
 
                 gdk_pixbuf_loader_new: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_loader_new")),
                 gdk_pixbuf_loader_write: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_loader_write")),
                 gdk_pixbuf_loader_close: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_loader_close")),
                 gdk_pixbuf_loader_get_pixbuf: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_loader_get_pixbuf")),
                 gdk_pixbuf_scale_simple: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_scale_simple")),
+                gdk_pixbuf_get_width: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_get_width")),
+                gdk_pixbuf_get_height: pixbuf.and_then(|h| load_opt_sym(h, "gdk_pixbuf_get_height")),
 
                 malloc_trim: load_opt_sym(std::ptr::null_mut(), "malloc_trim"),
 
@@ -1233,6 +1259,7 @@ impl WebKitApi {
                 cairo_create: load_opt_sym(cairo, "cairo_create"),
                 cairo_save: load_opt_sym(cairo, "cairo_save"),
                 cairo_restore: load_opt_sym(cairo, "cairo_restore"),
+                cairo_translate: load_opt_sym(cairo, "cairo_translate"),
                 cairo_scale: load_opt_sym(cairo, "cairo_scale"),
                 cairo_set_source_rgba: load_opt_sym(cairo, "cairo_set_source_rgba"),
                 cairo_set_line_width: load_opt_sym(cairo, "cairo_set_line_width"),

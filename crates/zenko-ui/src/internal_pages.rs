@@ -6,7 +6,10 @@
 //! handler `zenkoInternal` (zero open ports, zero external network requests).
 
 use crate::home_backgrounds::{ZENKO_HOME_BACKGROUNDS_JS, ZENKO_HOME_BG_HOST_CSS};
-use crate::icons::{IconPackStyle, ZENKO_ICON_MOTION_CSS, build_icon_packs_svg_payload};
+use crate::icons::{
+    IconPackStyle, ZENKO_ICON_MOTION_CSS, build_custom_fonts_face_css,
+    build_icon_packs_svg_payload_with_custom,
+};
 use serde_json::{Value, json};
 use std::path::Path;
 use zenko_browser_core::{
@@ -25,7 +28,8 @@ use zenko_browser_core::{
     ZBROWSER_THEME_PRESETS,
     ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_WINDOW_CONTROL_STYLES,
     find_font_preset, load_bookmark_categories, load_bookmarks_store, load_custom_adblock_rules,
-    load_custom_bangs, load_vault_credential_policy, load_workspace_store,
+    load_custom_bangs, load_custom_studio, load_vault_credential_policy, load_workspace_store,
+    resolve_font_spec,
 };
 
 fn sanitize_css_token(raw: &str, fallback: &str) -> String {
@@ -171,7 +175,69 @@ pub fn build_settings_state_payload_with_shield(
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
-    let home_backdrops: Vec<Value> = ZBROWSER_HOME_BACKDROPS
+    let custom_studio = load_custom_studio(data_dir);
+    let custom_fonts_css = build_custom_fonts_face_css(&custom_studio.fonts);
+
+    let mut font_presets: Vec<Value> = ZBROWSER_FONT_PRESETS
+        .iter()
+        .map(|f| json!(f))
+        .collect();
+    for cf in &custom_studio.fonts {
+        let fam = cf.family_name.trim();
+        let stack = if cf.css_stack.trim().is_empty() {
+            format!("\"{fam}\", system-ui, -apple-system, sans-serif")
+        } else {
+            cf.css_stack.clone()
+        };
+        let disp = if cf.display_stack.trim().is_empty() {
+            stack.clone()
+        } else {
+            cf.display_stack.clone()
+        };
+        let mono = if cf.mono_stack.trim().is_empty() {
+            "ui-monospace, \"JetBrains Mono\", monospace".to_string()
+        } else {
+            cf.mono_stack.clone()
+        };
+        font_presets.push(json!({
+            "id": cf.id,
+            "label": cf.label,
+            "category": "custom",
+            "brand": if cf.brand.trim().is_empty() { "Custom font" } else { cf.brand.as_str() },
+            "note": if !cf.note.trim().is_empty() {
+                cf.note.as_str()
+            } else if cf.asset_uri.is_empty() {
+                "Custom CSS font stack"
+            } else {
+                "Imported local font file"
+            },
+            "css_stack": stack,
+            "display_stack": disp,
+            "mono_stack": mono,
+            "gtk_family": if cf.gtk_family.trim().is_empty() { fam } else { cf.gtk_family.as_str() },
+            "letter_spacing": if cf.letter_spacing.trim().is_empty() { "0em" } else { cf.letter_spacing.as_str() },
+            "custom": true,
+        }));
+    }
+
+    let mut icon_packs: Vec<Value> = ZBROWSER_ICON_PACKS.iter().map(|p| json!(p)).collect();
+    for cp in &custom_studio.icon_packs {
+        icon_packs.push(json!({
+            "id": cp.id,
+            "label": cp.label,
+            "category": "custom",
+            "source": if cp.source.trim().is_empty() { "Custom SVG Pack" } else { cp.source.as_str() },
+            "animated": cp.animated,
+            "note": if !cp.note.trim().is_empty() {
+                cp.note.clone()
+            } else {
+                format!("{} custom icons · stroke {}", cp.icons.len(), cp.stroke_width)
+            },
+            "custom": true,
+        }));
+    }
+
+    let mut home_backdrops: Vec<Value> = ZBROWSER_HOME_BACKDROPS
         .iter()
         .map(|d| {
             json!({
@@ -183,6 +249,45 @@ pub fn build_settings_state_payload_with_shield(
             })
         })
         .collect();
+    let mut shell_bg_animated: Vec<Value> = ZBROWSER_SHELL_BG_ANIMATED
+        .iter()
+        .map(|a| json!(a))
+        .collect();
+    for bg in &custom_studio.backgrounds {
+        if bg.target != "shell" {
+            home_backdrops.push(json!({
+                "id": bg.id,
+                "label": bg.label,
+                "category": "Custom",
+                "animated": true,
+                "hint": if bg.description.trim().is_empty() { "Custom / AI animated background" } else { bg.description.as_str() },
+                "author": bg.author,
+                "custom": true,
+            }));
+        }
+        if bg.target != "home" && !bg.shell_layers.is_empty() {
+            shell_bg_animated.push(json!({
+                "id": bg.id,
+                "label": bg.label,
+                "hint": if bg.description.trim().is_empty() { "Custom / AI parametric shell animation" } else { bg.description.as_str() },
+                "author": bg.author,
+                "custom": true,
+            }));
+        }
+    }
+
+    let mut home_widgets: Vec<Value> = ZBROWSER_HOME_WIDGETS.iter().map(|w| json!(w)).collect();
+    for w in &custom_studio.widgets {
+        home_widgets.push(json!({
+            "id": w.id,
+            "label": w.label,
+            "category": if w.category.trim().is_empty() { "Custom" } else { w.category.as_str() },
+            "description": if w.description.trim().is_empty() { "AI / custom sandboxed widget" } else { w.description.as_str() },
+            "author": w.author,
+            "custom": true,
+        }));
+    }
+
     let home_shortcut_styles: Vec<Value> = ZBROWSER_HOME_SHORTCUT_STYLES
         .iter()
         .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
@@ -229,9 +334,9 @@ pub fn build_settings_state_payload_with_shield(
         "color_modes": ZBROWSER_COLOR_MODES,
         "shell_layouts": ZBROWSER_SHELL_LAYOUTS,
         "theme_presets": ZBROWSER_THEME_PRESETS,
-        "font_presets": ZBROWSER_FONT_PRESETS,
-        "icon_packs": ZBROWSER_ICON_PACKS,
-        "icon_svgs": build_icon_packs_svg_payload(),
+        "font_presets": font_presets,
+        "icon_packs": icon_packs,
+        "icon_svgs": build_icon_packs_svg_payload_with_custom(&custom_studio.icon_packs),
         "chrome_styles": ZBROWSER_CHROME_STYLES,
         "custom_bangs": custom_bangs,
         "containers": ZBROWSER_CONTAINER_PRESETS,
@@ -273,13 +378,14 @@ pub fn build_settings_state_payload_with_shield(
         obj.insert("home_search_variants".into(), json!(home_search_variants));
         obj.insert("home_search_sizes".into(), json!(home_search_sizes));
         obj.insert("home_search_radii".into(), json!(home_search_radii));
-        obj.insert("home_widgets".into(), json!(ZBROWSER_HOME_WIDGETS));
+        obj.insert("home_widgets".into(), json!(home_widgets));
         obj.insert("home_widget_columns".into(), json!(home_widget_columns));
         obj.insert("home_alignments".into(), json!(home_alignments));
         obj.insert("home_columns".into(), json!(home_columns));
         obj.insert("shell_bg_modes".into(), json!(ZBROWSER_SHELL_BG_MODES));
         obj.insert("shell_bg_gradients".into(), json!(ZBROWSER_SHELL_BG_GRADIENTS));
-        obj.insert("shell_bg_animated".into(), json!(ZBROWSER_SHELL_BG_ANIMATED));
+        obj.insert("shell_bg_animated".into(), json!(shell_bg_animated));
+        obj.insert("custom_fonts_css".into(), json!(custom_fonts_css));
     }
     payload
 }
@@ -812,10 +918,21 @@ pub fn render_settings_page_html_with_shield(
     shield_blocked_count: u64,
 ) -> String {
     let vars = shared_theme_css(theme);
-    let font = find_font_preset(&config.font_preset);
-    let icon_anim = match IconPackStyle::parse(&config.icon_pack).is_animated() {
-        true => "true",
-        false => "false",
+    let custom_studio = load_custom_studio(data_dir);
+    let custom_fonts_css = build_custom_fonts_face_css(&custom_studio.fonts);
+    let font = resolve_font_spec(data_dir, &config.font_preset);
+    let icon_anim = match custom_studio.find_icon_pack(&config.icon_pack) {
+        Some(cp) => {
+            if cp.animated {
+                "true"
+            } else {
+                "false"
+            }
+        }
+        None => match IconPackStyle::parse(&config.icon_pack).is_animated() {
+            true => "true",
+            false => "false",
+        },
     };
     let init_json = safe_json_for_script(&build_settings_state_payload_with_shield(
         data_dir,
@@ -833,6 +950,7 @@ pub fn render_settings_page_html_with_shield(
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Settings — {app_name}</title>
+<style id="zenkoCustomFonts">{custom_fonts_css}</style>
 <style>
 {vars}
 :root {{
@@ -2282,6 +2400,62 @@ body.searching .sec.has-matches {{ display: block; }}
   height: 17px;
 }}
 
+/* Custom AI Studio import panels & per-item delete buttons */
+.custom-bar {{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}}
+.custom-panel {{
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--rule);
+}}
+.custom-panel.open {{ display: flex; }}
+.custom-tag {{
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ctrl-border);
+  background: var(--bg);
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}}
+.custom-del {{
+  appearance: none;
+  -webkit-appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}}
+.custom-del:hover {{
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--bg);
+}}
+
 /* Zenko Shield text inputs & rule editor */
 .text-in {{
   appearance: none;
@@ -2711,6 +2885,19 @@ kbd {{
                 <button class="seg-btn" data-font-cat="modern" type="button">Modern</button>
                 <button class="seg-btn" data-font-cat="luxury" type="button">Luxury</button>
                 <button class="seg-btn" data-font-cat="mono" type="button">Mono</button>
+                <button class="seg-btn" data-font-cat="custom" type="button">Custom</button>
+              </div>
+            </div>
+            <div class="custom-bar">
+              <input id="customFontFile" type="file" accept=".woff2,.woff,.ttf,.otf,font/woff2,font/woff,font/ttf,font/otf" style="display:none" />
+              <button class="btn" id="btnImportFontFile" type="button">Import font file</button>
+              <button class="btn" id="btnToggleCssFont" type="button">Add CSS font</button>
+            </div>
+            <div class="custom-panel" id="cssFontPanel">
+              <div class="btn-row" style="width:100%">
+                <input class="text-in" id="cfLabel" type="text" placeholder="Font label (e.g. Satoshi)" style="flex:1;min-width:140px" aria-label="Custom font label" />
+                <input class="text-in" id="cfFamily" type="text" placeholder="CSS family or installed font name" style="flex:1.4;min-width:180px" aria-label="Custom font family" />
+                <button class="btn primary" id="btnSaveCssFont" type="button">Add &amp; apply</button>
               </div>
             </div>
             <div class="font-grid" id="fontGrid"></div>
@@ -2737,6 +2924,17 @@ kbd {{
                 <button class="seg-btn" data-icon-cat="modern" type="button">Modern</button>
                 <button class="seg-btn" data-icon-cat="company" type="button">Company</button>
                 <button class="seg-btn" data-icon-cat="minimal" type="button">Minimal</button>
+                <button class="seg-btn" data-icon-cat="custom" type="button">Custom</button>
+              </div>
+            </div>
+            <div class="custom-bar">
+              <button class="btn" id="btnToggleImportIcons" type="button">Import icon pack (JSON)</button>
+            </div>
+            <div class="custom-panel" id="iconImportPanel">
+              <textarea class="rules-box" id="ciJson" style="margin-top:0;min-height:84px" spellcheck="false" placeholder='{{"id":"cicon_my_pack","label":"My Vector Pack","stroke_width":1.6,"icons":{{"home":"<path d=\\"M3 10.5L12 3l9 7.5V20H3z\\"/>","search":"<circle cx=\\"11\\" cy=\\"11\\" r=\\"7\\"/><path d=\\"M20 20l-4-4\\"/>"}}}}' aria-label="Custom icon pack JSON"></textarea>
+              <div class="rules-foot" style="margin-top:0">
+                <span class="row-hint" style="margin-top:0">Sanitized 24×24 SVG primitives render natively in GTK chrome &amp; internal pages.</span>
+                <button class="btn primary" id="btnSaveCustomIcons" type="button">Import &amp; apply</button>
               </div>
             </div>
             <div class="icon-grid" id="iconGrid"></div>
@@ -2832,20 +3030,31 @@ kbd {{
           <div class="row stack" id="shellBgImageRow" data-search="shell background image wallpaper upload url png jpg webp">
             <div class="row-copy">
               <div class="row-label">Shell background image</div>
-              <div class="row-hint">Paste an HTTPS image URL or upload a local PNG/JPG/WebP (max 2.5 MB).</div>
+              <div class="row-hint">Upload a local PNG/JPG/WebP/GIF/AVIF (up to 16 MB), or paste an HTTPS URL or local file path.</div>
             </div>
             <div class="btn-row" style="width:100%">
-              <input class="text-in" id="cfgShellBgImageUrl" type="text" placeholder="https://... or upload an image" style="flex:1;min-width:180px" aria-label="Shell background image URL" />
-              <input id="shellBgImageFile" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
+              <input class="text-in" id="cfgShellBgImageUrl" type="text" placeholder="https://..., /path/to/image.png, or Upload image" style="flex:1;min-width:180px" aria-label="Shell background image URL" />
+              <input id="shellBgImageFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml" style="display:none" />
+              <button class="btn primary" id="btnShellBgApplyUrl" type="button">Apply</button>
               <button class="btn" id="btnShellBgUpload" type="button">Upload image</button>
               <button class="btn" id="btnShellBgClear" type="button">Clear</button>
             </div>
           </div>
-          <div class="row stack" id="shellBgAnimRow" data-search="shell background animated live aurora drift ember pulse starfield wave mesh prism sweep architect scan">
+          <div class="row stack" id="shellBgAnimRow" data-search="shell background animated live aurora drift ember pulse starfield wave mesh prism sweep architect scan custom ai">
             <input type="hidden" id="cfgShellBgAnim" value="aurora_drift" />
-            <div class="row-copy">
-              <div class="row-label">Animated shell preset</div>
-              <div class="row-hint">Rendered natively in low-CPU Cairo on Linux and Canvas2D on macOS/Windows, harmonized with your active palette.</div>
+            <div class="row-head">
+              <div class="row-copy">
+                <div class="row-label">Animated shell preset</div>
+                <div class="row-hint">Rendered natively in low-CPU Cairo on Linux and Canvas2D on macOS/Windows, harmonized with your active palette.</div>
+              </div>
+              <button class="btn" id="btnToggleShellAnimImport" type="button">Import animation (JSON)</button>
+            </div>
+            <div class="custom-panel" id="shellAnimImportPanel">
+              <textarea class="rules-box" id="cbgShellJson" style="margin-top:0;min-height:84px" spellcheck="false" placeholder='{{"id":"cbg_shell_pulse","label":"My Shell Aurora","target":"both","shell_layers":[{{"kind":"orb","cx":0.3,"cy":0.25,"radius":0.45,"color":"accent","alpha":0.22,"speed":0.4}}]}}' aria-label="Custom shell animation JSON"></textarea>
+              <div class="rules-foot" style="margin-top:0">
+                <span class="row-hint" style="margin-top:0">Parametric orb/wave/grid/beam/particles layers render natively in GTK3 Cairo &amp; macOS/Windows.</span>
+                <button class="btn primary" id="btnSaveShellAnim" type="button">Import &amp; apply</button>
+              </div>
             </div>
             <div class="sbg-anim-grid" id="shellBgAnimGrid" role="radiogroup" aria-label="Shell animated background"></div>
           </div>
@@ -3065,10 +3274,20 @@ kbd {{
             </div>
             <div id="homeActiveWidgets"></div>
           </div>
-          <div class="row stack" data-search="homescreen widgets library weather sky stocks sparklines crypto bitcoin air quality aqi uv currency fx solar moon orbit analog clock chronograph calendar rings">
-            <div class="row-copy">
-              <div class="row-label">Visual widget library</div>
-              <div class="row-hint">Only fetches zero-key live feeds for widgets you enable; all others stay 0-network.</div>
+          <div class="row stack" data-search="homescreen widgets library weather sky stocks sparklines crypto bitcoin air quality aqi uv currency fx solar moon orbit analog clock chronograph calendar rings custom ai">
+            <div class="row-head">
+              <div class="row-copy">
+                <div class="row-label">Visual widget library &amp; AI custom widgets</div>
+                <div class="row-hint">Built-in feeds stay 0-network unless enabled; AI agents or humans can import sandboxed visual widgets anytime.</div>
+              </div>
+              <button class="btn" id="btnToggleWidgetImport" type="button">Import widget (JSON)</button>
+            </div>
+            <div class="custom-panel" id="widgetImportPanel">
+              <textarea class="rules-box" id="cwJson" style="margin-top:0;min-height:84px" spellcheck="false" placeholder='{{"id":"cw_custom_card","label":"AI Focus Pulse","category":"AI","description":"Custom animated canvas widget","height_px":148,"html":"<canvas id=c style=width:100%;height:100%></canvas>","script":"const c=document.getElementById(&#39;c&#39;),x=c.getContext(&#39;2d&#39;);function f(t){{c.width=c.clientWidth;c.height=c.clientHeight;x.clearRect(0,0,c.width,c.height);x.fillStyle=getComputedStyle(document.documentElement).getPropertyValue(&#39;--accent&#39;);x.beginPath();x.arc(c.width/2,c.height/2,18+Math.sin(t/400)*6,0,7);x.fill();requestAnimationFrame(f);}}requestAnimationFrame(f);"}}' aria-label="Custom widget JSON"></textarea>
+              <div class="rules-foot" style="margin-top:0">
+                <span class="row-hint" style="margin-top:0">Runs inside a strict sandboxed iframe with live 60/30/10 theme tokens.</span>
+                <button class="btn primary" id="btnSaveCustomWidget" type="button">Import &amp; add</button>
+              </div>
             </div>
             <div class="wg-lib-grid" id="homeWidgetsGallery"></div>
           </div>
@@ -3095,11 +3314,24 @@ kbd {{
               <div class="dd-menu" role="listbox" aria-label="Content alignment"></div>
             </div>
           </div>
-          <div class="row stack" data-search="homescreen backdrop wallpaper flat grid dots glow custom background antigravity particle rays gradient ascii pattern waves ghost fibers topography light tunnel lightfall light pillar silk side rays light rays pixel blast line waves soft aurora particles grainient grid scan pixel snow lightning prismatic burst galaxy dither hyperspeed letter glitch shape grid">
+          <div class="row stack" data-search="homescreen backdrop wallpaper flat grid dots glow custom background antigravity particle rays gradient ascii pattern waves ghost fibers topography light tunnel lightfall light pillar silk side rays light rays pixel blast line waves soft aurora particles grainient grid scan pixel snow lightning prismatic burst galaxy dither hyperspeed letter glitch shape grid ai">
             <input type="hidden" id="cfgHomeBackdrop" value="flat" />
-            <div class="row-copy">
-              <div class="row-label">Canvas backdrop &amp; animated backgrounds</div>
-              <div class="row-hint">4 minimal patterns, custom background image, or 26 pure-Canvas animated atmospheres synced to your theme.</div>
+            <div class="row-head">
+              <div class="row-copy">
+                <div class="row-label">Canvas backdrop &amp; animated backgrounds</div>
+                <div class="row-hint">Minimal patterns, custom background image, 26 animated atmospheres, or AI-generated custom animations.</div>
+              </div>
+              <div class="btn-row">
+                <button class="btn" id="btnHomeQuickImage" type="button">Use custom image</button>
+                <button class="btn" id="btnToggleHomeBgImport" type="button">Import animation (JSON)</button>
+              </div>
+            </div>
+            <div class="custom-panel" id="homeBgImportPanel">
+              <textarea class="rules-box" id="cbgHomeJson" style="margin-top:0;min-height:84px" spellcheck="false" placeholder='{{"id":"cbg_my_anim","label":"AI Horizon","target":"home","script":"window.render=(ctx,w,h,t,th)=>{{ctx.clearRect(0,0,w,h);ctx.fillStyle=th.accent;ctx.globalAlpha=0.18;ctx.beginPath();ctx.arc(w*0.5+Math.sin(t)*90,h*0.45,160,0,7);ctx.fill();}};"}}' aria-label="Custom home animation JSON"></textarea>
+              <div class="rules-foot" style="margin-top:0">
+                <span class="row-hint" style="margin-top:0">Provide html/css/js (supports window.render(ctx,w,h,t,theme)) — sandboxed &amp; theme-synced.</span>
+                <button class="btn primary" id="btnSaveHomeBg" type="button">Import &amp; apply</button>
+              </div>
             </div>
             <div class="bd-cats" id="bdCatTabs" role="tablist" aria-label="Filter backgrounds"></div>
             <div class="bd-grid" id="bdGalleryGrid"></div>
@@ -3107,11 +3339,12 @@ kbd {{
           <div class="row stack" id="homeWallRow" data-search="homescreen custom wallpaper url image upload background">
             <div class="row-copy">
               <div class="row-label">Custom background image</div>
-              <div class="row-hint">Paste an HTTPS image URL or upload a local PNG/JPG/WebP (max 2.5 MB).</div>
+              <div class="row-hint">Upload a local PNG/JPG/WebP/GIF/AVIF (up to 16 MB), or paste an HTTPS URL or local file path.</div>
             </div>
             <div class="btn-row" style="width:100%">
-              <input class="text-in" id="cfgHomeWallpaperUrl" type="text" placeholder="https://... or upload an image" style="flex:1;min-width:180px" aria-label="Custom wallpaper URL" />
-              <input id="homeWallFile" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
+              <input class="text-in" id="cfgHomeWallpaperUrl" type="text" placeholder="https://..., /path/to/wallpaper.png, or Upload image" style="flex:1;min-width:180px" aria-label="Custom wallpaper URL" />
+              <input id="homeWallFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml" style="display:none" />
+              <button class="btn primary" id="btnHomeWallApplyUrl" type="button">Apply</button>
               <button class="btn" id="btnHomeWallUpload" type="button">Upload image</button>
               <button class="btn" id="btnHomeWallClear" type="button">Clear</button>
             </div>
@@ -3739,14 +3972,18 @@ function renderShellBgControls() {{
     const anims = STATE.shell_bg_animated || [];
     animEl.innerHTML = anims.map((a) => {{
       const sel = a.id === sbg.animated_id;
+      const customBadge = a.custom ? '<span class="custom-tag">AI</span>' : '';
+      const delBtn = a.custom
+        ? `<button class="custom-del" type="button" data-del-bg="${{esc(a.id)}}" aria-label="Delete ${{esc(a.label)}}" title="Delete custom animation">×</button>`
+        : '';
       return `
-        <button class="sbg-anim-card" type="button" role="radio" aria-checked="${{sel ? 'true' : 'false'}}" tabindex="${{sel ? '0' : '-1'}}" data-sbg-anim="${{esc(a.id)}}">
+        <div class="sbg-anim-card" role="radio" aria-checked="${{sel ? 'true' : 'false'}}" tabindex="${{sel ? '0' : '-1'}}" data-sbg-anim="${{esc(a.id)}}">
           <div class="sbg-anim-head">
-            <span class="sbg-anim-title"><span class="bd-live-dot" aria-hidden="true"></span>${{esc(a.label)}}</span>
-            ${{checkSvg}}
+            <span class="sbg-anim-title"><span class="bd-live-dot" aria-hidden="true"></span>${{esc(a.label)}} ${{customBadge}}</span>
+            <span style="display:inline-flex;align-items:center;gap:4px">${{delBtn}}${{checkSvg}}</span>
           </div>
           <div class="sbg-anim-hint">${{esc(a.hint || '')}}</div>
-        </button>
+        </div>
       `;
     }}).join('');
   }}
@@ -3922,14 +4159,17 @@ function renderBackdropGallery() {{
   const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
   gridEl.innerHTML = filtered.map((b) => {{
     const active = b.id === activeId;
+    const delBtn = b.custom
+      ? `<button class="custom-del" type="button" data-del-bg="${{esc(b.id)}}" aria-label="Delete ${{esc(b.label)}}" title="Delete custom background">×</button>`
+      : '';
     return `
-      <button class="bd-tile${{active ? ' active' : ''}}" type="button" data-home-backdrop="${{esc(b.id)}}" title="${{esc(b.hint || '')}}">
+      <div class="bd-tile${{active ? ' active' : ''}}" role="button" tabindex="0" data-home-backdrop="${{esc(b.id)}}" title="${{esc(b.hint || '')}}">
         <div class="bd-tile-info">
           <div class="bd-tile-name">${{esc(b.label)}}</div>
           <div class="bd-tile-cat">${{b.animated ? '<span class="bd-live-dot" aria-hidden="true"></span>' : ''}}<span>${{esc(b.category || 'Minimal')}}</span></div>
         </div>
-        ${{checkSvg}}
-      </button>
+        <span style="display:inline-flex;align-items:center;gap:4px">${{delBtn}}${{checkSvg}}</span>
+      </div>
     `;
   }}).join('');
 }}
@@ -3994,14 +4234,21 @@ function renderHomeWidgetsManager() {{
   }}
   libEl.innerHTML = catalog.map((w) => {{
     const on = active.includes(w.id);
+    const badge = w.custom ? `<span class="custom-tag">${{esc((w.author || 'Custom').slice(0, 10))}}</span>` : '';
+    const delBtn = w.custom
+      ? `<button class="btn" type="button" data-del-widget="${{esc(w.id)}}" title="Delete custom widget">Delete</button>`
+      : '';
     return `
       <div class="wg-lib-card${{on ? ' active' : ''}}">
         <div style="min-width:0">
-          <div class="wg-lib-name">${{esc(w.label)}}</div>
+          <div class="wg-lib-name" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span>${{esc(w.label)}}</span>${{badge}}</div>
           <div class="wg-lib-cat">${{esc(w.category)}}</div>
           <div class="wg-lib-desc">${{esc(w.description)}}</div>
         </div>
-        <button class="btn${{on ? ' primary' : ''}}" type="button" data-home-wg-toggle="${{esc(w.id)}}">${{on ? 'Added' : 'Add'}}</button>
+        <div class="btn-row" style="flex-direction:column;align-items:flex-end;gap:6px">
+          <button class="btn${{on ? ' primary' : ''}}" type="button" data-home-wg-toggle="${{esc(w.id)}}">${{on ? 'Added' : 'Add'}}</button>
+          ${{delBtn}}
+        </div>
       </div>
     `;
   }}).join('');
@@ -4220,8 +4467,11 @@ function renderFontGrid() {{
   grid.innerHTML = filtered.map((f, idx) => {{
     const active = f.id === activeId;
     const spanCls = (filtered.length % 2 === 1 && idx === filtered.length - 1) ? ' card-span' : '';
+    const delBtn = f.custom
+      ? `<button class="custom-del" type="button" data-del-font="${{esc(f.id)}}" aria-label="Delete ${{esc(f.label)}}" title="Delete custom font">×</button>`
+      : '';
     return `
-      <button class="font-card${{active ? ' active' : ''}}${{spanCls}}" data-font="${{esc(f.id)}}" type="button" title="${{esc(f.note)}}">
+      <div class="font-card${{active ? ' active' : ''}}${{spanCls}}" role="button" tabindex="0" data-font="${{esc(f.id)}}" title="${{esc(f.note)}}">
         <div class="font-left">
           <span class="font-aa" style="font-family:${{esc(f.display_stack)}}" aria-hidden="true">Aa</span>
           <div style="min-width:0">
@@ -4229,8 +4479,8 @@ function renderFontGrid() {{
             <div class="font-brand">${{esc(f.brand)}}</div>
           </div>
         </div>
-        ${{checkSvg}}
-      </button>
+        <span style="display:inline-flex;align-items:center;gap:4px">${{delBtn}}${{checkSvg}}</span>
+      </div>
     `;
   }}).join('');
   document.querySelectorAll('#fontFilter .seg-btn').forEach((b) => {{
@@ -4261,17 +4511,20 @@ function renderIconGrid() {{
       .map((k) => packSvg(p.id, k, '', 17))
       .join('');
     const meta = p.animated ? `${{p.source}} · Animated` : `${{p.source}}`;
+    const delBtn = p.custom
+      ? `<button class="custom-del" type="button" data-del-icon-pack="${{esc(p.id)}}" aria-label="Delete ${{esc(p.label)}}" title="Delete custom icon pack">×</button>`
+      : '';
     return `
-      <button class="icon-card${{active ? ' active' : ''}}${{spanCls}}" data-icon-pack="${{esc(p.id)}}" data-anim="${{p.animated ? 'true' : 'false'}}" type="button" title="${{esc(p.note)}}">
+      <div class="icon-card${{active ? ' active' : ''}}${{spanCls}}" role="button" tabindex="0" data-icon-pack="${{esc(p.id)}}" data-anim="${{p.animated ? 'true' : 'false'}}" title="${{esc(p.note)}}">
         <div class="icon-top">
           <div style="min-width:0">
             <div class="icon-name">${{esc(p.label)}}</div>
             <div class="icon-meta">${{esc(meta)}}</div>
           </div>
-          ${{checkSvg}}
+          <span style="display:inline-flex;align-items:center;gap:4px">${{delBtn}}${{checkSvg}}</span>
         </div>
         <div class="icon-strip" aria-hidden="true">${{strip}}</div>
-      </button>
+      </div>
     `;
   }}).join('');
   document.querySelectorAll('#iconFilter .seg-btn').forEach((b) => {{
@@ -4396,6 +4649,10 @@ function selectDropdownOption(wrap, optBtn) {{
 function hydrateControls() {{
   const cfg = STATE.config || {{}};
   const th = STATE.theme || {{}};
+  if (typeof STATE.custom_fonts_css === 'string') {{
+    const cfEl = document.getElementById('zenkoCustomFonts');
+    if (cfEl) cfEl.textContent = STATE.custom_fonts_css;
+  }}
   applyLiveCssVars(th);
   applyLiveFontVars(activeFontObj());
   applyActiveIconPackDom(activeIconPackId());
@@ -4791,6 +5048,10 @@ function saveCurrentSettings(themePatch) {{
 
 window.__zenkoApplyAppearance = (ap) => {{
   if (!ap) return;
+  if (typeof ap.custom_fonts_css === 'string') {{
+    const cfEl = document.getElementById('zenkoCustomFonts');
+    if (cfEl) cfEl.textContent = ap.custom_fonts_css;
+  }}
   applyLiveCssVars({{
     bg: ap.bg,
     surface: ap.surface,
@@ -4811,6 +5072,12 @@ window.__zenkoApplyAppearance = (ap) => {{
   if (ap.icon_pack) {{
     applyActiveIconPackDom(ap.icon_pack);
   }}
+}};
+
+window.__zenkoTriggerFileFallback = (target) => {{
+  const id = target === 'shell' ? 'shellBgImageFile' : (target === 'font' ? 'customFontFile' : 'homeWallFile');
+  const el = document.getElementById(id);
+  if (el) el.click();
 }};
 
 window.__zenkoSyncState = (next) => {{
@@ -5100,31 +5367,156 @@ document.getElementById('cfgHomeWallpaperBlur').addEventListener('input', (e) =>
   renderHomePreview(curHome, STATE.theme || {{}});
 }});
 
+document.getElementById('btnHomeQuickImage').addEventListener('click', () => {{
+  document.getElementById('cfgHomeBackdrop').value = 'custom';
+  renderBackdropGallery();
+  renderHomePreview(Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{ backdrop: 'custom' }}), STATE.theme || {{}});
+  saveCurrentSettings(null);
+  const row = document.getElementById('homeWallRow');
+  if (row) row.scrollIntoView({{ behavior: 'smooth', block: 'center' }});
+}});
 document.getElementById('btnHomeWallUpload').addEventListener('click', () => {{
-  document.getElementById('homeWallFile').click();
+  setStamp('Opening image picker...');
+  postInternal({{ op: 'pick_image_file', target: 'home' }});
+}});
+document.getElementById('btnHomeWallApplyUrl').addEventListener('click', () => {{
+  const url = (document.getElementById('cfgHomeWallpaperUrl').value || '').trim();
+  if (!url) return;
+  setStamp('Importing wallpaper...');
+  postInternal({{ op: 'import_image_url', target: 'home', url }});
+}});
+document.getElementById('cfgHomeWallpaperUrl').addEventListener('keydown', (e) => {{
+  if (e.key === 'Enter') {{
+    e.preventDefault();
+    const url = (e.target.value || '').trim();
+    if (url) {{
+      setStamp('Importing wallpaper...');
+      postInternal({{ op: 'import_image_url', target: 'home', url }});
+    }}
+  }}
 }});
 document.getElementById('homeWallFile').addEventListener('change', (e) => {{
   const file = e.target.files && e.target.files[0];
   if (!file) return;
-  if (file.size > 2500000) {{
-    setStamp('Image must be under 2.5 MB');
+  if (file.size > 16 * 1024 * 1024) {{
+    setStamp('Image must be under 16 MB');
     return;
   }}
   const reader = new FileReader();
   reader.onload = () => {{
     const url = String(reader.result || '');
     if (url.startsWith('data:image/')) {{
-      document.getElementById('cfgHomeWallpaperUrl').value = url;
-      document.getElementById('cfgHomeBackdrop').value = 'custom';
-      renderBackdropGallery();
-      saveCurrentSettings(null);
+      setStamp('Saving image...');
+      postInternal({{ op: 'import_image_data', target: 'home', filename: file.name || '', data_url: url }});
     }}
   }};
   reader.readAsDataURL(file);
+  e.target.value = '';
 }});
 document.getElementById('btnHomeWallClear').addEventListener('click', () => {{
   document.getElementById('cfgHomeWallpaperUrl').value = '';
   saveCurrentSettings(null);
+}});
+
+document.getElementById('btnImportFontFile').addEventListener('click', () => {{
+  setStamp('Opening font picker...');
+  postInternal({{ op: 'pick_font_file' }});
+}});
+document.getElementById('customFontFile').addEventListener('change', (e) => {{
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  if (file.size > 8 * 1024 * 1024) {{
+    setStamp('Font must be under 8 MB');
+    return;
+  }}
+  const reader = new FileReader();
+  reader.onload = () => {{
+    const url = String(reader.result || '');
+    if (url.startsWith('data:')) {{
+      setStamp('Importing font...');
+      postInternal({{ op: 'import_custom_font', filename: file.name || '', data_url: url, activate: true }});
+    }}
+  }};
+  reader.readAsDataURL(file);
+  e.target.value = '';
+}});
+document.getElementById('btnToggleCssFont').addEventListener('click', () => {{
+  document.getElementById('cssFontPanel').classList.toggle('open');
+}});
+document.getElementById('btnSaveCssFont').addEventListener('click', () => {{
+  const label = (document.getElementById('cfLabel').value || '').trim();
+  const family = (document.getElementById('cfFamily').value || '').trim();
+  if (!family) {{ setStamp('Enter a font family name'); return; }}
+  postInternal({{ op: 'import_custom_font', label: label || family, family_name: family, activate: true }});
+  document.getElementById('cfLabel').value = '';
+  document.getElementById('cfFamily').value = '';
+  document.getElementById('cssFontPanel').classList.remove('open');
+}});
+
+document.getElementById('btnToggleImportIcons').addEventListener('click', () => {{
+  document.getElementById('iconImportPanel').classList.toggle('open');
+}});
+document.getElementById('btnSaveCustomIcons').addEventListener('click', () => {{
+  const raw = (document.getElementById('ciJson').value || '').trim();
+  if (!raw) return;
+  try {{
+    const pack = JSON.parse(raw);
+    postInternal({{ op: 'import_custom_icon_pack', pack, activate: true }});
+    document.getElementById('ciJson').value = '';
+    document.getElementById('iconImportPanel').classList.remove('open');
+  }} catch (_) {{
+    setStamp('Invalid icon pack JSON');
+  }}
+}});
+
+document.getElementById('btnToggleShellAnimImport').addEventListener('click', () => {{
+  document.getElementById('shellAnimImportPanel').classList.toggle('open');
+}});
+document.getElementById('btnSaveShellAnim').addEventListener('click', () => {{
+  const raw = (document.getElementById('cbgShellJson').value || '').trim();
+  if (!raw) return;
+  try {{
+    const bg = JSON.parse(raw);
+    if (!bg.target) bg.target = 'shell';
+    postInternal({{ op: 'import_custom_background', background: bg, activate: true }});
+    document.getElementById('cbgShellJson').value = '';
+    document.getElementById('shellAnimImportPanel').classList.remove('open');
+  }} catch (_) {{
+    setStamp('Invalid animation JSON');
+  }}
+}});
+
+document.getElementById('btnToggleHomeBgImport').addEventListener('click', () => {{
+  document.getElementById('homeBgImportPanel').classList.toggle('open');
+}});
+document.getElementById('btnSaveHomeBg').addEventListener('click', () => {{
+  const raw = (document.getElementById('cbgHomeJson').value || '').trim();
+  if (!raw) return;
+  try {{
+    const bg = JSON.parse(raw);
+    if (!bg.target) bg.target = 'home';
+    postInternal({{ op: 'import_custom_background', background: bg, activate: true }});
+    document.getElementById('cbgHomeJson').value = '';
+    document.getElementById('homeBgImportPanel').classList.remove('open');
+  }} catch (_) {{
+    setStamp('Invalid background JSON');
+  }}
+}});
+
+document.getElementById('btnToggleWidgetImport').addEventListener('click', () => {{
+  document.getElementById('widgetImportPanel').classList.toggle('open');
+}});
+document.getElementById('btnSaveCustomWidget').addEventListener('click', () => {{
+  const raw = (document.getElementById('cwJson').value || '').trim();
+  if (!raw) return;
+  try {{
+    const widget = JSON.parse(raw);
+    postInternal({{ op: 'upsert_custom_widget', widget, enable: true }});
+    document.getElementById('cwJson').value = '';
+    document.getElementById('widgetImportPanel').classList.remove('open');
+  }} catch (_) {{
+    setStamp('Invalid widget JSON');
+  }}
 }});
 document.getElementById('cfgHomeSearchPlaceholder').addEventListener('input', (e) => {{
   const curHome = Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{
@@ -5201,25 +5593,42 @@ document.getElementById('cfgShellBgDim').addEventListener('input', (e) => {{
   renderLivePreview(STATE.theme || {{}});
 }});
 document.getElementById('btnShellBgUpload').addEventListener('click', () => {{
-  document.getElementById('shellBgImageFile').click();
+  setStamp('Opening image picker...');
+  postInternal({{ op: 'pick_image_file', target: 'shell' }});
+}});
+document.getElementById('btnShellBgApplyUrl').addEventListener('click', () => {{
+  const url = (document.getElementById('cfgShellBgImageUrl').value || '').trim();
+  if (!url) return;
+  setStamp('Importing shell image...');
+  postInternal({{ op: 'import_image_url', target: 'shell', url }});
+}});
+document.getElementById('cfgShellBgImageUrl').addEventListener('keydown', (e) => {{
+  if (e.key === 'Enter') {{
+    e.preventDefault();
+    const url = (e.target.value || '').trim();
+    if (url) {{
+      setStamp('Importing shell image...');
+      postInternal({{ op: 'import_image_url', target: 'shell', url }});
+    }}
+  }}
 }});
 document.getElementById('shellBgImageFile').addEventListener('change', (e) => {{
   const file = e.target.files && e.target.files[0];
   if (!file) return;
-  if (file.size > 2500000) {{
-    setStamp('Image must be under 2.5 MB');
+  if (file.size > 16 * 1024 * 1024) {{
+    setStamp('Image must be under 16 MB');
     return;
   }}
   const reader = new FileReader();
   reader.onload = () => {{
     const url = String(reader.result || '');
     if (url.startsWith('data:image/')) {{
-      document.getElementById('cfgShellBgImageUrl').value = url;
-      document.getElementById('cfgShellBgMode').value = 'image';
-      saveCurrentSettings(null);
+      setStamp('Saving image...');
+      postInternal({{ op: 'import_image_data', target: 'shell', filename: file.name || '', data_url: url }});
     }}
   }};
   reader.readAsDataURL(file);
+  e.target.value = '';
 }});
 document.getElementById('btnShellBgClear').addEventListener('click', () => {{
   document.getElementById('cfgShellBgImageUrl').value = '';
@@ -5328,6 +5737,34 @@ document.addEventListener('click', (e) => {{
     document.getElementById('cfgShellBgGrad').value = sbgGradBtn.dataset.sbgGrad || 'obsidian_glow';
     document.getElementById('cfgShellBgMode').value = 'gradient';
     saveCurrentSettings(null);
+    return;
+  }}
+
+  const delFont = e.target.closest('[data-del-font]');
+  if (delFont) {{
+    e.stopPropagation();
+    postInternal({{ op: 'delete_custom_font', id: delFont.dataset.delFont }});
+    return;
+  }}
+
+  const delIconPack = e.target.closest('[data-del-icon-pack]');
+  if (delIconPack) {{
+    e.stopPropagation();
+    postInternal({{ op: 'delete_custom_icon_pack', id: delIconPack.dataset.delIconPack }});
+    return;
+  }}
+
+  const delBg = e.target.closest('[data-del-bg]');
+  if (delBg) {{
+    e.stopPropagation();
+    postInternal({{ op: 'delete_custom_background', id: delBg.dataset.delBg }});
+    return;
+  }}
+
+  const delWidget = e.target.closest('[data-del-widget]');
+  if (delWidget) {{
+    e.stopPropagation();
+    postInternal({{ op: 'delete_custom_widget', id: delWidget.dataset.delWidget }});
     return;
   }}
 
@@ -5552,6 +5989,7 @@ hydrateControls();
 </html>"##,
         app_name = ZBROWSER_APP_NAME,
         pkg_version = env!("CARGO_PKG_VERSION"),
+        custom_fonts_css = custom_fonts_css,
         font_ui = font.css_stack,
         font_display = font.display_stack,
         font_mono = font.mono_stack,

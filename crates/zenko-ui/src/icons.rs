@@ -13,7 +13,44 @@
 //! - `phosphor_duotone` (phosphoricons.com duotone)
 
 use serde_json::{Map, Value, json};
-use zenko_browser_core::ZBROWSER_ICON_PACKS;
+use std::cell::RefCell;
+use zenko_browser_core::{CustomFontSpec, CustomIconPackSpec, ZBROWSER_ICON_PACKS};
+
+thread_local! {
+    static ACTIVE_CUSTOM_ICON_PACK: RefCell<Option<CustomIconPackSpec>> = const { RefCell::new(None) };
+}
+
+/// Sets or clears the thread-local custom icon pack override used by `render_gtk_icon_svg`
+/// and `render_web_icon_svg` when a `cicon_*` pack ID is active.
+pub fn set_active_custom_icon_pack_override(pack: Option<CustomIconPackSpec>) {
+    ACTIVE_CUSTOM_ICON_PACK.with(|cell| {
+        if let Ok(mut slot) = cell.try_borrow_mut() {
+            *slot = pack;
+        }
+    });
+}
+
+/// Generates `@font-face` CSS rules for all custom imported font files (`zenko://asset/fonts/...`).
+pub fn build_custom_fonts_face_css(custom_fonts: &[CustomFontSpec]) -> String {
+    let mut out = String::new();
+    for cf in custom_fonts {
+        if cf.asset_uri.is_empty() || cf.family_name.is_empty() {
+            continue;
+        }
+        let fam = cf.family_name.replace('"', "");
+        let fmt = match cf.asset_format.as_str() {
+            "woff2" => "woff2",
+            "woff" => "woff",
+            "opentype" => "opentype",
+            _ => "truetype",
+        };
+        out.push_str(&format!(
+            "@font-face {{ font-family: \"{fam}\"; src: url(\"{uri}\") format(\"{fmt}\"); font-display: swap; }}\n",
+            uri = cf.asset_uri
+        ));
+    }
+    out
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconPackStyle {
@@ -624,7 +661,7 @@ pub fn icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> &'static str {
     }
 }
 
-/// Renders a standalone concrete-color SVG suitable for GTK3 `gdk_pixbuf_loader` (`librsvg`).
+/// Renders a standalone concrete-color SVG suitable for GTK3 Cairo vector icons or `gdk_pixbuf_loader`.
 pub fn render_gtk_icon_svg(
     pack_id: &str,
     icon: ChromeIcon,
@@ -632,6 +669,33 @@ pub fn render_gtk_icon_svg(
     bg_hex: &str,
     size_px: u32,
 ) -> String {
+    let custom_hit: Option<(String, String, String, String)> =
+        ACTIVE_CUSTOM_ICON_PACK.with(|cell| {
+            let borrow = cell.try_borrow().ok()?;
+            let cp = borrow.as_ref()?;
+            if !cp.id.eq_ignore_ascii_case(pack_id.trim()) {
+                return None;
+            }
+            let inner = cp
+                .icons
+                .get(icon.key())
+                .cloned()
+                .unwrap_or_else(|| icon_inner_svg(IconPackStyle::LucideAnimated, icon).to_string());
+            Some((
+                inner,
+                cp.stroke_width.clone(),
+                cp.linecap.clone(),
+                cp.linejoin.clone(),
+            ))
+        });
+    if let Some((raw_inner, sw, cap, join)) = custom_hit {
+        let inner = raw_inner
+            .replace("currentColor", color_hex)
+            .replace("var(--bg, #0a0a0b)", bg_hex);
+        return format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size_px}" height="{size_px}" viewBox="0 0 24 24" fill="none" stroke="{color_hex}" stroke-width="{sw}" stroke-linecap="{cap}" stroke-linejoin="{join}">{inner}</svg>"#
+        );
+    }
     let pack = IconPackStyle::parse(pack_id);
     let inner = icon_inner_svg(pack, icon)
         .replace("currentColor", color_hex)
@@ -646,12 +710,37 @@ pub fn render_gtk_icon_svg(
 
 /// Renders an inline `<svg>` element using `currentColor` for `zenko://` HTML pages.
 pub fn render_web_icon_svg(pack_id: &str, icon: ChromeIcon, extra_class: &str) -> String {
-    let pack = IconPackStyle::parse(pack_id);
-    let inner = icon_inner_svg(pack, icon);
+    let custom_hit: Option<(String, String, String, String)> =
+        ACTIVE_CUSTOM_ICON_PACK.with(|cell| {
+            let borrow = cell.try_borrow().ok()?;
+            let cp = borrow.as_ref()?;
+            if !cp.id.eq_ignore_ascii_case(pack_id.trim()) {
+                return None;
+            }
+            let inner = cp
+                .icons
+                .get(icon.key())
+                .cloned()
+                .unwrap_or_else(|| icon_inner_svg(IconPackStyle::LucideAnimated, icon).to_string());
+            Some((
+                inner,
+                cp.stroke_width.clone(),
+                cp.linecap.clone(),
+                cp.linejoin.clone(),
+            ))
+        });
     let cls = match extra_class.trim().is_empty() {
         true => format!("zi {}", icon.anim_class()),
         false => format!("zi {} {}", icon.anim_class(), extra_class.trim()),
     };
+    if let Some((inner, sw, cap, join)) = custom_hit {
+        return format!(
+            r#"<svg class="{cls}" data-zi="{key}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="{sw}" stroke-linecap="{cap}" stroke-linejoin="{join}" aria-hidden="true">{inner}</svg>"#,
+            key = icon.key(),
+        );
+    }
+    let pack = IconPackStyle::parse(pack_id);
+    let inner = icon_inner_svg(pack, icon);
     format!(
         r#"<svg class="{cls}" data-zi="{key}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="{sw}" stroke-linecap="{cap}" stroke-linejoin="{join}" aria-hidden="true">{inner}</svg>"#,
         key = icon.key(),
@@ -689,9 +778,13 @@ html[data-icon-anim="true"] button:hover .zi-anim-lift,
 }
 "#;
 
-/// Exports all icon packs' SVG metadata and inner glyph strings as compact JSON
+/// Exports all built-in + custom icon packs' SVG metadata and inner glyph strings as compact JSON
 /// for instant zero-network live icon swapping and pack previews in `zenko://settings`.
 pub fn build_icon_packs_svg_payload() -> Value {
+    build_icon_packs_svg_payload_with_custom(&[])
+}
+
+pub fn build_icon_packs_svg_payload_with_custom(custom_packs: &[CustomIconPackSpec]) -> Value {
     let mut packs_obj = Map::new();
     for desc in ZBROWSER_ICON_PACKS {
         let style = IconPackStyle::parse(desc.id);
@@ -709,6 +802,32 @@ pub fn build_icon_packs_svg_payload() -> Value {
                 "cap": style.linecap(),
                 "join": style.linejoin(),
                 "anim": style.is_animated(),
+                "icons": icons_map,
+            }),
+        );
+    }
+    for cp in custom_packs {
+        let mut icons_map = Map::new();
+        for icon in WEB_EXPORT_ICONS {
+            let glyph = cp
+                .icons
+                .get(icon.key())
+                .map(|s| s.as_str())
+                .unwrap_or_else(|| icon_inner_svg(IconPackStyle::LucideAnimated, *icon));
+            icons_map.insert(icon.key().to_string(), Value::String(glyph.to_string()));
+        }
+        for (k, v) in &cp.icons {
+            icons_map
+                .entry(k.clone())
+                .or_insert_with(|| Value::String(v.clone()));
+        }
+        packs_obj.insert(
+            cp.id.clone(),
+            json!({
+                "sw": cp.stroke_width,
+                "cap": cp.linecap,
+                "join": cp.linejoin,
+                "anim": cp.animated,
                 "icons": icons_map,
             }),
         );

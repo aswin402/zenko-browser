@@ -11,8 +11,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zenko_browser_core::{
-    HomeWidgetsData, ZBROWSER_HOME_WALLPAPER_MAX_LEN, ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME,
-    load_home_feeds_cache, save_home_feeds_cache, write_owner_only_atomic,
+    HomeWidgetsData, ZBROWSER_ASSET_FONT_MAX_BYTES, ZBROWSER_ASSET_IMAGE_MAX_BYTES,
+    ZBROWSER_ASSET_URI_PREFIX, ZBROWSER_HOME_WALLPAPER_MAX_LEN,
+    ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME, expand_local_asset_path, import_font_asset_bytes,
+    import_image_asset_bytes, import_image_asset_from_data_url,
+    import_image_asset_from_local_path, load_home_feeds_cache, resolve_asset_file_path,
+    save_home_feeds_cache, write_owner_only_atomic,
 };
 
 const FEED_MAX_BYTES: &str = "393216";
@@ -544,9 +548,103 @@ fn is_safe_remote_image_url(url: &str) -> bool {
     true
 }
 
-/// Decodes a `data:image/...;base64,...` shell wallpaper immediately into `<data_dir>/shell_bg_image.<hash>.<ext>`
-/// so GTK3 CSS `url("file://...")` can display uploaded shell wallpapers cleanly.
+/// Downloads a validated remote image (`https://` / `http://`) safely into `<data_dir>/assets/images/`
+/// with magic-byte format detection, returning `(zenko://asset/images/..., local_path)`.
+pub fn import_remote_image_to_asset(data_dir: &Path, raw_url: &str) -> Option<(String, PathBuf)> {
+    if !is_safe_remote_image_url(raw_url) {
+        return None;
+    }
+    let cap = ZBROWSER_ASSET_IMAGE_MAX_BYTES.to_string();
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https,http",
+            "--max-time",
+            "12",
+            "--max-filesize",
+            &cap,
+            "-A",
+            "ZenkoBrowser/1.0",
+            raw_url.trim(),
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+    let hint = raw_url
+        .split(['?', '#'])
+        .next()
+        .and_then(|p| Path::new(p).extension())
+        .and_then(|e| e.to_str());
+    import_image_asset_bytes(data_dir, &out.stdout, hint).ok()
+}
+
+/// Downloads a validated remote font (`https://`) safely into `<data_dir>/assets/fonts/`.
+pub fn import_remote_font_to_asset(
+    data_dir: &Path,
+    raw_url: &str,
+) -> Option<(String, &'static str, PathBuf)> {
+    if !is_safe_remote_image_url(raw_url) {
+        return None;
+    }
+    let cap = ZBROWSER_ASSET_FONT_MAX_BYTES.to_string();
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https,http",
+            "--max-time",
+            "12",
+            "--max-filesize",
+            &cap,
+            "-A",
+            "ZenkoBrowser/1.0",
+            raw_url.trim(),
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+    let hint = raw_url
+        .split(['?', '#'])
+        .next()
+        .and_then(|p| Path::new(p).extension())
+        .and_then(|e| e.to_str());
+    import_font_asset_bytes(data_dir, &out.stdout, hint).ok()
+}
+
+/// Resolves any image source (`zenko://asset/...`, local path `/...` or `~/...` or `file://...`,
+/// `data:image/...`, or remote `https://...`) into a local cached asset `(zenko://asset/..., PathBuf)`.
+pub fn resolve_any_image_to_asset(data_dir: &Path, raw_input: &str) -> Option<(String, PathBuf)> {
+    let trimmed = raw_input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with(ZBROWSER_ASSET_URI_PREFIX) {
+        let p = resolve_asset_file_path(data_dir, trimmed)?;
+        return Some((trimmed.to_string(), p));
+    }
+    if trimmed.starts_with("data:image/") {
+        return import_image_asset_from_data_url(data_dir, trimmed).ok();
+    }
+    if expand_local_asset_path(trimmed).is_some() {
+        return import_image_asset_from_local_path(data_dir, trimmed).ok();
+    }
+    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        return import_remote_image_to_asset(data_dir, trimmed);
+    }
+    None
+}
+
+/// Decodes a `data:image/...;base64,...` shell wallpaper immediately into `<data_dir>/assets/images/`
+/// so Cairo and `zenko://asset/` can render uploaded shell wallpapers reliably.
 pub fn materialize_shell_bg_data_url(data_dir: &Path, raw_url: &str) -> Option<PathBuf> {
+    if let Ok((_, path)) = import_image_asset_from_data_url(data_dir, raw_url) {
+        return Some(path);
+    }
     let trimmed = raw_url.trim();
     if trimmed.is_empty() || trimmed.len() > ZBROWSER_HOME_WALLPAPER_MAX_LEN {
         return None;
@@ -578,40 +676,23 @@ pub fn materialize_shell_bg_data_url(data_dir: &Path, raw_url: &str) -> Option<P
 /// Returns a cached local image path for a remote shell background URL if already downloaded,
 /// or downloads it synchronously (intended for background threads).
 pub fn fetch_and_cache_shell_bg_remote(data_dir: &Path, raw_url: &str) -> Option<PathBuf> {
-    if !is_safe_remote_image_url(raw_url) {
-        return None;
+    if let Some(p) = resolve_asset_file_path(data_dir, raw_url) {
+        return Some(p);
     }
-    let tag = fnv1a64_hex(raw_url.trim().as_bytes());
-    let path = data_dir.join(format!("{ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME}_{tag}.img"));
-    if path.exists() {
-        return Some(path);
+    if let Some((_, p)) = import_remote_image_to_asset(data_dir, raw_url) {
+        return Some(p);
     }
-    let cap = ZBROWSER_HOME_WALLPAPER_MAX_LEN.to_string();
-    let out = Command::new("curl")
-        .args([
-            "-fsSL",
-            "--proto",
-            "=https,http",
-            "--max-time",
-            "10",
-            "--max-filesize",
-            &cap,
-            "-A",
-            "ZenkoBrowser/1.0",
-            raw_url.trim(),
-        ])
-        .output()
-        .ok()?;
-    if !out.status.success() || out.stdout.is_empty() || out.stdout.len() > ZBROWSER_HOME_WALLPAPER_MAX_LEN {
-        return None;
-    }
-    let _ = std::fs::create_dir_all(data_dir);
-    write_owner_only_atomic(&path, &out.stdout).ok()?;
-    Some(path)
+    None
 }
 
-/// Returns the already-cached local path for a remote shell background URL without blocking.
+/// Returns the already-cached local path for a `zenko://asset/` or legacy shell background URL without blocking.
 pub fn cached_shell_bg_remote_path(data_dir: &Path, raw_url: &str) -> Option<PathBuf> {
+    if let Some(p) = resolve_asset_file_path(data_dir, raw_url) {
+        return Some(p);
+    }
+    if let Ok((_, p)) = import_image_asset_from_local_path(data_dir, raw_url) {
+        return Some(p);
+    }
     if !is_safe_remote_image_url(raw_url) {
         return None;
     }

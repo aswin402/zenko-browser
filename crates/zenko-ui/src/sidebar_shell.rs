@@ -100,6 +100,7 @@ pub fn render_sidebar_shell_html(
 <head>
 <meta charset="utf-8" />
 <title>{ZBROWSER_APP_NAME} Sidebar</title>
+<style id="zenkoCustomFonts"></style>
 <style>
 :root {{
   color-scheme: {scheme};
@@ -826,7 +827,7 @@ function applyShellBg(cfg) {{
   }}
   if (m === 'image' && shellBgCfg.image_url) {{
     const u = String(shellBgCfg.image_url).trim();
-    if (u.startsWith('https://') || u.startsWith('http://') || u.startsWith('data:image/')) {{
+    if (u.startsWith('zenko://asset/') || u.startsWith('https://') || u.startsWith('http://') || u.startsWith('data:image/')) {{
       imgEl.style.display = 'block';
       imgEl.style.backgroundImage = 'url("' + u.replace(/["\\\r\n]/g, '') + '")';
       scrim.style.display = 'block';
@@ -858,7 +859,59 @@ function applyShellBg(cfg) {{
       ctx.fillRect(0, 0, w, h);
       const t = ts * 0.001;
       ctx.save();
-      if (preset === 'starfield') {{
+      const customLayers = Array.isArray(STATE.shell_custom_layers) && preset.startsWith('cbg_')
+        ? STATE.shell_custom_layers
+        : null;
+      if (customLayers && customLayers.length) {{
+        const pickCol = (c) => c === 'text' ? txtC : (c === 'accent' ? accC : (String(c || '').startsWith('#') ? c : accC));
+        for (let li = 0; li < customLayers.length; li++) {{
+          const L = customLayers[li] || {{}};
+          const col = pickCol(L.color);
+          const a = Math.max(0.02, Math.min(0.85, (Number(L.alpha) || 0.16) * intensity));
+          const lt = t * (Number(L.speed) || 0.6) + li * 1.1;
+          const cnt = Math.max(1, Math.min(48, Number(L.count) || 6));
+          const sc = Math.max(0.2, Math.min(3, Number(L.scale) || 1));
+          ctx.fillStyle = col; ctx.strokeStyle = col; ctx.globalAlpha = a;
+          if (L.kind === 'wave') {{
+            ctx.lineWidth = 1.4 * sc;
+            for (let k = 0; k < Math.min(cnt, 12); k++) {{
+              const y0 = h * (0.12 + 0.76 * (k / Math.max(1, Math.min(cnt, 12))));
+              ctx.beginPath();
+              for (let s = 0; s <= 18; s++) {{
+                const u = s / 18;
+                const y = y0 + Math.sin(u * 5 + lt + k * 0.9) * 14 * sc;
+                if (s === 0) ctx.moveTo(u * w, y); else ctx.lineTo(u * w, y);
+              }}
+              ctx.stroke();
+            }}
+          }} else if (L.kind === 'particles') {{
+            for (let i = 0; i < cnt; i++) {{
+              const px = (((i * 0.6180339 + li * 0.13) % 1) * w);
+              const py = (((i * 0.381966) * h + lt * (14 + (i % 5) * 4)) % h);
+              ctx.globalAlpha = a * (0.4 + 0.6 * Math.abs(Math.sin(lt * 2 + i)));
+              ctx.beginPath(); ctx.arc(px, py, 1.5 * sc, 0, Math.PI * 2); ctx.fill();
+            }}
+          }} else if (L.kind === 'beam') {{
+            const pos = ((lt * 0.2) % 1) * (w + h + 140) - 70;
+            const wb = 64 * sc;
+            ctx.beginPath();
+            ctx.moveTo(pos - wb, 0); ctx.lineTo(pos + wb, 0);
+            ctx.lineTo(pos + wb - h * 0.4, h); ctx.lineTo(pos - wb - h * 0.4, h);
+            ctx.closePath(); ctx.fill();
+          }} else if (L.kind === 'grid') {{
+            const cell = Math.max(14, Math.min(64, 28 * sc));
+            ctx.lineWidth = 1;
+            for (let x = 0; x <= w; x += cell) {{ ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke(); }}
+            for (let y = (lt * 10) % cell; y <= h; y += cell) {{ ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }}
+          }} else {{
+            for (let i = 0; i < Math.min(cnt, 8); i++) {{
+              const cx = w * (0.2 + 0.6 * (0.5 + 0.5 * Math.sin(lt * 0.5 + i * 1.3)));
+              const cy = h * (0.18 + 0.64 * (0.5 + 0.5 * Math.cos(lt * 0.4 + i * 1.7)));
+              ctx.beginPath(); ctx.arc(cx, cy, Math.max(18, Math.max(w, h * 0.4) * 0.34 * sc), 0, Math.PI * 2); ctx.fill();
+            }}
+          }}
+        }}
+      }} else if (preset === 'starfield') {{
         for (let i = 0; i < 36; i++) {{
           const s = i * 1.6180339;
           const x = ((s * 197.3) % 1) * w;
@@ -937,6 +990,10 @@ window.__zenkoApplyAppearance = (ap) => {{
   }}
   if (ap.font_ui) r.setProperty('--font-ui', ap.font_ui);
   if (ap.font_mono) r.setProperty('--font-mono', ap.font_mono);
+  if (typeof ap.custom_fonts_css === 'string') {{
+    const fs = document.getElementById('zenkoCustomFonts');
+    if (fs) fs.textContent = ap.custom_fonts_css;
+  }}
   if (typeof ap.icon_anim === 'boolean') {{
     document.documentElement.dataset.iconAnim = ap.icon_anim ? 'true' : 'false';
   }}

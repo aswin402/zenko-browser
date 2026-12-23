@@ -17,15 +17,17 @@ use crate::chrome::{
     ChromeExtraCallbacks, ChromeHandles, SidebarBookmarksCallbacks, SidebarTabCallbacks,
     SidebarTabRenderItem, apply_chrome_icons, apply_devtools_stage_frame,
     apply_gtk_prefer_dark_theme, apply_shell_layout_chrome,
-    apply_sidebar_stage_frame, apply_theme_css_with_shell, apply_viewport_stage_geometry,
+    apply_sidebar_stage_frame, apply_theme_css_with_shell_and_font, apply_viewport_stage_geometry,
     attach_minimal_chrome,
-    build_webkit_scrollbar_user_css, compute_devtools_pane_size, draw_shell_animated_bg_cairo,
+    build_webkit_scrollbar_user_css, compute_devtools_pane_size, decode_shell_image_pixbuf,
+    draw_shell_animated_bg_cairo, draw_shell_custom_layers_cairo, draw_shell_image_bg_cairo,
     ease_in_out_cubic, ease_out_cubic,
     focus_url_bar, hide_find_bar, hide_glance_bar, hide_palette_bar, hide_shield_bar,
     hide_sidebar_bm_folder_bar, hide_vault_prompt, is_find_bar_visible, is_glance_bar_visible,
     is_palette_bar_visible, is_shield_bar_visible, is_sidebar_bm_folder_bar_visible,
     is_sidebar_visible, is_vault_bar_visible, make_clean_tab_title,
-    normalize_human_url_input_with_bangs, refresh_url_autocomplete, set_compact_mode_chrome,
+    normalize_human_url_input_with_bangs, pick_native_file_gtk, refresh_url_autocomplete,
+    set_compact_mode_chrome,
     set_devtools_button_active, set_sidebar_bookmarks_mode,
     set_sidebar_visible, set_widget_name, show_find_bar, show_glance_bar, show_palette_bar,
     show_screenshot_popover, show_shield_bar, show_sidebar_bm_folder_bar, show_vault_prompt,
@@ -71,11 +73,15 @@ use crate::ffi::{
     WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
     WEBKIT_USER_STYLE_LEVEL_USER, WEBKIT_WEBSITE_DATA_MEMORY_CACHE, WebKitApi,
 };
+use crate::customize::{CustomizeApplyEffect, execute_customize_op};
 use crate::home_feeds::{
     cached_shell_bg_remote_path, fetch_and_cache_shell_bg_remote, fetch_enabled_home_feeds,
-    geocode_weather_city, materialize_shell_bg_data_url,
+    geocode_weather_city, import_remote_image_to_asset, materialize_shell_bg_data_url,
 };
-use crate::icons::{ChromeIcon, IconPackStyle, icon_inner_svg};
+use crate::icons::{
+    ChromeIcon, IconPackStyle, build_custom_fonts_face_css, icon_inner_svg,
+    set_active_custom_icon_pack_override,
+};
 use crate::input::{
     apply_webkit_focus_state, synthesize_gdk_click, synthesize_gdk_drag, synthesize_gdk_key,
     synthesize_gdk_motion,
@@ -104,12 +110,12 @@ use std::sync::OnceLock;
 use std::time::Instant;
 use zenko_browser_core::{
     AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY,
-    BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserThemeColors, BrowserVault,
+    BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserConfig, BrowserThemeColors, BrowserVault,
     ColorBreakdown, CustomBang, DownloadRisk, EffectiveMemoryBudget, HomePageConfig,
     HomeWidgetsData, NavigationPrivacyOptions, NetworkProxySpec, RgbColor, SavedLoginMeta,
-    ShellBackgroundConfig, StandaloneBrowserSettings, VaultCredentialPolicy,
+    ShellAnimLayer, ShellBackgroundConfig, StandaloneBrowserSettings, VaultCredentialPolicy,
     WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS,
-    WEB_STUDIO_TECH_PROBE_JS, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID,
+    WEB_STUDIO_TECH_PROBE_JS, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_ASSET_URI_PREFIX,
     ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
     ZBROWSER_BOOKMARKS_FILENAME,
     ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
@@ -138,19 +144,21 @@ use zenko_browser_core::{
     ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV,
     ZBROWSER_WEBKIT_SANDBOX_ENV, FULLPAGE_AUTOSCROLL_RESTORE_JS, ZoomMemoryStore,
     analyze_page_assets, analyze_page_palette, analyze_seo_signals, analyze_typography_probe,
-    build_eyedropper_promise_js, build_fullpage_autoscroll_prep_js,
+    asset_mime_for_path, build_eyedropper_promise_js, build_fullpage_autoscroll_prep_js,
     build_hover_inspector_toggle_js, build_picked_color_popover_js,
     build_reverse_image_search_url, build_typography_probe_js,
     canonical_origin, classify_download_filename, compute_effective_memory_budget,
     create_bookmark_category, current_utc_rfc3339, delete_bookmark_category,
     delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut, detect_idn_spoof,
-    detect_tech_stack, extract_url_host, find_container_preset, find_memory_saver_preset,
-    generate_default_strong_password, generate_session_farble_seed, is_credential_origin_match,
-    is_domain_in_list, is_local_or_private_host, load_bookmark_categories, load_bookmarks_store,
-    load_custom_bangs, load_home_widgets_data, load_pinned_shortcuts, load_vault_credential_policy,
-    load_zoom_memory,
+    detect_tech_stack, expand_local_asset_path, extract_url_host, find_container_preset,
+    find_memory_saver_preset, generate_default_strong_password, generate_session_farble_seed,
+    import_image_asset_from_data_url, import_image_asset_from_local_path,
+    is_credential_origin_match, is_domain_in_list, is_local_or_private_host,
+    load_bookmark_categories, load_bookmarks_store, load_custom_bangs, load_custom_studio,
+    load_home_widgets_data, load_pinned_shortcuts, load_vault_credential_policy, load_zoom_memory,
     parse_hex_rgb, parse_network_proxy_spec, record_history_visit_with_timestamp,
-    remove_vault_credential_policy, rename_bookmark_category, sample_system_health,
+    remove_vault_credential_policy, rename_bookmark_category, resolve_asset_file_path,
+    resolve_font_spec, sample_system_health,
     sanitize_asset_filename, sanitize_bulk_folder_name, sanitize_credential_meta_url,
     sanitize_navigation_url,
     save_custom_adblock_rules, save_home_widgets_data, save_standalone_browser_settings, save_vault_credential_policy,
@@ -487,6 +495,8 @@ struct EngineState {
     shell_layout: String,
     shell_bg: ShellBackgroundConfig,
     shell_bg_image_path: Option<PathBuf>,
+    shell_bg_pixbuf: *mut c_void,
+    shell_custom_layers: Vec<ShellAnimLayer>,
     shell_bg_anim_timer: c_uint,
     shell_bg_anim_start: Instant,
     home_config: HomePageConfig,
@@ -614,23 +624,32 @@ extern "C" fn on_zenko_uri_scheme_request(request: *mut c_void, _user_data: *mut
     if request.is_null() {
         return;
     }
-    let rendered: Option<(WebKitApi, String, &'static str)> = ENGINE.with(|cell| {
+    let rendered: Option<(WebKitApi, Vec<u8>, &'static str)> = ENGINE.with(|cell| {
         let Ok(borrow) = cell.try_borrow() else {
             return None;
         };
         let state = borrow.as_ref()?;
         let get_uri = state.api.webkit_uri_scheme_request_get_uri?;
         let uri = unsafe { WebKitApi::cstr_to_string(get_uri(request)) };
+        if uri.starts_with(ZBROWSER_ASSET_URI_PREFIX) {
+            if let Some(path) = resolve_asset_file_path(&state.data_dir, &uri)
+                && let Ok(bytes) = std::fs::read(&path)
+            {
+                let mime = asset_mime_for_path(&path);
+                return Some((state.api, bytes, mime));
+            }
+            return Some((state.api, Vec::new(), "application/octet-stream"));
+        }
         if let Some(bg_path) = uri.strip_prefix("zenko://bg/") {
             let clean_id = bg_path.split(['?', '#']).next().unwrap_or("");
             let js = zenko_ui::home_backgrounds::decompress_background_js(clean_id)
                 .unwrap_or_default();
-            return Some((state.api, js, "application/javascript; charset=utf-8"));
+            return Some((state.api, js.into_bytes(), "application/javascript; charset=utf-8"));
         }
         let (html, _) = state.render_internal_page_html(&uri);
-        Some((state.api, html, "text/html; charset=utf-8"))
+        Some((state.api, html.into_bytes(), "text/html; charset=utf-8"))
     });
-    let Some((api, body, content_type)) = rendered else {
+    let Some((api, raw, content_type)) = rendered else {
         return;
     };
     let (Some(bytes_new), Some(bytes_unref), Some(mem_stream), Some(finish)) = (
@@ -641,7 +660,6 @@ extern "C" fn on_zenko_uri_scheme_request(request: *mut c_void, _user_data: *mut
     ) else {
         return;
     };
-    let raw = body.as_bytes();
     let mime = WebKitApi::cstring(content_type);
     unsafe {
         let gbytes = bytes_new(raw.as_ptr() as *const c_void, raw.len());
@@ -3074,7 +3092,10 @@ extern "C" fn on_shell_bg_draw(
         let Some(state) = borrow.as_ref() else {
             return;
         };
-        if !state.gui || state.shell_bg.mode != "animated" {
+        if !state.gui {
+            return;
+        }
+        if state.shell_bg.mode != "animated" && state.shell_bg.mode != "image" {
             return;
         }
         let mut alloc = GtkAllocation {
@@ -3088,8 +3109,33 @@ extern "C" fn on_shell_bg_draw(
         }
         let w = f64::from(alloc.width.max(1));
         let h = f64::from(alloc.height.max(1));
+        if state.shell_bg.mode == "image" {
+            draw_shell_image_bg_cairo(
+                &state.api,
+                cr,
+                w,
+                h,
+                state.shell_bg_pixbuf,
+                &state.theme,
+                state.shell_bg.dim,
+            );
+            return;
+        }
         let t = state.shell_bg_anim_start.elapsed().as_secs_f64();
-        draw_shell_animated_bg_cairo(&state.api, cr, w, h, &state.theme, &state.shell_bg, t);
+        if !state.shell_custom_layers.is_empty() {
+            draw_shell_custom_layers_cairo(
+                &state.api,
+                cr,
+                w,
+                h,
+                &state.theme,
+                &state.shell_custom_layers,
+                state.shell_bg.dim,
+                t,
+            );
+        } else {
+            draw_shell_animated_bg_cairo(&state.api, cr, w, h, &state.theme, &state.shell_bg, t);
+        }
     });
     0
 }
@@ -3134,15 +3180,53 @@ extern "C" fn on_shell_bg_image_ready(user_data: *mut c_void) -> GBoolean {
         };
         if state.shell_bg.mode == "image" && state.shell_bg.image_url.trim() == msg.url {
             state.shell_bg_image_path = Some(msg.path);
-            apply_theme_css_with_shell(
+            state.reload_shell_bg_pixbuf();
+            let font = resolve_font_spec(&state.data_dir, &state.font_preset);
+            apply_theme_css_with_shell_and_font(
                 &state.api,
                 state.chrome.css_provider,
                 &state.theme,
                 &state.font_preset,
+                Some(&font.gtk_family),
                 &state.shell_bg,
                 state.shell_bg_image_path.as_deref(),
             );
             state.queue_shell_bg_redraw();
+        }
+    });
+    G_SOURCE_REMOVE
+}
+
+struct RemoteImageImportReadyMsg {
+    target: String,
+    asset_uri: Option<String>,
+}
+
+extern "C" fn on_remote_image_import_ready(user_data: *mut c_void) -> GBoolean {
+    if user_data.is_null() {
+        return G_SOURCE_REMOVE;
+    }
+    let msg = unsafe { *Box::from_raw(user_data as *mut RemoteImageImportReadyMsg) };
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let cfg_path = state.effective_config_path();
+        if let Some(uri) = msg.asset_uri {
+            let params = json!({
+                "op": "image_import",
+                "source": uri,
+                "target": msg.target,
+            });
+            if let Ok(effect) = execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                state.apply_customize_effect(effect);
+            }
+        } else {
+            let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+            state.sync_open_settings_tabs(&loaded.browser, Some("Could not download image from URL"));
         }
     });
     G_SOURCE_REMOVE
@@ -5108,7 +5192,7 @@ extern "C" fn on_internal_script_message(
                 state.push_shortcuts_sync();
             }
             "home_update" => {
-                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                let cfg_path = state.effective_config_path();
                 let mut loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
                 let bcfg = &mut loaded.browser;
                 let mut engine_changed = false;
@@ -5123,14 +5207,25 @@ extern "C" fn on_internal_script_message(
                     }
                 }
                 if let Some(hp) = obj.get("home")
-                    && let Ok(parsed_home) = serde_json::from_value::<HomePageConfig>(hp.clone())
+                    && let Ok(mut parsed_home) = serde_json::from_value::<HomePageConfig>(hp.clone())
                 {
+                    let raw_wall = parsed_home.wallpaper_url.trim().to_string();
+                    if raw_wall.starts_with("data:image/") {
+                        if let Ok((uri, _)) = import_image_asset_from_data_url(&state.data_dir, &raw_wall) {
+                            parsed_home.wallpaper_url = uri;
+                        }
+                    } else if expand_local_asset_path(&raw_wall).is_some()
+                        && let Ok((uri, _)) = import_image_asset_from_local_path(&state.data_dir, &raw_wall)
+                    {
+                        parsed_home.wallpaper_url = uri;
+                    }
                     let clean_home = parsed_home.sanitized();
                     bcfg.home = clean_home.clone();
                     state.home_config = clean_home;
                 }
                 let _ = save_standalone_browser_settings(&cfg_path, bcfg, &state.theme);
                 state.sync_open_home_tabs();
+                state.trigger_home_feeds_fetch(false);
                 if engine_changed {
                     let safe_eng = safe_json_for_script(&json!(&state.search_engine));
                     let expr = format!(
@@ -5306,7 +5401,7 @@ extern "C" fn on_internal_script_message(
                 let Some(patch) = obj.get("patch").and_then(Value::as_object) else {
                     return;
                 };
-                let cfg_path = StandaloneBrowserSettings::default_config_path();
+                let cfg_path = state.effective_config_path();
                 let mut loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
                 let bcfg = &mut loaded.browser;
 
@@ -5537,17 +5632,37 @@ extern "C" fn on_internal_script_message(
                     }
                 }
                 if let Some(sbg_val) = patch.get("shell_bg")
-                    && let Ok(parsed_sbg) =
+                    && let Ok(mut parsed_sbg) =
                         serde_json::from_value::<ShellBackgroundConfig>(sbg_val.clone())
                 {
+                    let raw_img = parsed_sbg.image_url.trim().to_string();
+                    if raw_img.starts_with("data:image/") {
+                        if let Ok((uri, _)) = import_image_asset_from_data_url(&state.data_dir, &raw_img) {
+                            parsed_sbg.image_url = uri;
+                        }
+                    } else if expand_local_asset_path(&raw_img).is_some()
+                        && let Ok((uri, _)) = import_image_asset_from_local_path(&state.data_dir, &raw_img)
+                    {
+                        parsed_sbg.image_url = uri;
+                    }
                     let clean_sbg = parsed_sbg.sanitized();
                     bcfg.shell_bg = clean_sbg.clone();
                     state.shell_bg = clean_sbg;
                 }
                 let mut home_changed = false;
                 if let Some(hp) = patch.get("home")
-                    && let Ok(parsed_home) = serde_json::from_value::<HomePageConfig>(hp.clone())
+                    && let Ok(mut parsed_home) = serde_json::from_value::<HomePageConfig>(hp.clone())
                 {
+                    let raw_wall = parsed_home.wallpaper_url.trim().to_string();
+                    if raw_wall.starts_with("data:image/") {
+                        if let Ok((uri, _)) = import_image_asset_from_data_url(&state.data_dir, &raw_wall) {
+                            parsed_home.wallpaper_url = uri;
+                        }
+                    } else if expand_local_asset_path(&raw_wall).is_some()
+                        && let Ok((uri, _)) = import_image_asset_from_local_path(&state.data_dir, &raw_wall)
+                    {
+                        parsed_home.wallpaper_url = uri;
+                    }
                     let clean_home = parsed_home.sanitized();
                     if state.home_config != clean_home {
                         home_changed = true;
@@ -5828,6 +5943,243 @@ extern "C" fn on_internal_script_message(
                     &cfg.browser,
                     Some("Container cookies & storage cleared"),
                 );
+            }
+            "pick_image_file" => {
+                let target = obj
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .unwrap_or("home")
+                    .trim()
+                    .to_ascii_lowercase();
+                if state.api.gtk_file_chooser_dialog_new.is_none() || state.window.is_null() {
+                    let safe_t = safe_json_for_script(&json!(&target));
+                    fire_and_forget_js(
+                        state.api,
+                        active_view,
+                        &format!(
+                            "(() => {{ if (window.__zenkoTriggerFileFallback) window.__zenkoTriggerFileFallback({safe_t}); }})()"
+                        ),
+                    );
+                    return;
+                }
+                if let Some(picked) = pick_native_file_gtk(
+                    &state.api,
+                    state.window,
+                    "Choose Background Image",
+                    "Images (PNG, JPEG, WebP, GIF, AVIF, SVG)",
+                    &["*.png", "*.jpg", "*.jpeg", "*.webp", "*.gif", "*.avif", "*.svg"],
+                ) {
+                    let cfg_path = state.effective_config_path();
+                    let params = json!({
+                        "op": "image_import",
+                        "source": picked.to_string_lossy(),
+                        "target": target,
+                    });
+                    match execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                        Ok(effect) => state.apply_customize_effect(effect),
+                        Err(err) => {
+                            let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                            state.sync_open_settings_tabs(&loaded.browser, Some(&err));
+                        }
+                    }
+                }
+            }
+            "import_image_data" => {
+                let target = obj
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .unwrap_or("home")
+                    .trim()
+                    .to_ascii_lowercase();
+                let data_url = obj.get("data_url").and_then(Value::as_str).unwrap_or("");
+                let cfg_path = state.effective_config_path();
+                let params = json!({
+                    "op": "image_import",
+                    "source": data_url,
+                    "target": target,
+                });
+                match execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                    Ok(effect) => state.apply_customize_effect(effect),
+                    Err(err) => {
+                        let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                        state.sync_open_settings_tabs(&loaded.browser, Some(&err));
+                    }
+                }
+            }
+            "import_image_url" => {
+                let target = obj
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .unwrap_or("home")
+                    .trim()
+                    .to_ascii_lowercase();
+                let raw_url = obj
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if raw_url.is_empty() {
+                    return;
+                }
+                if raw_url.starts_with("https://") || raw_url.starts_with("http://") {
+                    let data_dir = state.data_dir.clone();
+                    let idle_fn = state.api.g_idle_add;
+                    let _ = std::thread::Builder::new()
+                        .name("zenko-img-import".into())
+                        .spawn(move || {
+                            let asset_uri = import_remote_image_to_asset(&data_dir, &raw_url)
+                                .map(|(u, _)| u);
+                            let msg = Box::new(RemoteImageImportReadyMsg { target, asset_uri });
+                            unsafe {
+                                idle_fn(
+                                    on_remote_image_import_ready,
+                                    Box::into_raw(msg) as *mut c_void,
+                                )
+                            };
+                        });
+                } else {
+                    let cfg_path = state.effective_config_path();
+                    let params = json!({
+                        "op": "image_import",
+                        "source": raw_url,
+                        "target": target,
+                    });
+                    match execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                        Ok(effect) => state.apply_customize_effect(effect),
+                        Err(err) => {
+                            let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                            state.sync_open_settings_tabs(&loaded.browser, Some(&err));
+                        }
+                    }
+                }
+            }
+            "pick_font_file" => {
+                if state.api.gtk_file_chooser_dialog_new.is_none() || state.window.is_null() {
+                    fire_and_forget_js(
+                        state.api,
+                        active_view,
+                        "(() => { if (window.__zenkoTriggerFileFallback) window.__zenkoTriggerFileFallback('font'); })()",
+                    );
+                    return;
+                }
+                if let Some(picked) = pick_native_file_gtk(
+                    &state.api,
+                    state.window,
+                    "Import Font File",
+                    "Fonts (WOFF2, WOFF, TTF, OTF)",
+                    &["*.woff2", "*.woff", "*.ttf", "*.otf"],
+                ) {
+                    let cfg_path = state.effective_config_path();
+                    let params = json!({
+                        "op": "font_import",
+                        "source": picked.to_string_lossy(),
+                        "activate": true,
+                    });
+                    match execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                        Ok(effect) => state.apply_customize_effect(effect),
+                        Err(err) => {
+                            let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                            state.sync_open_settings_tabs(&loaded.browser, Some(&err));
+                        }
+                    }
+                }
+            }
+            "import_custom_font" => {
+                let mut params = Value::Object(obj.clone());
+                if let Some(map) = params.as_object_mut() {
+                    map.insert("op".into(), json!("font_import"));
+                }
+                let cfg_path = state.effective_config_path();
+                match execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                    Ok(effect) => state.apply_customize_effect(effect),
+                    Err(err) => {
+                        let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                        state.sync_open_settings_tabs(&loaded.browser, Some(&err));
+                    }
+                }
+            }
+            "delete_custom_font" => {
+                let cfg_path = state.effective_config_path();
+                let params = json!({
+                    "op": "font_delete",
+                    "id": obj.get("id").and_then(Value::as_str).unwrap_or(""),
+                });
+                if let Ok(effect) = execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                    state.apply_customize_effect(effect);
+                }
+            }
+            "import_custom_icon_pack" => {
+                let mut params = Value::Object(obj.clone());
+                if let Some(map) = params.as_object_mut() {
+                    map.insert("op".into(), json!("icon_pack_upsert"));
+                }
+                let cfg_path = state.effective_config_path();
+                match execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                    Ok(effect) => state.apply_customize_effect(effect),
+                    Err(err) => {
+                        let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                        state.sync_open_settings_tabs(&loaded.browser, Some(&err));
+                    }
+                }
+            }
+            "delete_custom_icon_pack" => {
+                let cfg_path = state.effective_config_path();
+                let params = json!({
+                    "op": "icon_pack_delete",
+                    "id": obj.get("id").and_then(Value::as_str).unwrap_or(""),
+                });
+                if let Ok(effect) = execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                    state.apply_customize_effect(effect);
+                }
+            }
+            "import_custom_background" => {
+                let mut params = Value::Object(obj.clone());
+                if let Some(map) = params.as_object_mut() {
+                    map.insert("op".into(), json!("background_upsert"));
+                }
+                let cfg_path = state.effective_config_path();
+                match execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                    Ok(effect) => state.apply_customize_effect(effect),
+                    Err(err) => {
+                        let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                        state.sync_open_settings_tabs(&loaded.browser, Some(&err));
+                    }
+                }
+            }
+            "delete_custom_background" => {
+                let cfg_path = state.effective_config_path();
+                let params = json!({
+                    "op": "background_delete",
+                    "id": obj.get("id").and_then(Value::as_str).unwrap_or(""),
+                });
+                if let Ok(effect) = execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                    state.apply_customize_effect(effect);
+                }
+            }
+            "upsert_custom_widget" => {
+                let mut params = Value::Object(obj.clone());
+                if let Some(map) = params.as_object_mut() {
+                    map.insert("op".into(), json!("widget_upsert"));
+                }
+                let cfg_path = state.effective_config_path();
+                match execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                    Ok(effect) => state.apply_customize_effect(effect),
+                    Err(err) => {
+                        let loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
+                        state.sync_open_settings_tabs(&loaded.browser, Some(&err));
+                    }
+                }
+            }
+            "delete_custom_widget" => {
+                let cfg_path = state.effective_config_path();
+                let params = json!({
+                    "op": "widget_delete",
+                    "id": obj.get("id").and_then(Value::as_str).unwrap_or(""),
+                });
+                if let Ok(effect) = execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                    state.apply_customize_effect(effect);
+                }
             }
             "copy_clean_link" => {
                 let raw_u = obj.get("url").and_then(Value::as_str).unwrap_or("");
@@ -6523,11 +6875,39 @@ impl EngineState {
         }
     }
 
+    fn effective_config_path(&self) -> PathBuf {
+        let default_data = StandaloneBrowserSettings::default().resolved_data_dir();
+        if self.standalone && self.data_dir == default_data {
+            StandaloneBrowserSettings::default_config_path()
+        } else {
+            self.data_dir.join("zenko.toml")
+        }
+    }
+
+    fn reload_shell_bg_pixbuf(&mut self) {
+        if !self.shell_bg_pixbuf.is_null() {
+            unsafe { (self.api.g_object_unref)(self.shell_bg_pixbuf) };
+            self.shell_bg_pixbuf = ptr::null_mut();
+        }
+        if self.gui
+            && self.shell_bg.mode == "image"
+            && let Some(ref p) = self.shell_bg_image_path
+        {
+            self.shell_bg_pixbuf = decode_shell_image_pixbuf(&self.api, p);
+        }
+    }
+
     fn sync_shell_bg_live(&mut self) {
         if self.shell_bg.mode == "image" && !self.shell_bg.image_url.trim().is_empty() {
             let raw = self.shell_bg.image_url.trim().to_string();
-            if raw.starts_with("data:image/") {
+            if raw.starts_with(ZBROWSER_ASSET_URI_PREFIX) {
+                self.shell_bg_image_path = resolve_asset_file_path(&self.data_dir, &raw);
+            } else if raw.starts_with("data:image/") {
                 self.shell_bg_image_path = materialize_shell_bg_data_url(&self.data_dir, &raw);
+            } else if expand_local_asset_path(&raw).is_some() {
+                self.shell_bg_image_path = import_image_asset_from_local_path(&self.data_dir, &raw)
+                    .ok()
+                    .map(|(_, p)| p);
             } else if raw.starts_with("https://") || raw.starts_with("http://") {
                 if let Some(cached) = cached_shell_bg_remote_path(&self.data_dir, &raw) {
                     self.shell_bg_image_path = Some(cached);
@@ -6552,12 +6932,24 @@ impl EngineState {
         } else {
             self.shell_bg_image_path = None;
         }
+        self.reload_shell_bg_pixbuf();
 
-        apply_theme_css_with_shell(
+        self.shell_custom_layers = if self.shell_bg.mode == "animated" {
+            load_custom_studio(&self.data_dir)
+                .find_background(&self.shell_bg.animated_id)
+                .map(|b| b.shell_layers.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        let font = resolve_font_spec(&self.data_dir, &self.font_preset);
+        apply_theme_css_with_shell_and_font(
             &self.api,
             self.chrome.css_provider,
             &self.theme,
             &self.font_preset,
+            Some(&font.gtk_family),
             &self.shell_bg,
             self.shell_bg_image_path.as_deref(),
         );
@@ -6579,6 +6971,91 @@ impl EngineState {
         } else {
             self.cancel_shell_bg_anim_timer();
             self.queue_shell_bg_redraw();
+        }
+    }
+
+    fn sync_open_studio_tabs(&self) {
+        let studio = load_custom_studio(&self.data_dir);
+        let safe_studio = safe_json_for_script(&json!(&studio));
+        let fonts_css = build_custom_fonts_face_css(&studio.fonts);
+        let safe_fonts_css = safe_json_for_script(&json!(fonts_css));
+        let expr = format!(
+            "(() => {{ const f = document.getElementById('zenkoCustomFonts'); if (f) f.textContent = {safe_fonts_css}; if (window.__zenkoSyncCustomStudio) window.__zenkoSyncCustomStudio({safe_studio}); }})()"
+        );
+        for tab in &self.tabs {
+            if !tab.view.is_null() {
+                let (u, _) = self.tab_url_and_title(tab.view);
+                if u.starts_with(ZBROWSER_START_PAGE_URI) {
+                    fire_and_forget_js(self.api, tab.view, &expr);
+                }
+            }
+        }
+    }
+
+    fn sync_open_settings_tabs(&self, bcfg: &BrowserConfig, toast: Option<&str>) {
+        for tab in &self.tabs {
+            if !tab.view.is_null() {
+                let (u, _) = self.tab_url_and_title(tab.view);
+                if u.starts_with(ZBROWSER_SETTINGS_PAGE_URI) {
+                    self.push_settings_sync(tab.view, bcfg, toast);
+                }
+            }
+        }
+    }
+
+    fn apply_customize_effect(&mut self, effect: CustomizeApplyEffect) {
+        let bcfg = effect.updated_browser.clone();
+        self.search_engine = bcfg.search_engine.clone();
+        self.color_mode = bcfg.color_mode.clone();
+        self.theme_preset = bcfg.theme_preset.clone();
+        self.font_preset = bcfg.font_preset.clone();
+        self.icon_pack = bcfg.icon_pack.clone();
+        let prev_layout = self.shell_layout.clone();
+        self.shell_layout = bcfg.shell_layout.clone();
+        let prev_compact = self.compact_mode;
+        self.compact_mode = bcfg.compact_mode;
+        self.shell_bg = bcfg.shell_bg.clone();
+        self.home_config = bcfg.home.clone();
+
+        if effect.reload_theme {
+            self.apply_live_theme(effect.updated_theme);
+        }
+        if effect.reload_shell_bg || effect.reload_theme {
+            self.sync_shell_bg_live();
+        }
+        if effect.reload_shell_layout {
+            if self.compact_mode != prev_compact {
+                self.set_compact_mode(self.compact_mode, false);
+            }
+            if self.shell_layout != prev_layout {
+                let next_layout = self.shell_layout.clone();
+                self.apply_shell_layout(&next_layout);
+            }
+        }
+        if effect.reload_studio {
+            self.sync_open_studio_tabs();
+        }
+        if effect.reload_home {
+            self.sync_open_home_tabs();
+            self.trigger_home_feeds_fetch(false);
+        }
+        if let Some((ref wid, ref data)) = effect.widget_data_push {
+            let safe_id = safe_json_for_script(&json!(wid));
+            let safe_data = safe_json_for_script(data);
+            let expr = format!(
+                "(() => {{ if (window.__zenkoUpdateCustomWidgetData) window.__zenkoUpdateCustomWidgetData({safe_id}, {safe_data}); }})()"
+            );
+            for tab in &self.tabs {
+                if !tab.view.is_null() {
+                    let (u, _) = self.tab_url_and_title(tab.view);
+                    if u.starts_with(ZBROWSER_START_PAGE_URI) {
+                        fire_and_forget_js(self.api, tab.view, &expr);
+                    }
+                }
+            }
+        }
+        if effect.reload_settings {
+            self.sync_open_settings_tabs(&bcfg, effect.toast.as_deref());
         }
     }
 
@@ -6623,12 +7100,18 @@ impl EngineState {
     fn apply_live_theme(&mut self, theme: BrowserThemeColors) {
         let prefer_dark = !theme.mode.trim().eq_ignore_ascii_case("light");
         apply_gtk_prefer_dark_theme(&self.api, prefer_dark);
+        let studio = load_custom_studio(&self.data_dir);
+        let active_custom_icons = studio.find_icon_pack(&self.icon_pack).cloned();
+        set_active_custom_icon_pack_override(active_custom_icons.clone());
+        let font = resolve_font_spec(&self.data_dir, &self.font_preset);
+        let custom_fonts_css = build_custom_fonts_face_css(&studio.fonts);
         crate::cairo_icons::clear_cairo_icon_cache();
-        apply_theme_css_with_shell(
+        apply_theme_css_with_shell_and_font(
             &self.api,
             self.chrome.css_provider,
             &theme,
             &self.font_preset,
+            Some(&font.gtk_family),
             &self.shell_bg,
             self.shell_bg_image_path.as_deref(),
         );
@@ -6661,8 +7144,38 @@ impl EngineState {
             true => "light",
             false => "dark",
         };
-        let font = zenko_browser_core::find_font_preset(&self.font_preset);
         let ip_style = IconPackStyle::parse(&self.icon_pack);
+        let (icon_sw, icon_cap, icon_join, icon_anim, ic_search, ic_fwd, ic_plus) =
+            if let Some(ref cp) = active_custom_icons {
+                (
+                    cp.stroke_width.clone(),
+                    cp.linecap.clone(),
+                    cp.linejoin.clone(),
+                    cp.animated,
+                    cp.icons
+                        .get("search")
+                        .cloned()
+                        .unwrap_or_else(|| icon_inner_svg(ip_style, ChromeIcon::Search).to_string()),
+                    cp.icons
+                        .get("forward")
+                        .cloned()
+                        .unwrap_or_else(|| icon_inner_svg(ip_style, ChromeIcon::Forward).to_string()),
+                    cp.icons
+                        .get("plus")
+                        .cloned()
+                        .unwrap_or_else(|| icon_inner_svg(ip_style, ChromeIcon::Plus).to_string()),
+                )
+            } else {
+                (
+                    ip_style.stroke_width().to_string(),
+                    ip_style.linecap().to_string(),
+                    ip_style.linejoin().to_string(),
+                    ip_style.is_animated(),
+                    icon_inner_svg(ip_style, ChromeIcon::Search).to_string(),
+                    icon_inner_svg(ip_style, ChromeIcon::Forward).to_string(),
+                    icon_inner_svg(ip_style, ChromeIcon::Plus).to_string(),
+                )
+            };
         let appearance_sync = json!({
             "bg": theme.bg,
             "surface": theme.surface,
@@ -6671,19 +7184,20 @@ impl EngineState {
             "muted": theme.muted,
             "accent": theme.accent,
             "scheme": scheme,
+            "custom_fonts_css": custom_fonts_css,
             "font_ui": font.css_stack,
             "font_display": font.display_stack,
             "font_mono": font.mono_stack,
             "font_tracking": font.letter_spacing,
             "icon_pack": self.icon_pack,
-            "icon_sw": ip_style.stroke_width(),
-            "icon_cap": ip_style.linecap(),
-            "icon_join": ip_style.linejoin(),
-            "icon_anim": ip_style.is_animated(),
+            "icon_sw": icon_sw,
+            "icon_cap": icon_cap,
+            "icon_join": icon_join,
+            "icon_anim": icon_anim,
             "icons": {
-                "search": icon_inner_svg(ip_style, ChromeIcon::Search),
-                "forward": icon_inner_svg(ip_style, ChromeIcon::Forward),
-                "plus": icon_inner_svg(ip_style, ChromeIcon::Plus),
+                "search": ic_search,
+                "forward": ic_fwd,
+                "plus": ic_plus,
             },
         });
         let css_expr = format!(
@@ -13024,6 +13538,17 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
             let res = state.bulk_save_studio_assets(&items, subfolder, page_url);
             send_response(RpcResponse::ok(id, res));
         }
+        "customize" => {
+            let cfg_path = state.effective_config_path();
+            match execute_customize_op(&state.data_dir, &cfg_path, &params) {
+                Ok(effect) => {
+                    let resp = effect.response.clone();
+                    state.apply_customize_effect(effect);
+                    send_response(RpcResponse::ok(id, resp));
+                }
+                Err(err) => send_response(RpcResponse::err(id, err)),
+            }
+        }
         "detach" => {
             state.overlay_config_json = None;
             if let Some(view) = state.active_view() {
@@ -13786,6 +14311,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         },
         shell_bg: cfg.shell_bg.sanitized(),
         shell_bg_image_path: None,
+        shell_bg_pixbuf: ptr::null_mut(),
+        shell_custom_layers: Vec::new(),
         shell_bg_anim_timer: 0,
         shell_bg_anim_start: Instant::now(),
         home_config: cfg.home_config.sanitized(),
@@ -13849,6 +14376,10 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         }
     }
     if state.gui {
+        let initial_studio = load_custom_studio(&state.data_dir);
+        set_active_custom_icon_pack_override(
+            initial_studio.find_icon_pack(&state.icon_pack).cloned(),
+        );
         state.sync_sidebar_tabs_ui();
         state.sync_shield_badge_ui();
         state.sync_tab_bar_visibility();
@@ -14001,6 +14532,11 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             st.cancel_stage_sync_idle();
             st.cancel_palette_close_timer();
             st.cancel_shell_bg_anim_timer();
+            if !st.shell_bg_pixbuf.is_null() {
+                unsafe { (st.api.g_object_unref)(st.shell_bg_pixbuf) };
+                st.shell_bg_pixbuf = ptr::null_mut();
+            }
+            set_active_custom_icon_pack_override(None);
             if st.idle_hibernate_timer != 0 {
                 unsafe { (st.api.g_source_remove)(st.idle_hibernate_timer) };
                 st.idle_hibernate_timer = 0;
