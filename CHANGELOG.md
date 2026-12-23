@@ -2,6 +2,13 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.18] - 2026-12-23
+
+### Added & Improved
+- **Unified 60 FPS VSync Slide + Opacity Transitions for Left Menu Bar & Inspect Element / DevTools ([chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [devtools.rs](crates/zenko-webkit/src/devtools.rs), [ffi.rs](crates/zenko-webkit/src/ffi.rs), [constants.rs](crates/zenko-browser-core/src/constants.rs)):**
+  - Wrapped the left sidebar in a clipping `GtkLayout` stage (`layout#zenko-sidebar-stage`) driven by the window's native `GdkFrameClock` (`gtk_widget_add_tick_callback`): glides smoothly out (`210 ms`, `ease_out_cubic`, `opacity 0.20 → 1.0`) while pushing the viewport rightward in 1:1 lockstep before a single responsive resize (`rc == 1`), and pre-expands once behind the anchored sidebar on close before gliding cleanly back (`190 ms`, `ease_in_out_cubic`, `opacity 1.0 → 0.15`) with seamless mid-flight reversal and zero right-side void.
+  - Mounted `devtools_view` permanently inside a clipping `GtkLayout` drawer stage (`layout#zenko-devtools-anim-stage` / `zenko-devtools-anim-stage-right`, zero widget reparenting or dropped GL textures) synchronized pixel-for-pixel with the `GtkPaned` spacer so native Wayland drag-resizing stays uncovered and live, delivering identical `210 ms` `ease_out_cubic` opens (cold & warm) and synchronized `190 ms` `ease_in_out_cubic` closes (`rc == 1`, zero bottom void).
+
 ## [0.1.17] - 2026-12-23
 
 ### Fixed

@@ -797,7 +797,9 @@ pub struct ChromeHandles {
     pub content_box: *mut c_void,
     pub viewport_paned: *mut c_void,
     pub devtools_pane_box: *mut c_void,
+    pub devtools_anim_stage: *mut c_void,
     pub sidebar_hotedge: *mut c_void,
+    pub sidebar_stage: *mut c_void,
     pub sidebar_revealer: *mut c_void,
     pub sidebar_event_box: *mut c_void,
     pub sidebar: *mut c_void,
@@ -862,7 +864,9 @@ impl Default for ChromeHandles {
             content_box: ptr::null_mut(),
             viewport_paned: ptr::null_mut(),
             devtools_pane_box: ptr::null_mut(),
+            devtools_anim_stage: ptr::null_mut(),
             sidebar_hotedge: ptr::null_mut(),
+            sidebar_stage: ptr::null_mut(),
             sidebar_revealer: ptr::null_mut(),
             sidebar_event_box: ptr::null_mut(),
             sidebar: ptr::null_mut(),
@@ -1366,9 +1370,18 @@ box#zenko-glance-bar {{
 }}
 webkitwebview,
 layout#zenko-viewport-stage,
+layout#zenko-sidebar-stage,
 paned#zenko-paned,
 box#zenko-devtools-pane {{
     background-color: {bg};
+}}
+layout#zenko-devtools-anim-stage {{
+    background-color: {bg};
+    border-top: 1px solid {border};
+}}
+layout#zenko-devtools-anim-stage-right {{
+    background-color: {bg};
+    border-left: 1px solid {border};
 }}
 overlay#zenko-viewport-overlay,
 box#zenko-palette-bar,
@@ -2316,11 +2329,18 @@ pub fn update_bookmark_star_with_style(
     );
 }
 
+fn sidebar_visibility_widget(handles: &ChromeHandles) -> *mut c_void {
+    if !handles.sidebar_stage.is_null() {
+        handles.sidebar_stage
+    } else if !handles.sidebar_event_box.is_null() {
+        handles.sidebar_event_box
+    } else {
+        handles.sidebar
+    }
+}
+
 pub fn is_sidebar_visible(api: &WebKitApi, handles: &ChromeHandles) -> bool {
-    let target = match handles.sidebar_event_box.is_null() {
-        true => handles.sidebar,
-        false => handles.sidebar_event_box,
-    };
+    let target = sidebar_visibility_widget(handles);
     if target.is_null() {
         return false;
     }
@@ -2413,12 +2433,117 @@ pub fn apply_viewport_stage_geometry(
     }
 }
 
-/// Atomically shows or hides the left sidebar widget inside the root overlay.
-pub fn set_sidebar_visible(api: &WebKitApi, handles: &ChromeHandles, visible: bool) {
-    let target = match handles.sidebar_event_box.is_null() {
+/// Positions and sizes the left sidebar inside its clipping `GtkLayout` stage (`sidebar_stage`)
+/// for smooth 60 FPS slide + opacity transitions without reflowing inner sidebar controls.
+pub fn apply_sidebar_stage_frame(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    progress: f64,
+    full_w: c_int,
+    stage_h: c_int,
+    opacity: f64,
+) {
+    let inner = match handles.sidebar_event_box.is_null() {
         true => handles.sidebar,
         false => handles.sidebar_event_box,
     };
+    if inner.is_null() {
+        return;
+    }
+    if let Some(set_op) = api.gtk_widget_set_opacity {
+        unsafe { set_op(inner, opacity.clamp(0.0, 1.0)) };
+    }
+    if handles.sidebar_stage.is_null() || full_w <= 0 || stage_h <= 0 {
+        return;
+    }
+    let clamped_p = progress.clamp(0.0, 1.0);
+    let vis_w = ((f64::from(full_w) * clamped_p).round() as c_int).clamp(1, full_w);
+    let inner_x = vis_w - full_w;
+    if let (Some(set_sz), Some(mv), Some(set_req)) = (
+        api.gtk_layout_set_size,
+        api.gtk_layout_move,
+        api.gtk_widget_set_size_request,
+    ) {
+        unsafe {
+            set_sz(handles.sidebar_stage, full_w as libc::c_uint, stage_h as libc::c_uint);
+            set_req(inner, full_w, stage_h);
+            mv(handles.sidebar_stage, inner, inner_x, 0);
+            set_req(handles.sidebar_stage, vis_w, stage_h);
+        }
+    }
+}
+
+/// Positions and sizes the DevTools WebView inside its clipping `GtkLayout` overlay stage
+/// (`devtools_anim_stage`) for smooth 60 FPS slide + opacity open/close matching the left sidebar.
+pub fn apply_devtools_stage_frame(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    dt_view: *mut c_void,
+    dock_bottom: bool,
+    progress: f64,
+    pane_sz: c_int,
+    vp_w: c_int,
+    vp_h: c_int,
+    opacity: f64,
+) {
+    let stage = handles.devtools_anim_stage;
+    if stage.is_null() || dt_view.is_null() || pane_sz <= 0 || vp_w <= 0 || vp_h <= 0 {
+        return;
+    }
+    let clamped_p = progress.clamp(0.0, 1.0);
+    let vis_sz = ((f64::from(pane_sz) * clamped_p).round() as c_int).clamp(1, pane_sz);
+    set_widget_name(
+        api,
+        stage,
+        match dock_bottom {
+            true => "zenko-devtools-anim-stage",
+            false => "zenko-devtools-anim-stage-right",
+        },
+    );
+    if let (Some(set_ha), Some(set_va)) = (api.gtk_widget_set_halign, api.gtk_widget_set_valign) {
+        unsafe {
+            match dock_bottom {
+                true => {
+                    set_ha(stage, crate::ffi::GTK_ALIGN_FILL);
+                    set_va(stage, crate::ffi::GTK_ALIGN_END);
+                }
+                false => {
+                    set_ha(stage, crate::ffi::GTK_ALIGN_END);
+                    set_va(stage, crate::ffi::GTK_ALIGN_FILL);
+                }
+            }
+        }
+    }
+    if let (Some(set_sz), Some(mv), Some(set_req)) = (
+        api.gtk_layout_set_size,
+        api.gtk_layout_move,
+        api.gtk_widget_set_size_request,
+    ) {
+        unsafe {
+            match dock_bottom {
+                true => {
+                    set_sz(stage, vp_w as libc::c_uint, pane_sz as libc::c_uint);
+                    set_req(dt_view, vp_w, pane_sz);
+                    mv(stage, dt_view, 0, 0);
+                    set_req(stage, vp_w, vis_sz);
+                }
+                false => {
+                    set_sz(stage, pane_sz as libc::c_uint, vp_h as libc::c_uint);
+                    set_req(dt_view, pane_sz, vp_h);
+                    mv(stage, dt_view, 0, 0);
+                    set_req(stage, vis_sz, vp_h);
+                }
+            }
+        }
+    }
+    if let Some(set_op) = api.gtk_widget_set_opacity {
+        unsafe { set_op(dt_view, opacity.clamp(0.0, 1.0)) };
+    }
+}
+
+/// Atomically shows or hides the left sidebar widget inside the root overlay.
+pub fn set_sidebar_visible(api: &WebKitApi, handles: &ChromeHandles, visible: bool) {
+    let target = sidebar_visibility_widget(handles);
     if target.is_null() {
         return;
     }
@@ -4927,26 +5052,56 @@ pub fn attach_minimal_chrome(
             None => sidebar,
         };
 
-        // Strict GTK3 `no_show_all` rule: show_all -> hide BEFORE no_show_all(1).
-        // Positioned at left edge of `root_overlay` (`GTK_ALIGN_START`, flush with `content_box`'s
-        // side-by-side `margin_start`) so opening/closing performs ONE clean responsive page resize
-        // while allowing Firefox WebRender-style synchronized expand commits with zero right-side void.
-        if let Some(set_halign) = api.gtk_widget_set_halign {
-            set_halign(sidebar_inner, GTK_ALIGN_START);
-        }
-        if let Some(set_valign) = api.gtk_widget_set_valign {
-            set_valign(sidebar_inner, crate::ffi::GTK_ALIGN_FILL);
-        }
-        if let Some(set_vexp) = api.gtk_widget_set_vexpand {
-            set_vexp(sidebar_inner, 1);
-        }
-        (api.gtk_widget_show_all)(sidebar_inner);
-        if let Some(hide_fn) = api.gtk_widget_hide {
-            hide_fn(sidebar_inner);
-        }
-        if let Some(no_show) = api.gtk_widget_set_no_show_all {
-            no_show(sidebar_inner, 1);
-        }
+        // Strict GTK3 `no_show_all` rule: wrap `sidebar_inner` in a clipping `GtkLayout`
+        // (`sidebar_stage`) when available so the sidebar slides smoothly at 60 FPS (-S -> 0)
+        // without reflowing inner sidebar controls, while pushing `content_box` in lockstep.
+        let mut sidebar_stage = ptr::null_mut();
+        let sidebar_host = if let (Some(layout_new), Some(layout_put)) =
+            (api.gtk_layout_new, api.gtk_layout_put)
+        {
+            let stg = layout_new(ptr::null_mut(), ptr::null_mut());
+            set_widget_name(api, stg, "zenko-sidebar-stage");
+            if let Some(set_halign) = api.gtk_widget_set_halign {
+                set_halign(stg, GTK_ALIGN_START);
+            }
+            if let Some(set_valign) = api.gtk_widget_set_valign {
+                set_valign(stg, crate::ffi::GTK_ALIGN_FILL);
+            }
+            if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+                set_hexp(stg, 0);
+            }
+            if let Some(set_vexp) = api.gtk_widget_set_vexpand {
+                set_vexp(stg, 1);
+            }
+            layout_put(stg, sidebar_inner, 0, 0);
+            (api.gtk_widget_show_all)(stg);
+            if let Some(hide_fn) = api.gtk_widget_hide {
+                hide_fn(stg);
+            }
+            if let Some(no_show) = api.gtk_widget_set_no_show_all {
+                no_show(stg, 1);
+            }
+            sidebar_stage = stg;
+            stg
+        } else {
+            if let Some(set_halign) = api.gtk_widget_set_halign {
+                set_halign(sidebar_inner, GTK_ALIGN_START);
+            }
+            if let Some(set_valign) = api.gtk_widget_set_valign {
+                set_valign(sidebar_inner, crate::ffi::GTK_ALIGN_FILL);
+            }
+            if let Some(set_vexp) = api.gtk_widget_set_vexpand {
+                set_vexp(sidebar_inner, 1);
+            }
+            (api.gtk_widget_show_all)(sidebar_inner);
+            if let Some(hide_fn) = api.gtk_widget_hide {
+                hide_fn(sidebar_inner);
+            }
+            if let Some(no_show) = api.gtk_widget_set_no_show_all {
+                no_show(sidebar_inner, 1);
+            }
+            sidebar_inner
+        };
         let sidebar_revealer = ptr::null_mut();
 
         // Vertical main content card with curved viewport framing (stable name & border — never
@@ -5191,9 +5346,10 @@ pub fn attach_minimal_chrome(
         box_pack_start(content_box, glance_bar, 0, 0, 0);
 
         // 6. Native `GtkOverlay` hosting native `GtkPaned` (Tabs | DevTools — Wayland-safe native
-        //    drag-resize, matching Firefox `toolbox.js` + GNOME Epiphany) + Floating Bencho Seek Palette
+        //    drag-resize), a clipping `GtkLayout` DevTools animation stage, and the Bencho Seek Palette
         let mut viewport_paned = ptr::null_mut();
         let mut devtools_pane_box = ptr::null_mut();
+        let mut devtools_anim_stage = ptr::null_mut();
         let palette_bar = box_new(GTK_ORIENTATION_VERTICAL, 0);
         set_widget_name(api, palette_bar, "zenko-palette-bar");
         if let Some(set_sz) = api.gtk_widget_set_size_request {
@@ -5261,6 +5417,25 @@ pub fn attach_minimal_chrome(
                     set_vexp(overlay, 1);
                 }
                 (api.gtk_container_add)(overlay, paned);
+                if let Some(layout_new) = api.gtk_layout_new {
+                    let dt_stage = layout_new(ptr::null_mut(), ptr::null_mut());
+                    set_widget_name(api, dt_stage, "zenko-devtools-anim-stage");
+                    if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+                        set_hexp(dt_stage, 0);
+                    }
+                    if let Some(set_vexp) = api.gtk_widget_set_vexpand {
+                        set_vexp(dt_stage, 0);
+                    }
+                    (api.gtk_widget_show_all)(dt_stage);
+                    if let Some(hide_fn) = api.gtk_widget_hide {
+                        hide_fn(dt_stage);
+                    }
+                    if let Some(no_show) = api.gtk_widget_set_no_show_all {
+                        no_show(dt_stage, 1);
+                    }
+                    ov_add(overlay, dt_stage);
+                    devtools_anim_stage = dt_stage;
+                }
                 ov_add(overlay, palette_bar);
                 box_pack_start(content_box, overlay, 1, 1, 0);
             } else {
@@ -5300,10 +5475,10 @@ pub fn attach_minimal_chrome(
             } else {
                 (api.gtk_container_add)(root_overlay, content_box);
             }
-            ov_add(root_overlay, sidebar_inner);
+            ov_add(root_overlay, sidebar_host);
             box_pack_start(root_box, root_overlay, 1, 1, 0);
         } else {
-            box_pack_start(root_box, sidebar_inner, 0, 0, 0);
+            box_pack_start(root_box, sidebar_host, 0, 0, 0);
             box_pack_start(root_box, content_box, 1, 1, 0);
         }
         (api.gtk_container_add)(window, root_box);
@@ -5316,7 +5491,9 @@ pub fn attach_minimal_chrome(
             content_box,
             viewport_paned,
             devtools_pane_box,
+            devtools_anim_stage,
             sidebar_hotedge,
+            sidebar_stage,
             sidebar_revealer,
             sidebar_event_box,
             sidebar,
@@ -5395,6 +5572,8 @@ mod tests {
         assert!(css.contains("border-radius: 12px;"));
         assert!(css.contains("box#zenko-sidebar"));
         assert!(css.contains("webkitwebview,"));
+        assert!(css.contains("layout#zenko-sidebar-stage,"));
+        assert!(css.contains("layout#zenko-devtools-anim-stage"));
         assert!(css.contains("paned#zenko-paned,"));
         assert!(css.contains("eventbox#zenko-sidebar-box"));
         assert!(css.contains("eventbox#zenko-sidebar-hotedge"));

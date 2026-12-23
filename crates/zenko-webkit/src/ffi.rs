@@ -30,6 +30,7 @@ pub const GTK_ORIENTATION_HORIZONTAL: c_int = 0;
 pub const GTK_ORIENTATION_VERTICAL: c_int = 1;
 pub const GTK_ALIGN_FILL: c_int = 0;
 pub const GTK_ALIGN_START: c_int = 1;
+pub const GTK_ALIGN_END: c_int = 2;
 pub const GTK_ALIGN_CENTER: c_int = 3;
 pub const GTK_POLICY_AUTOMATIC: c_int = 1;
 pub const GTK_POLICY_NEVER: c_int = 2;

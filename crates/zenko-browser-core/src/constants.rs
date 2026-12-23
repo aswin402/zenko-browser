@@ -759,16 +759,16 @@ pub const ZBROWSER_SIDEBAR_HOTEDGE_PX: i32 = 8;
 pub const ZBROWSER_SIDEBAR_HOVER_ENTER_DELAY_MS: u32 = 45;
 pub const ZBROWSER_SIDEBAR_HOVER_HIDE_MS: u32 = 260;
 pub const ZBROWSER_TOP_DRAG_STRIP_PX: i32 = 8;
-pub const ZBROWSER_SIDEBAR_TRANSITION_MS: u32 = 140;
-pub const ZBROWSER_SIDEBAR_CLOSE_MS: u64 = 140;
+pub const ZBROWSER_SIDEBAR_TRANSITION_MS: u32 = 210;
+pub const ZBROWSER_SIDEBAR_CLOSE_MS: u64 = 190;
 /// Maximum deadline (ms) for synchronized side-by-side expand commit before revealing unconditionally
 /// (matches Firefox WebRender's compositor resize sync deadline so hung pages never stall closing).
-pub const ZBROWSER_RESIZE_SYNC_TIMEOUT_MS: u32 = 240;
+pub const ZBROWSER_RESIZE_SYNC_TIMEOUT_MS: u32 = 220;
 pub const ZBROWSER_PALETTE_TRANSITION_MS: u32 = 180;
 pub const ZBROWSER_PALETTE_FLOAT_WIDTH_PX: i32 = 524;
 pub const ZBROWSER_PALETTE_FLOAT_TOP_PX: i32 = 34;
-pub const ZBROWSER_DEVTOOLS_ANIM_OPEN_MS: u64 = 140;
-pub const ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS: u64 = 120;
+pub const ZBROWSER_DEVTOOLS_ANIM_OPEN_MS: u64 = 210;
+pub const ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS: u64 = 190;
 pub const ZBROWSER_DEVTOOLS_MIN_PANE_PX: i32 = 140;
 pub const ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX: i32 = 160;
 pub const ZBROWSER_ANIM_FRAME_MS: u32 = 16;
