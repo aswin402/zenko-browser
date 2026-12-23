@@ -486,6 +486,7 @@ pub fn run_cli(default_standalone: bool) {
         };
         let font_preset = zcfg.browser.font_preset.clone();
         let icon_pack = zcfg.browser.icon_pack.clone();
+        let home_config = zcfg.browser.home.sanitized();
         let adblock_level = zcfg.browser.adblock_level.clone();
         let youtube_ad_shield = zcfg.browser.youtube_ad_shield;
         let adblock_allowlist = zcfg.browser.adblock_allowlist.clone();
@@ -543,6 +544,7 @@ pub fn run_cli(default_standalone: bool) {
             debug_logging,
             font_preset,
             icon_pack,
+            home_config,
             theme: effective_theme,
         });
         if private_mode {

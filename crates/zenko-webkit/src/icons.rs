@@ -138,6 +138,13 @@ pub enum ChromeIcon {
     Picker,
     DockRight,
     DockBottom,
+    Folder,
+    FolderOpen,
+    FolderPlus,
+    ChevronRight,
+    Edit,
+    MoveFolder,
+    BookmarkPlus,
 }
 
 impl ChromeIcon {
@@ -185,6 +192,13 @@ impl ChromeIcon {
             Self::Picker => "picker",
             Self::DockRight => "dock_right",
             Self::DockBottom => "dock_bottom",
+            Self::Folder => "folder",
+            Self::FolderOpen => "folder_open",
+            Self::FolderPlus => "folder_plus",
+            Self::ChevronRight => "chevron_right",
+            Self::Edit => "edit",
+            Self::MoveFolder => "move_folder",
+            Self::BookmarkPlus => "bookmark_plus",
         }
     }
 
@@ -262,6 +276,22 @@ fn extended_icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> Option<&'st
         ChromeIcon::Picker => r#"<path d="M4 4l7 17 2.6-6.4L20 12 4 4z"/><path d="M14.5 14.5L20 20"/>"#,
         ChromeIcon::DockRight => r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M14.5 4v16"/>"#,
         ChromeIcon::DockBottom => r#"<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 14.5h18"/>"#,
+        ChromeIcon::Folder => match duotone {
+            true => r#"<path fill="currentColor" fill-opacity="0.18" d="M3 7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>"#,
+            false => r#"<path d="M3 7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>"#,
+        },
+        ChromeIcon::FolderOpen => match duotone {
+            true => r#"<path fill="currentColor" fill-opacity="0.2" d="M3 7a2 2 0 0 1 2-2h4.2l2 2.2H19a2 2 0 0 1 2 2v1.3H5.4L3 17V7z"/><path d="M3 17l2.2-6.5h16.3L19.4 18a1.8 1.8 0 0 1-1.7 1.2H5a2 2 0 0 1-2-2.2z"/>"#,
+            false => r#"<path d="M3 7a2 2 0 0 1 2-2h4.2l2 2.2H19a2 2 0 0 1 2 2v1.3"/><path d="M3 17l2.2-6.5h16.3L19.4 18a1.8 1.8 0 0 1-1.7 1.2H5a2 2 0 0 1-2-2.2V7"/>"#,
+        },
+        ChromeIcon::FolderPlus => match duotone {
+            true => r#"<path fill="currentColor" fill-opacity="0.16" d="M3 7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M12 10.5v5M9.5 13h5"/>"#,
+            false => r#"<path d="M3 7a2 2 0 0 1 2-2h4.2l2 2.4H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M12 10.5v5M9.5 13h5"/>"#,
+        },
+        ChromeIcon::ChevronRight => r#"<path d="M9 6l6 6-6 6"/>"#,
+        ChromeIcon::Edit => r#"<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>"#,
+        ChromeIcon::MoveFolder => r#"<path d="M7 10l-4 4 4 4"/><path d="M3 14h11"/><path d="M17 6l4 4-4 4"/><path d="M21 10H10"/>"#,
+        ChromeIcon::BookmarkPlus => r#"<path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"/><path d="M12 8v5M9.5 10.5h5"/>"#,
         _ => return None,
     })
 }

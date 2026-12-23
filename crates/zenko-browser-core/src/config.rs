@@ -148,6 +148,140 @@ fn default_beam_color() -> String {
 fn default_beam_strength() -> f32 {
     ZBROWSER_DEFAULT_BEAM_STRENGTH
 }
+
+/// Customizable settings for the `zenko://home` Start Page (strictly backward-compatible via `#[serde(default)]`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HomePageConfig {
+    /// Display the live clock on `zenko://home`.
+    #[serde(default = "default_true")]
+    pub show_clock: bool,
+    /// Use 24-hour time (`19:40`) instead of 12-hour (`7:40 PM`).
+    #[serde(default = "default_true")]
+    pub clock_24h: bool,
+    /// Display the weekday & calendar date line beneath the clock.
+    #[serde(default = "default_true")]
+    pub show_date: bool,
+    /// Optional short greeting or header line (empty = hidden).
+    #[serde(default)]
+    pub greeting_text: String,
+    /// Display the centered search & `!bang` pill.
+    #[serde(default = "default_true")]
+    pub show_search_bar: bool,
+    /// Display the pinned shortcuts grid.
+    #[serde(default = "default_true")]
+    pub show_shortcuts: bool,
+    /// Number of columns for pinned shortcuts (`4`, `5`, `6`, or `8`).
+    #[serde(default = "default_home_shortcut_columns")]
+    pub shortcut_columns: u8,
+    /// Shortcut card visual style (`tiles` | `compact` | `minimal`).
+    #[serde(default = "default_home_shortcut_style")]
+    pub shortcut_style: String,
+    /// Vertical canvas alignment (`center` | `top`).
+    #[serde(default = "default_home_alignment")]
+    pub alignment: String,
+    /// Canvas backdrop atmosphere (`flat` | `grid` | `dots` | `glow` | `custom`).
+    #[serde(default = "default_home_backdrop")]
+    pub backdrop: String,
+    /// Optional `https://`, `http://`, or `data:image/` wallpaper when `backdrop == "custom"`.
+    #[serde(default)]
+    pub wallpaper_url: String,
+    /// Scrim dim intensity (`0..=90`%) over custom wallpaper to guarantee WCAG text legibility.
+    #[serde(default = "default_home_wallpaper_dim")]
+    pub wallpaper_dim: u8,
+}
+
+impl Default for HomePageConfig {
+    fn default() -> Self {
+        Self {
+            show_clock: true,
+            clock_24h: true,
+            show_date: true,
+            greeting_text: String::new(),
+            show_search_bar: true,
+            show_shortcuts: true,
+            shortcut_columns: default_home_shortcut_columns(),
+            shortcut_style: default_home_shortcut_style(),
+            alignment: default_home_alignment(),
+            backdrop: default_home_backdrop(),
+            wallpaper_url: String::new(),
+            wallpaper_dim: default_home_wallpaper_dim(),
+        }
+    }
+}
+
+impl HomePageConfig {
+    /// Returns a validated copy constrained to declarative registry tables and safe URL schemes.
+    pub fn sanitized(&self) -> Self {
+        let cols = match ZBROWSER_HOME_SHORTCUT_COLUMNS.contains(&self.shortcut_columns) {
+            true => self.shortcut_columns,
+            false => default_home_shortcut_columns(),
+        };
+        let style_lc = self.shortcut_style.trim().to_ascii_lowercase();
+        let shortcut_style = ZBROWSER_HOME_SHORTCUT_STYLES
+            .iter()
+            .find(|d| d.id == style_lc)
+            .map_or_else(default_home_shortcut_style, |d| d.id.to_string());
+        let align_lc = self.alignment.trim().to_ascii_lowercase();
+        let alignment = ZBROWSER_HOME_ALIGNMENTS
+            .iter()
+            .find(|d| d.id == align_lc)
+            .map_or_else(default_home_alignment, |d| d.id.to_string());
+        let bd_lc = self.backdrop.trim().to_ascii_lowercase();
+        let backdrop = ZBROWSER_HOME_BACKDROPS
+            .iter()
+            .find(|d| d.id == bd_lc)
+            .map_or_else(default_home_backdrop, |d| d.id.to_string());
+        let greeting_text: String = self
+            .greeting_text
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(ZBROWSER_HOME_GREETING_MAX_LEN)
+            .collect();
+        let raw_wp = self.wallpaper_url.trim();
+        let wp_safe = !raw_wp.is_empty()
+            && raw_wp.len() <= ZBROWSER_HOME_WALLPAPER_MAX_LEN
+            && !raw_wp.chars().any(|c| matches!(c, '\r' | '\n' | '"' | '\'' | '(' | ')' | '<' | '>'))
+            && (raw_wp.starts_with("https://")
+                || raw_wp.starts_with("http://")
+                || raw_wp.starts_with("data:image/png;base64,")
+                || raw_wp.starts_with("data:image/jpeg;base64,")
+                || raw_wp.starts_with("data:image/webp;base64,"));
+        Self {
+            show_clock: self.show_clock,
+            clock_24h: self.clock_24h,
+            show_date: self.show_date,
+            greeting_text,
+            show_search_bar: self.show_search_bar,
+            show_shortcuts: self.show_shortcuts,
+            shortcut_columns: cols,
+            shortcut_style,
+            alignment,
+            backdrop,
+            wallpaper_url: match wp_safe {
+                true => raw_wp.to_string(),
+                false => String::new(),
+            },
+            wallpaper_dim: self.wallpaper_dim.min(90),
+        }
+    }
+}
+
+fn default_home_shortcut_columns() -> u8 {
+    6
+}
+fn default_home_shortcut_style() -> String {
+    "tiles".to_string()
+}
+fn default_home_alignment() -> String {
+    "center".to_string()
+}
+fn default_home_backdrop() -> String {
+    "flat".to_string()
+}
+fn default_home_wallpaper_dim() -> u8 {
+    55
+}
 fn default_cursor_style() -> String {
     ZBROWSER_DEFAULT_CURSOR_STYLE.to_string()
 }
@@ -297,6 +431,9 @@ pub struct BrowserConfig {
     /// Active vector icon pack ID (`lucide_animated`, `hugeicons_animated`, `rune_duotone`, `bigbull`, `openmono`, ...).
     #[serde(default = "default_browser_icon_pack")]
     pub icon_pack: String,
+    /// Start page (`zenko://home`) layout, clock, shortcuts, and backdrop customization.
+    #[serde(default)]
+    pub home: HomePageConfig,
     /// Visual agent overlay customization (Border Beam, Bibata Cursor, Floating Menu, Page-Agent HUD).
     #[serde(default)]
     pub overlay: BrowserOverlayConfig,
@@ -351,6 +488,7 @@ impl Default for BrowserConfig {
             hover_preconnect: true,
             font_preset: default_browser_font_preset(),
             icon_pack: default_browser_icon_pack(),
+            home: HomePageConfig::default(),
             overlay: BrowserOverlayConfig::default(),
         }
     }
@@ -449,6 +587,11 @@ mod tests {
         bcfg.viewport_width = 1440;
         bcfg.font_preset = "openmono".into();
         bcfg.icon_pack = "hugeicons_animated".into();
+        bcfg.home.clock_24h = false;
+        bcfg.home.greeting_text = "Focus Mode".into();
+        bcfg.home.shortcut_columns = 8;
+        bcfg.home.shortcut_style = "compact".into();
+        bcfg.home.backdrop = "grid".into();
 
         let mut theme = BrowserThemeColors::default();
         theme.accent = "#3b82f6".into();
@@ -464,8 +607,30 @@ mod tests {
         assert_eq!(loaded.browser.viewport_width, 1440);
         assert_eq!(loaded.browser.font_preset, "openmono");
         assert_eq!(loaded.browser.icon_pack, "hugeicons_animated");
+        assert!(!loaded.browser.home.clock_24h);
+        assert_eq!(loaded.browser.home.greeting_text, "Focus Mode");
+        assert_eq!(loaded.browser.home.shortcut_columns, 8);
+        assert_eq!(loaded.browser.home.shortcut_style, "compact");
+        assert_eq!(loaded.browser.home.backdrop, "grid");
         assert_eq!(loaded.browser_theme.accent, "#3b82f6");
         assert_eq!(loaded.browser_theme.chrome_style, "compact");
+
+        let bad_home = HomePageConfig {
+            shortcut_columns: 99,
+            shortcut_style: "invalid".into(),
+            alignment: "sideways".into(),
+            backdrop: "neon".into(),
+            wallpaper_url: "javascript:alert(1)".into(),
+            wallpaper_dim: 250,
+            ..HomePageConfig::default()
+        }
+        .sanitized();
+        assert_eq!(bad_home.shortcut_columns, 6);
+        assert_eq!(bad_home.shortcut_style, "tiles");
+        assert_eq!(bad_home.alignment, "center");
+        assert_eq!(bad_home.backdrop, "flat");
+        assert!(bad_home.wallpaper_url.is_empty());
+        assert_eq!(bad_home.wallpaper_dim, 90);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -10,7 +10,7 @@ use crate::internal_pages::safe_json_for_script;
 use std::collections::HashSet;
 use std::path::Path;
 use zenko_browser_core::{
-    BrowserBookmark, BrowserHistoryEntry, BrowserThemeColors, ZBROWSER_APP_NAME,
+    BrowserBookmark, BrowserHistoryEntry, BrowserThemeColors, HomePageConfig, ZBROWSER_APP_NAME,
     ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_DEFAULT_FONT_PRESET, ZBROWSER_DEFAULT_ICON_PACK,
     ZBROWSER_HISTORY_FILENAME, ZBROWSER_SEARCH_BANGS, ZBROWSER_URL_AUTOCOMPLETE_MAX,
     find_browser_search_engine, find_font_preset, load_custom_bangs, load_pinned_shortcuts,
@@ -152,6 +152,26 @@ pub fn render_start_page_html_with_style(
     font_preset_id: &str,
     icon_pack_id: &str,
 ) -> String {
+    render_start_page_html_with_home(
+        data_dir,
+        theme,
+        search_engine_id,
+        font_preset_id,
+        icon_pack_id,
+        &HomePageConfig::default(),
+    )
+}
+
+pub fn render_start_page_html_with_home(
+    data_dir: &Path,
+    theme: &BrowserThemeColors,
+    search_engine_id: &str,
+    font_preset_id: &str,
+    icon_pack_id: &str,
+    home_cfg: &HomePageConfig,
+) -> String {
+    let home = home_cfg.sanitized();
+    let home_json = safe_json_for_script(&serde_json::json!(&home));
     let bg = sanitize_css_token(&theme.bg, "#0a0a0b");
     let surface = sanitize_css_token(&theme.surface, "#141417");
     let border = sanitize_css_token(&theme.border, "#26262b");
@@ -238,13 +258,78 @@ html, body {{
   line-height: 1.5;
   letter-spacing: var(--font-tracking);
   -webkit-font-smoothing: antialiased;
+  position: relative;
+  overflow-x: hidden;
 }}
 button, input {{ font-family: inherit; }}
 {icon_motion_css}
 
+/* Subtle optional atmosphere layer (strictly inherits 60/30/10 theme tokens) */
+.bg-layer {{
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}}
+.bg-grid {{
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}}
+body[data-backdrop="grid"] .bg-grid {{
+  opacity: 0.28;
+  background-image:
+    linear-gradient(to right, var(--border) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--border) 1px, transparent 1px);
+  background-size: 40px 40px;
+}}
+body[data-backdrop="dots"] .bg-grid {{
+  opacity: 0.42;
+  background-image: linear-gradient(var(--border) 1.5px, transparent 1.5px),
+    linear-gradient(90deg, var(--border) 1.5px, transparent 1.5px);
+  background-size: 26px 26px;
+  mask-image: linear-gradient(to bottom, rgba(0,0,0,0.85), rgba(0,0,0,0.12));
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,0.85), rgba(0,0,0,0.12));
+}}
+.bg-glow {{
+  position: absolute;
+  top: -140px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 620px;
+  height: 280px;
+  border-radius: 999px;
+  background: var(--accent);
+  filter: blur(110px);
+  opacity: 0;
+  transition: opacity 260ms ease;
+}}
+body[data-backdrop="glow"] .bg-glow {{ opacity: 0.14; }}
+.bg-wall {{
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: 0;
+  transition: opacity 220ms ease;
+}}
+body[data-backdrop="custom"].has-wall .bg-wall {{ opacity: 1; }}
+.bg-scrim {{
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  opacity: 0;
+  transition: opacity 220ms ease;
+}}
+body[data-backdrop="custom"].has-wall .bg-scrim {{ opacity: var(--wall-dim, 0.55); }}
+
 .canvas {{
+  position: relative;
+  z-index: 1;
   min-height: 100vh;
-  max-width: 780px;
+  max-width: 820px;
   width: 100%;
   margin: 0 auto;
   padding: 56px 28px 64px;
@@ -253,31 +338,53 @@ button, input {{ font-family: inherit; }}
   align-items: center;
   justify-content: center;
 }}
+body[data-align="top"] .canvas {{
+  justify-content: flex-start;
+  padding-top: 13vh;
+}}
 
 .time-head {{
   text-align: center;
   margin-bottom: 28px;
 }}
+.time-head.hidden {{ display: none; }}
+.greeting {{
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-bottom: 6px;
+  letter-spacing: -0.01em;
+}}
+.greeting.solo {{
+  font-size: 28px;
+  color: var(--text);
+  margin-bottom: 0;
+}}
+.greeting.hidden {{ display: none; }}
 .clock {{
   font-family: var(--font-display);
-  font-size: 32px;
+  font-size: 36px;
   font-weight: 500;
   letter-spacing: -0.025em;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }}
+.clock.hidden {{ display: none; }}
 .date-line {{
   margin-top: 6px;
   font-size: 13px;
   color: var(--muted);
 }}
+.date-line.hidden {{ display: none; }}
 
 /* Minimal centered pill search bar on flat elevated surface */
 .search-wrap {{
   width: 100%;
   max-width: 564px;
 }}
+.search-wrap.hidden {{ display: none; }}
 .search {{
   display: flex;
   align-items: center;
@@ -343,18 +450,60 @@ button, input {{ font-family: inherit; }}
 .search-go:hover {{ opacity: 0.88; }}
 .search-go svg {{ width: 15px; height: 15px; }}
 
-/* Firefox-style Pinned Shortcuts grid — 6 columns aligned edge-to-edge with the 564px search pill */
+/* Firefox-style Pinned Shortcuts grid — configurable columns (4/5/6/8) & styles (tiles/compact/minimal) */
 .shortcuts-wrap {{
   width: 100%;
-  max-width: 564px;
-  margin-top: 38px;
+  max-width: 660px;
+  margin-top: 36px;
 }}
+.shortcuts-wrap.hidden {{ display: none; }}
 .shortcuts {{
   display: grid;
-  grid-template-columns: repeat(6, 84px);
-  justify-content: space-between;
-  gap: 22px 12px;
+  grid-template-columns: repeat(var(--sc-cols, 6), minmax(0, 88px));
+  justify-content: center;
+  gap: 20px 14px;
 }}
+body[data-sc-style="compact"] .shortcuts {{
+  grid-template-columns: repeat(var(--sc-cols, 4), minmax(120px, 168px));
+  gap: 10px;
+}}
+body[data-sc-style="compact"] .sc-item {{ width: 100%; }}
+body[data-sc-style="compact"] .sc-link,
+body[data-sc-style="compact"] .sc-add-btn {{
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  transition: border-color 140ms ease, background 140ms ease;
+}}
+body[data-sc-style="compact"] .sc-link:hover,
+body[data-sc-style="compact"] .sc-add-btn:hover {{
+  background: var(--raised);
+  border-color: var(--ctrl-border);
+}}
+body[data-sc-style="compact"] .sc-tile,
+body[data-sc-style="compact"] .sc-add-tile {{
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  border: 0;
+  background: var(--bg);
+}}
+body[data-sc-style="compact"] .sc-ico {{ width: 18px; height: 18px; }}
+body[data-sc-style="compact"] .sc-mono {{ font-size: 13px; }}
+body[data-sc-style="compact"] .sc-label {{
+  margin-top: 0;
+  width: auto;
+  flex: 1;
+  text-align: left;
+  color: var(--text);
+}}
+body[data-sc-style="minimal"] .sc-label {{ display: none; }}
+body[data-sc-style="minimal"] .shortcuts {{ gap: 16px 12px; }}
 .sc-item {{
   position: relative;
   display: flex;
@@ -568,13 +717,20 @@ button, input {{ font-family: inherit; }}
 </style>
 </head>
 <body>
+<div class="bg-layer" aria-hidden="true">
+  <div class="bg-wall" id="bgWall"></div>
+  <div class="bg-scrim" id="bgScrim"></div>
+  <div class="bg-grid"></div>
+  <div class="bg-glow"></div>
+</div>
 <main class="canvas">
-  <header class="time-head">
+  <header class="time-head" id="timeHead">
+    <p class="greeting hidden" id="greetingLine"></p>
     <h1 class="clock" id="clock">00:00</h1>
     <p class="date-line" id="dateLine">Ready</p>
   </header>
 
-  <section class="search-wrap" aria-label="Search">
+  <section class="search-wrap" id="searchWrap" aria-label="Search">
     <form class="search" id="sf">
       {search_svg}
       <span class="bang-badge" id="bb"></span>
@@ -585,7 +741,7 @@ button, input {{ font-family: inherit; }}
     </form>
   </section>
 
-  <section class="shortcuts-wrap" aria-label="Pinned shortcuts">
+  <section class="shortcuts-wrap" id="shortcutsWrap" aria-label="Pinned shortcuts">
     <div class="shortcuts" id="shortcutsGrid"></div>
     <form class="sc-editor" id="scEditor">
       <div class="sc-ed-title" id="scEdTitle">Add shortcut</div>
@@ -604,12 +760,18 @@ const DEFAULT_TPL = {default_tpl_json};
 const BANGS = {bang_map_json};
 let PLUS_SVG = {plus_svg_json};
 let SHORTCUTS = {shortcuts_json};
+let HOME_CFG = {home_json};
 let editingId = null;
 
 const q = document.getElementById('q');
 const bb = document.getElementById('bb');
+const timeHeadEl = document.getElementById('timeHead');
+const greetingEl = document.getElementById('greetingLine');
 const clockEl = document.getElementById('clock');
 const dateEl = document.getElementById('dateLine');
+const searchWrapEl = document.getElementById('searchWrap');
+const shortcutsWrapEl = document.getElementById('shortcutsWrap');
+const bgWallEl = document.getElementById('bgWall');
 const gridEl = document.getElementById('shortcutsGrid');
 const editorEl = document.getElementById('scEditor');
 const edTitleEl = document.getElementById('scEdTitle');
@@ -653,12 +815,71 @@ function monogramOf(title, host) {{
 
 function updateClock() {{
   const now = new Date();
-  const hh = String(now.getHours()).padStart(2, '0'); // taste-skill-ignore: clock time
+  const h24 = now.getHours();
   const mm = String(now.getMinutes()).padStart(2, '0'); // taste-skill-ignore: clock time
-  clockEl.textContent = hh + ':' + mm;
+  if (HOME_CFG && HOME_CFG.clock_24h === false) {{
+    const suffix = h24 >= 12 ? ' PM' : ' AM';
+    const h12 = (h24 % 12) || 12;
+    clockEl.textContent = String(h12) + ':' + mm + suffix;
+  }} else {{
+    const hh = String(h24).padStart(2, '0'); // taste-skill-ignore: clock time
+    clockEl.textContent = hh + ':' + mm;
+  }}
   dateEl.textContent = now.toLocaleDateString(undefined, {{ weekday: 'long', month: 'short', day: 'numeric' }});
 }}
-updateClock();
+
+function applyHomeConfig(cfg) {{
+  HOME_CFG = Object.assign({{
+    show_clock: true,
+    clock_24h: true,
+    show_date: true,
+    greeting_text: '',
+    show_search_bar: true,
+    show_shortcuts: true,
+    shortcut_columns: 6,
+    shortcut_style: 'tiles',
+    alignment: 'center',
+    backdrop: 'flat',
+    wallpaper_url: '',
+    wallpaper_dim: 55,
+  }}, cfg || {{}});
+  const showClock = HOME_CFG.show_clock !== false;
+  const showDate = HOME_CFG.show_date !== false && showClock;
+  const greet = String(HOME_CFG.greeting_text || '').trim();
+
+  clockEl.classList.toggle('hidden', !showClock);
+  dateEl.classList.toggle('hidden', !showDate);
+  greetingEl.textContent = greet;
+  greetingEl.classList.toggle('hidden', !greet);
+  greetingEl.classList.toggle('solo', Boolean(greet) && !showClock);
+  timeHeadEl.classList.toggle('hidden', !showClock && !greet);
+
+  searchWrapEl.classList.toggle('hidden', HOME_CFG.show_search_bar === false);
+  shortcutsWrapEl.classList.toggle('hidden', HOME_CFG.show_shortcuts === false);
+
+  const cols = Number(HOME_CFG.shortcut_columns) || 6;
+  const style = String(HOME_CFG.shortcut_style || 'tiles');
+  const effCols = style === 'compact' ? Math.min(cols, 4) : cols;
+  document.documentElement.style.setProperty('--sc-cols', String(effCols));
+  document.body.dataset.scStyle = style;
+  document.body.dataset.align = String(HOME_CFG.alignment || 'center');
+  document.body.dataset.backdrop = String(HOME_CFG.backdrop || 'flat');
+
+  const dim = Math.max(0, Math.min(90, Number(HOME_CFG.wallpaper_dim ?? 55))) / 100;
+  document.documentElement.style.setProperty('--wall-dim', String(dim));
+  const wp = String(HOME_CFG.wallpaper_url || '').trim();
+  const safeWp = wp && (wp.startsWith('https://') || wp.startsWith('http://') || wp.startsWith('data:image/'));
+  if (HOME_CFG.backdrop === 'custom' && safeWp) {{
+    bgWallEl.style.backgroundImage = 'url("' + wp.replace(/["\\\r\n]/g, '') + '")';
+    document.body.classList.add('has-wall');
+  }} else {{
+    bgWallEl.style.backgroundImage = '';
+    document.body.classList.remove('has-wall');
+  }}
+  updateClock();
+}}
+window.__zenkoApplyHomeConfig = applyHomeConfig;
+applyHomeConfig(HOME_CFG);
 setInterval(updateClock, 15000);
 
 function renderShortcuts() {{

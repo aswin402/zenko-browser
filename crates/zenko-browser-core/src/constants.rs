@@ -816,7 +816,7 @@ pub const ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS: u64 = 190;
 pub const ZBROWSER_DEVTOOLS_MIN_PANE_PX: i32 = 140;
 pub const ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX: i32 = 160;
 pub const ZBROWSER_ANIM_FRAME_MS: u32 = 16;
-pub const ZBROWSER_FAVICON_SIZE_PX: i32 = 16;
+pub const ZBROWSER_FAVICON_SIZE_PX: i32 = 17;
 pub const ZBROWSER_WORKSPACES_FILENAME: &str = "browser_workspaces.json";
 pub const ZBROWSER_ZOOM_FILENAME: &str = "browser_zoom.json";
 pub const ZBROWSER_CUSTOM_BANGS_FILENAME: &str = "browser_custom_bangs.json";
@@ -825,7 +825,7 @@ pub const ZBROWSER_ZOOM_STEPS: &[f64] = &[
     0.50, 0.67, 0.75, 0.80, 0.90, 1.00, 1.10, 1.25, 1.50, 1.75, 2.00, 2.50,
 ];
 pub const ZBROWSER_CLOSED_TABS_MAX: usize = 16;
-pub const ZBROWSER_SIDEBAR_WIDTH_PX: i32 = 258;
+pub const ZBROWSER_SIDEBAR_WIDTH_PX: i32 = 274;
 pub const ZBROWSER_SIDEBAR_MAX_BOOKMARKS: usize = 6;
 pub const ZBROWSER_VIEWPORT_CORNER_RADIUS_PX: u32 = 12;
 pub const ZBROWSER_URL_BAR_WIDTH_CHARS: i32 = 44;
@@ -946,6 +946,77 @@ pub const ZBROWSER_SCREENSHOT_MODES: &[ScreenshotModeDescriptor] = &[
         shortcut: "",
     },
 ];
+
+/// Declarative Homescreen (`zenko://home`) customization option descriptor.
+#[derive(Debug, Clone, Copy)]
+pub struct HomeOptionDescriptor {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub hint: &'static str,
+}
+
+pub const ZBROWSER_HOME_BACKDROPS: &[HomeOptionDescriptor] = &[
+    HomeOptionDescriptor {
+        id: "flat",
+        label: "Pure Flat",
+        hint: "Calm solid canvas using your active 60% ground color",
+    },
+    HomeOptionDescriptor {
+        id: "grid",
+        label: "Architect Grid",
+        hint: "Ultra-subtle hairline coordinate grid derived from theme border",
+    },
+    HomeOptionDescriptor {
+        id: "dots",
+        label: "Dot Matrix",
+        hint: "Minimal micro-dot canvas texture with zero visual noise",
+    },
+    HomeOptionDescriptor {
+        id: "glow",
+        label: "Soft Accent Glow",
+        hint: "Quiet radial wash at the top horizon using your 10% accent",
+    },
+    HomeOptionDescriptor {
+        id: "custom",
+        label: "Custom Wallpaper",
+        hint: "Background image URL or uploaded local image with readable scrim",
+    },
+];
+
+pub const ZBROWSER_HOME_SHORTCUT_STYLES: &[HomeOptionDescriptor] = &[
+    HomeOptionDescriptor {
+        id: "tiles",
+        label: "Rounded Tiles",
+        hint: "Classic 64px elevated icon tiles with labels beneath",
+    },
+    HomeOptionDescriptor {
+        id: "compact",
+        label: "Compact Pills",
+        hint: "Dense horizontal favicon + title pills",
+    },
+    HomeOptionDescriptor {
+        id: "minimal",
+        label: "Icon Only",
+        hint: "Pure icon tiles with hover tooltips and hidden labels",
+    },
+];
+
+pub const ZBROWSER_HOME_ALIGNMENTS: &[HomeOptionDescriptor] = &[
+    HomeOptionDescriptor {
+        id: "center",
+        label: "Centered",
+        hint: "Vertically balanced in the middle of the viewport",
+    },
+    HomeOptionDescriptor {
+        id: "top",
+        label: "Top Aligned",
+        hint: "Anchored near the upper third for fast scanning",
+    },
+];
+
+pub const ZBROWSER_HOME_SHORTCUT_COLUMNS: &[u8] = &[4, 5, 6, 8];
+pub const ZBROWSER_HOME_WALLPAPER_MAX_LEN: usize = 2_500_000;
+pub const ZBROWSER_HOME_GREETING_MAX_LEN: usize = 80;
 
 /// Declarative free search engine descriptor shared across Zenko Browser GUI address bar,
 /// WebUI Browser Settings, and CLI diagnostics (zero hardcoding).

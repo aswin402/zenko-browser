@@ -2,6 +2,19 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.22] - 2026-12-23
+
+### Added & Improved
+- **Homescreen Customization in `zenko://settings` with Live Sync ([constants.rs](crates/zenko-browser-core/src/constants.rs), [config.rs](crates/zenko-browser-core/src/config.rs), [internal_pages.rs](crates/zenko-webkit/src/internal_pages.rs), [start_page.rs](crates/zenko-webkit/src/start_page.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [lib.rs](crates/zenko-webkit/src/lib.rs)):**
+  - Added declarative homescreen customization registries (`ZBROWSER_HOME_BACKDROPS`, `ZBROWSER_HOME_SHORTCUT_STYLES`, `ZBROWSER_HOME_ALIGNMENTS`, `ZBROWSER_HOME_SHORTCUT_COLUMNS`) and backward-compatible `HomePageConfig` (`#[serde(default)]` + sanitizer) persisted under `[browser.home]` in `~/.zenko/zenko.toml`.
+  - Added a dedicated **Home** section in `zenko://settings` featuring a **Live Homescreen Preview**, **Reset defaults**, **Clock & greeting** toggles + live-updating custom greeting, **Search & shortcuts** visibility, column count (`4/5/6/8`), and shortcut density (`Tiles`, `Compact Pills`, `Minimal Icons`), plus **Layout & backdrop** (`Centered`/`Top Aligned` and `Flat`, `Architect Grid`, `Subtle Dots`, `Ambient Glow`, or `Custom wallpaper` URL / local image upload with scrim dim slider).
+  - Wired zero-reload live synchronization (`window.__zenkoApplyHomeConfig`) so changes made in Settings apply immediately to every open `zenko://home` tab.
+- **Minimal, Icon-Driven Bookmarks Sidebar Matching Tabs ([icons.rs](crates/zenko-webkit/src/icons.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):**
+  - Added 7 vector `ChromeIcon` glyphs (`Folder`, `FolderOpen`, `FolderPlus`, `ChevronRight`, `Edit`, `MoveFolder`, `BookmarkPlus`) styled across all 10 icon packs.
+  - Replaced the old Bookmarks header, `+ Page` / `+ Folder` button bar, and ASCII symbols with a quiet `BOOKMARKS` section header, 3 frameless vector icon buttons (`Add page`, `New folder`, `Close`), calm `Filter bookmarks...` search field without auto-focus orange ring, expanded initial folders, and tab-matching `32 px` rounded rows with `17 px` domain/favicon icons and hover-brightened CRUD actions.
+- **Upscaled Left Sidebar Proportions ([constants.rs](crates/zenko-browser-core/src/constants.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs)):**
+  - Gently increased left sidebar ergonomics across the board: `274 px` width, `17 px` favicons, `30 px` top controls, `36 px` address bar, `34 px` quick action strip, `32 px` tab & bookmark rows (`12.5 px` text, vector close icons), `34 px` bottom utility buttons (`16 px` icons), and `34 px` Settings footer.
+
 ## [0.1.21] - 2026-12-23
 
 ### Added

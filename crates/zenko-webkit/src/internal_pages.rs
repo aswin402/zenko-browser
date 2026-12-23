@@ -15,7 +15,9 @@ use zenko_browser_core::{
     SavedLoginMeta, StandaloneBrowserSettings, ZBROWSER_ADBLOCK_LEVELS,
     ZBROWSER_ADBLOCK_LIST_SOURCES, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
     ZBROWSER_CHROME_STYLES, ZBROWSER_CONTAINER_PRESETS, ZBROWSER_ENGINE_DESCRIPTORS,
-    ZBROWSER_FONT_PRESETS, ZBROWSER_ICON_PACKS, ZBROWSER_INTERNAL_MSG_HANDLER,
+    ZBROWSER_FONT_PRESETS, ZBROWSER_HOME_ALIGNMENTS, ZBROWSER_HOME_BACKDROPS,
+    ZBROWSER_HOME_SHORTCUT_COLUMNS, ZBROWSER_HOME_SHORTCUT_STYLES, ZBROWSER_ICON_PACKS,
+    ZBROWSER_INTERNAL_MSG_HANDLER,
     ZBROWSER_IPC_SOCKET_NAME,
     ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_MEMORY_SAVER_PRESETS, ZBROWSER_SAVED_LOGINS_FILENAME,
     ZBROWSER_SEARCH_BANGS,
@@ -168,6 +170,23 @@ pub fn build_settings_state_payload_with_shield(
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
+    let home_backdrops: Vec<Value> = ZBROWSER_HOME_BACKDROPS
+        .iter()
+        .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
+        .collect();
+    let home_shortcut_styles: Vec<Value> = ZBROWSER_HOME_SHORTCUT_STYLES
+        .iter()
+        .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
+        .collect();
+    let home_alignments: Vec<Value> = ZBROWSER_HOME_ALIGNMENTS
+        .iter()
+        .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
+        .collect();
+    let home_columns: Vec<Value> = ZBROWSER_HOME_SHORTCUT_COLUMNS
+        .iter()
+        .map(|&n| json!({ "id": n.to_string(), "label": format!("{n} columns") }))
+        .collect();
+
     json!({
         "version": env!("CARGO_PKG_VERSION"),
         "app_name": ZBROWSER_APP_NAME,
@@ -179,6 +198,10 @@ pub fn build_settings_state_payload_with_shield(
         "icon_packs": ZBROWSER_ICON_PACKS,
         "icon_svgs": build_icon_packs_svg_payload(),
         "chrome_styles": ZBROWSER_CHROME_STYLES,
+        "home_backdrops": home_backdrops,
+        "home_shortcut_styles": home_shortcut_styles,
+        "home_alignments": home_alignments,
+        "home_columns": home_columns,
         "custom_bangs": custom_bangs,
         "containers": ZBROWSER_CONTAINER_PRESETS,
         "workspaces": workspaces,
@@ -2100,6 +2123,175 @@ kbd {{
       </div>
     </section>
 
+    <section class="sec" id="sec-home">
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Start page preview</h2>
+          <p class="band-desc">Changes apply live to every open zenko://home tab and persist to zenko.toml.</p>
+          <p class="band-summary" id="sumHome"></p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="homescreen start page new tab preview layout">
+            <div class="row-head">
+              <div class="row-copy">
+                <div class="row-label">Live homescreen preview</div>
+                <div class="row-hint">Reflects clock, greeting, search bar, shortcut density, alignment, and backdrop.</div>
+              </div>
+              <button class="btn" id="btnHomeReset" type="button">Reset defaults</button>
+            </div>
+            <div id="homeLivePreview"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Clock &amp; greeting</h2>
+          <p class="band-desc">Keep the top hero ultra-minimal or add a personal header line.</p>
+        </div>
+        <div class="panel">
+          <div class="row row-toggle" data-search="homescreen show clock time new tab">
+            <div class="row-copy">
+              <div class="row-label">Show clock</div>
+              <div class="row-hint">Display the live time above the search bar.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHomeClock" aria-label="Show clock" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="homescreen 24 hour 12 hour am pm clock format">
+            <div class="row-copy">
+              <div class="row-label">24-hour time</div>
+              <div class="row-hint">Off switches to 12-hour AM/PM format.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHomeClock24" aria-label="24-hour time" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="homescreen show date weekday calendar">
+            <div class="row-copy">
+              <div class="row-label">Show date line</div>
+              <div class="row-hint">Display weekday and calendar date below the clock.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHomeDate" aria-label="Show date line" /><span class="slider"></span></label>
+          </div>
+          <div class="row" data-search="homescreen custom greeting title welcome text">
+            <div class="row-copy">
+              <div class="row-label">Custom greeting</div>
+              <div class="row-hint">Optional short headline (leave blank for pure clock minimalism).</div>
+            </div>
+            <input class="text-in" id="cfgHomeGreeting" type="text" maxlength="80" placeholder="Leave blank or enter greeting..." style="width:240px" aria-label="Custom greeting" />
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Search &amp; shortcuts</h2>
+          <p class="band-desc">Control the search pill and how pinned shortcuts arrange on zenko://home.</p>
+        </div>
+        <div class="panel">
+          <div class="row row-toggle" data-search="homescreen show search bar pill bang">
+            <div class="row-copy">
+              <div class="row-label">Show search bar</div>
+              <div class="row-hint">Centered search &amp; !bang pill (address bar Ctrl+L always stays available).</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHomeSearch" aria-label="Show search bar" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="homescreen show pinned shortcuts grid tiles">
+            <div class="row-copy">
+              <div class="row-label">Show pinned shortcuts</div>
+              <div class="row-hint">Display your quick-launch pinned sites beneath search.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgHomeShortcuts" aria-label="Show pinned shortcuts" /><span class="slider"></span></label>
+          </div>
+          <div class="row" data-search="homescreen shortcut columns grid count 4 5 6 8">
+            <div class="row-copy">
+              <div class="row-label">Shortcut columns</div>
+              <div class="row-hint">Maximum pinned shortcut tiles per row.</div>
+            </div>
+            <div class="dd" data-dd="cfgHomeColumns">
+              <input type="hidden" id="cfgHomeColumns" value="6" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Shortcut columns">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Shortcut columns"></div>
+            </div>
+          </div>
+          <div class="row" data-search="homescreen shortcut style tiles compact pills icon only minimal">
+            <div class="row-copy">
+              <div class="row-label">Shortcut style</div>
+              <div class="row-hint">Rounded icon tiles, compact horizontal pills, or icon-only minimal tiles.</div>
+            </div>
+            <div class="dd" data-dd="cfgHomeStyle">
+              <input type="hidden" id="cfgHomeStyle" value="tiles" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Shortcut style">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Shortcut style"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Layout &amp; backdrop</h2>
+          <p class="band-desc">Choose vertical balance and a calm surface pattern or custom wallpaper.</p>
+        </div>
+        <div class="panel">
+          <div class="row" data-search="homescreen layout vertical alignment center top">
+            <div class="row-copy">
+              <div class="row-label">Content alignment</div>
+              <div class="row-hint">Vertically centered or anchored near the top third.</div>
+            </div>
+            <div class="dd" data-dd="cfgHomeAlign">
+              <input type="hidden" id="cfgHomeAlign" value="center" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Content alignment">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Content alignment"></div>
+            </div>
+          </div>
+          <div class="row" data-search="homescreen backdrop wallpaper flat grid dots glow custom background">
+            <div class="row-copy">
+              <div class="row-label">Canvas backdrop</div>
+              <div class="row-hint">Strict theme-derived patterns or your own wallpaper image.</div>
+            </div>
+            <div class="dd" data-dd="cfgHomeBackdrop">
+              <input type="hidden" id="cfgHomeBackdrop" value="flat" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Canvas backdrop">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Canvas backdrop"></div>
+            </div>
+          </div>
+          <div class="row stack" id="homeWallRow" data-search="homescreen custom wallpaper url image upload background">
+            <div class="row-copy">
+              <div class="row-label">Custom wallpaper image</div>
+              <div class="row-hint">Paste an HTTPS image URL or upload a local PNG/JPG/WebP (max 1.5 MB).</div>
+            </div>
+            <div class="btn-row" style="width:100%">
+              <input class="text-in" id="cfgHomeWallpaperUrl" type="text" placeholder="https://... or upload an image" style="flex:1;min-width:180px" aria-label="Custom wallpaper URL" />
+              <input id="homeWallFile" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
+              <button class="btn" id="btnHomeWallUpload" type="button">Upload</button>
+              <button class="btn" id="btnHomeWallClear" type="button">Clear</button>
+            </div>
+          </div>
+          <div class="row" id="homeDimRow" data-search="homescreen wallpaper dim scrim readability contrast">
+            <div class="row-copy">
+              <div class="row-label">Wallpaper scrim dim</div>
+              <div class="row-hint">Blends your theme ground over custom wallpaper to keep text crisp.</div>
+            </div>
+            <div class="btn-row" style="align-items:center;gap:10px">
+              <input id="cfgHomeWallpaperDim" type="range" min="0" max="90" step="5" value="55" style="width:130px;accent-color:var(--accent)" aria-label="Wallpaper scrim dim" />
+              <span class="mono" id="homeDimVal" style="width:36px;text-align:right">55%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="sec" id="sec-privacy">
       <div class="band">
         <div class="band-meta">
@@ -2546,6 +2738,7 @@ kbd {{
 const SEC_ICON_KEY = {{
   general: 'general',
   appearance: 'appearance',
+  home: 'home',
   privacy: 'privacy',
   vault: 'lock',
   ai: 'engine',
@@ -2555,6 +2748,7 @@ const SEC_ICON_KEY = {{
 const SECTIONS = [
   {{ id: 'general', label: 'General', title: 'General', sub: 'Search provider, session restore, viewport dimensions, and desktop registration.' }},
   {{ id: 'appearance', label: 'Appearance', title: 'Appearance', sub: 'Theme palette, typography, vector icon packs, top bar density, and window controls.' }},
+  {{ id: 'home', label: 'Home', title: 'Homescreen', sub: 'Customize your zenko://home start page clock, greeting, search bar, pinned shortcuts, and backdrop.' }},
   {{ id: 'privacy', label: 'Privacy', title: 'Privacy & Security', sub: 'Zenko Shield tracker blocking, active security posture, containers, and browsing data.' }},
   {{ id: 'vault', label: 'Passwords', title: 'Passwords & Vault', sub: 'Origin-bound ChaCha20-Poly1305 encrypted logins, generator, and Human-Only vs AI Agent access.' }},
   {{ id: 'ai', label: 'Engine', title: 'AI & Engine', sub: 'Multi-engine routing, RAM governance, hibernation timers, and agent behavior.' }},
@@ -2979,6 +3173,40 @@ function hydrateControls() {{
   renderDropdown('cfgControls', STATE.window_controls || [], th.window_controls);
   document.getElementById('cfgCompactMode').checked = Boolean(cfg.compact_mode);
 
+  const hc = Object.assign({{
+    show_clock: true,
+    clock_24h: true,
+    show_date: true,
+    greeting_text: '',
+    show_search_bar: true,
+    show_shortcuts: true,
+    shortcut_columns: 6,
+    shortcut_style: 'tiles',
+    alignment: 'center',
+    backdrop: 'flat',
+    wallpaper_url: '',
+    wallpaper_dim: 55,
+  }}, cfg.home || {{}});
+  document.getElementById('cfgHomeClock').checked = hc.show_clock !== false;
+  document.getElementById('cfgHomeClock24').checked = hc.clock_24h !== false;
+  document.getElementById('cfgHomeDate').checked = hc.show_date !== false;
+  if (document.activeElement !== document.getElementById('cfgHomeGreeting')) {{
+    document.getElementById('cfgHomeGreeting').value = hc.greeting_text || '';
+  }}
+  document.getElementById('cfgHomeSearch').checked = hc.show_search_bar !== false;
+  document.getElementById('cfgHomeShortcuts').checked = hc.show_shortcuts !== false;
+  renderDropdown('cfgHomeColumns', STATE.home_columns || [], String(hc.shortcut_columns || 6));
+  renderDropdown('cfgHomeStyle', STATE.home_shortcut_styles || [], hc.shortcut_style || 'tiles');
+  renderDropdown('cfgHomeAlign', STATE.home_alignments || [], hc.alignment || 'center');
+  renderDropdown('cfgHomeBackdrop', STATE.home_backdrops || [], hc.backdrop || 'flat');
+  if (document.activeElement !== document.getElementById('cfgHomeWallpaperUrl')) {{
+    document.getElementById('cfgHomeWallpaperUrl').value = hc.wallpaper_url || '';
+  }}
+  const dimVal = Math.max(0, Math.min(90, Number(hc.wallpaper_dim ?? 55)));
+  document.getElementById('cfgHomeWallpaperDim').value = String(dimVal);
+  document.getElementById('homeDimVal').textContent = dimVal + '%';
+  renderHomePreview(hc, th);
+
   document.getElementById('cfgTrackers').checked = Boolean(cfg.block_trackers);
   renderDropdown('cfgAdblockLevel', STATE.adblock_levels || [], cfg.adblock_level || 'standard');
   document.getElementById('cfgYoutubeShield').checked = cfg.youtube_ad_shield !== false;
@@ -3161,6 +3389,20 @@ function saveCurrentSettings(themePatch) {{
   if (/^#[0-9a-fA-F]{{6}}$/.test(hex) && !themePatch) {{
     nextTheme.accent = hex;
   }}
+  const homeCfg = {{
+    show_clock: document.getElementById('cfgHomeClock').checked,
+    clock_24h: document.getElementById('cfgHomeClock24').checked,
+    show_date: document.getElementById('cfgHomeDate').checked,
+    greeting_text: (document.getElementById('cfgHomeGreeting').value || '').trim().slice(0, 80),
+    show_search_bar: document.getElementById('cfgHomeSearch').checked,
+    show_shortcuts: document.getElementById('cfgHomeShortcuts').checked,
+    shortcut_columns: Number(document.getElementById('cfgHomeColumns').value) || 6,
+    shortcut_style: document.getElementById('cfgHomeStyle').value || 'tiles',
+    alignment: document.getElementById('cfgHomeAlign').value || 'center',
+    backdrop: document.getElementById('cfgHomeBackdrop').value || 'flat',
+    wallpaper_url: (document.getElementById('cfgHomeWallpaperUrl').value || '').trim(),
+    wallpaper_dim: Math.max(0, Math.min(90, Number(document.getElementById('cfgHomeWallpaperDim').value) || 0)),
+  }};
   const patch = {{
     search_engine: document.getElementById('cfgSearch').value,
     restore_last_session: document.getElementById('cfgRestore').checked,
@@ -3200,13 +3442,16 @@ function saveCurrentSettings(themePatch) {{
     debug_logging: document.getElementById('cfgDebug').checked,
     font_preset: (STATE.config && STATE.config.font_preset) || 'apple_sf',
     icon_pack: (STATE.config && STATE.config.icon_pack) || 'lucide_animated',
+    home: homeCfg,
     theme: nextTheme,
   }};
   STATE.theme = nextTheme;
+  STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ home: homeCfg }});
   applyLiveCssVars(nextTheme);
   applyLiveFontVars(activeFontObj());
   applyActiveIconPackDom(activeIconPackId());
   renderLivePreview(nextTheme);
+  renderHomePreview(homeCfg, nextTheme);
   setStamp('Saving...');
   postInternal({{ op: 'settings_save', patch }});
 }}
@@ -3303,9 +3548,78 @@ document.getElementById('searchClear').addEventListener('click', () => {{
   searchEl.focus();
 }});
 
+function renderHomePreview(hc, th) {{
+  const host = document.getElementById('homeLivePreview');
+  if (!host) return;
+  const bg = esc(th.bg || '#0a0a0b');
+  const surf = esc(th.surface || '#141417');
+  const bdr = esc(th.border || '#26262b');
+  const txt = esc(th.text || '#f5f5f6');
+  const mut = esc(th.muted || '#a1a1aa');
+  const acc = esc(th.accent || '#ea5829');
+  const isCustom = hc.backdrop === 'custom';
+  const wallRow = document.getElementById('homeWallRow');
+  const dimRow = document.getElementById('homeDimRow');
+  if (wallRow) wallRow.style.display = isCustom ? '' : 'none';
+  if (dimRow) dimRow.style.display = isCustom ? '' : 'none';
+  const sum = document.getElementById('sumHome');
+  if (sum) {{
+    sum.textContent = `${{hc.backdrop || 'flat'}} · ${{hc.alignment || 'center'}} · ${{hc.shortcut_style || 'tiles'}} (${{hc.shortcut_columns || 6}} cols)`;
+  }}
+  let bgDecor = '';
+  if (hc.backdrop === 'grid') {{
+    bgDecor = `background-image:linear-gradient(to right,${{bdr}} 1px,transparent 1px),linear-gradient(to bottom,${{bdr}} 1px,transparent 1px);background-size:18px 18px;`;
+  }} else if (hc.backdrop === 'dots') {{
+    bgDecor = `background-image:linear-gradient(${{bdr}} 1.5px,transparent 1.5px),linear-gradient(90deg,${{bdr}} 1.5px,transparent 1.5px);background-size:14px 14px;`;
+  }} else if (hc.backdrop === 'glow') {{
+    bgDecor = `box-shadow:inset 0 28px 46px -22px ${{acc}};`;
+  }} else if (hc.backdrop === 'custom' && hc.wallpaper_url) {{
+    const safeUrl = String(hc.wallpaper_url).replace(/["\\\r\n]/g, '');
+    bgDecor = `background-image:url("${{safeUrl}}");background-size:cover;background-position:center;`;
+  }}
+  const dimOp = isCustom && hc.wallpaper_url ? (Math.max(0, Math.min(90, Number(hc.wallpaper_dim ?? 55))) / 100) : 0;
+  const justify = hc.alignment === 'top' ? 'flex-start' : 'center';
+  const greetHtml = hc.greeting_text
+    ? `<div style="font-size:10px;color:${{hc.show_clock ? mut : txt}};font-weight:500">${{esc(hc.greeting_text)}}</div>`
+    : '';
+  const clockHtml = hc.show_clock
+    ? `<div style="font-size:17px;font-weight:600;color:${{txt}};line-height:1.15;font-variant-numeric:tabular-nums">${{hc.clock_24h ? '19:42' : '7:42 PM'}}</div>`
+    : '';
+  const dateHtml = (hc.show_clock && hc.show_date)
+    ? `<div style="font-size:9px;color:${{mut}};margin-top:2px">Wednesday, Dec 23</div>`
+    : '';
+  const searchHtml = hc.show_search_bar
+    ? `<div style="width:66%;height:22px;border-radius:999px;background:${{surf}};border:1px solid ${{bdr}};display:flex;align-items:center;padding:0 9px;font-size:9px;color:${{mut}}">Search or enter address</div>`
+    : '';
+  const cols = Math.min(hc.shortcut_style === 'compact' ? 4 : (Number(hc.shortcut_columns) || 6), 8);
+  let scHtml = '';
+  if (hc.show_shortcuts) {{
+    const count = Math.min(cols, 6);
+    const items = Array.from({{ length: count }}, () => {{
+      if (hc.shortcut_style === 'compact') {{
+        return `<div style="height:18px;border-radius:6px;background:${{surf}};border:1px solid ${{bdr}}"></div>`;
+      }}
+      return `<div style="display:flex;flex-direction:column;align-items:center;gap:3px"><div style="width:22px;height:22px;border-radius:6px;background:${{surf}};border:1px solid ${{bdr}}"></div>${{hc.shortcut_style === 'minimal' ? '' : `<div style="width:18px;height:3px;border-radius:2px;background:${{bdr}}"></div>`}}</div>`;
+    }}).join('');
+    scHtml = `<div style="display:grid;grid-template-columns:repeat(${{count}},minmax(0,1fr));gap:6px;width:${{hc.shortcut_style === 'compact' ? '72%' : '62%'}}">${{items}}</div>`;
+  }}
+  host.innerHTML = `
+    <div style="position:relative;height:148px;border-radius:12px;border:1px solid ${{bdr}};background-color:${{bg}};${{bgDecor}}overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:${{justify}};gap:9px;padding:16px 14px">
+      ${{dimOp > 0 ? `<div style="position:absolute;inset:0;background:${{bg}};opacity:${{dimOp}}"></div>` : ''}}
+      <div style="position:relative;z-index:1;width:100%;display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center">
+        ${{(greetHtml || clockHtml || dateHtml) ? `<div>${{greetHtml}}${{clockHtml}}${{dateHtml}}</div>` : ''}}
+        ${{searchHtml}}
+        ${{scHtml}}
+      </div>
+    </div>
+  `;
+}}
+
 [
   'cfgRestore', 'cfgLazyRestore', 'cfgBfcache', 'cfgHoverPreconnect',
   'cfgWidth', 'cfgHeight', 'cfgCompactMode',
+  'cfgHomeClock', 'cfgHomeClock24', 'cfgHomeDate', 'cfgHomeGreeting',
+  'cfgHomeSearch', 'cfgHomeShortcuts', 'cfgHomeWallpaperUrl', 'cfgHomeWallpaperDim',
   'cfgTrackers', 'cfgYoutubeShield', 'cfgCookieBanners', 'cfgStripTracking',
   'cfgDebounce', 'cfgHttpsFirst', 'cfgFarbling', 'cfgForgetful', 'cfgProxyUrl', 'cfgAllowlist',
   'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
@@ -3313,6 +3627,79 @@ document.getElementById('searchClear').addEventListener('click', () => {{
 ].forEach((id) => {{
   const el = document.getElementById(id);
   if (el) el.addEventListener('change', () => saveCurrentSettings(null));
+}});
+
+let homeGreetTimer = null;
+document.getElementById('cfgHomeGreeting').addEventListener('input', (e) => {{
+  const curHome = Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{
+    show_clock: !!document.getElementById('cfgHomeClock').checked,
+    clock_24h: !!document.getElementById('cfgHomeClock24').checked,
+    show_date: !!document.getElementById('cfgHomeDate').checked,
+    greeting_text: (e.target.value || '').trim().slice(0, 80),
+    show_search_bar: !!document.getElementById('cfgHomeSearch').checked,
+    show_shortcuts: !!document.getElementById('cfgHomeShortcuts').checked,
+    shortcut_columns: Number(document.getElementById('cfgHomeColumns').value) || 6,
+    shortcut_style: document.getElementById('cfgHomeStyle').value || 'tiles',
+    alignment: document.getElementById('cfgHomeAlign').value || 'center',
+    backdrop: document.getElementById('cfgHomeBackdrop').value || 'flat',
+    wallpaper_url: (document.getElementById('cfgHomeWallpaperUrl').value || '').trim(),
+    wallpaper_dim: Number(document.getElementById('cfgHomeWallpaperDim').value) || 0,
+  }});
+  renderHomePreview(curHome, STATE.theme || {{}});
+  clearTimeout(homeGreetTimer);
+  homeGreetTimer = setTimeout(() => saveCurrentSettings(null), 260);
+}});
+
+document.getElementById('cfgHomeWallpaperDim').addEventListener('input', (e) => {{
+  document.getElementById('homeDimVal').textContent = e.target.value + '%';
+  const curHome = Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{
+    backdrop: document.getElementById('cfgHomeBackdrop').value || 'flat',
+    wallpaper_url: (document.getElementById('cfgHomeWallpaperUrl').value || '').trim(),
+    wallpaper_dim: Number(e.target.value) || 0,
+  }});
+  renderHomePreview(curHome, STATE.theme || {{}});
+}});
+
+document.getElementById('btnHomeWallUpload').addEventListener('click', () => {{
+  document.getElementById('homeWallFile').click();
+}});
+document.getElementById('homeWallFile').addEventListener('change', (e) => {{
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  if (file.size > 1500000) {{
+    setStamp('Image must be under 1.5 MB');
+    return;
+  }}
+  const reader = new FileReader();
+  reader.onload = () => {{
+    const url = String(reader.result || '');
+    if (url.startsWith('data:image/')) {{
+      document.getElementById('cfgHomeWallpaperUrl').value = url;
+      renderDropdown('cfgHomeBackdrop', STATE.home_backdrops || [], 'custom');
+      saveCurrentSettings(null);
+    }}
+  }};
+  reader.readAsDataURL(file);
+}});
+document.getElementById('btnHomeWallClear').addEventListener('click', () => {{
+  document.getElementById('cfgHomeWallpaperUrl').value = '';
+  saveCurrentSettings(null);
+}});
+document.getElementById('btnHomeReset').addEventListener('click', () => {{
+  document.getElementById('cfgHomeClock').checked = true;
+  document.getElementById('cfgHomeClock24').checked = true;
+  document.getElementById('cfgHomeDate').checked = true;
+  document.getElementById('cfgHomeGreeting').value = '';
+  document.getElementById('cfgHomeSearch').checked = true;
+  document.getElementById('cfgHomeShortcuts').checked = true;
+  renderDropdown('cfgHomeColumns', STATE.home_columns || [], '6');
+  renderDropdown('cfgHomeStyle', STATE.home_shortcut_styles || [], 'tiles');
+  renderDropdown('cfgHomeAlign', STATE.home_alignments || [], 'center');
+  renderDropdown('cfgHomeBackdrop', STATE.home_backdrops || [], 'flat');
+  document.getElementById('cfgHomeWallpaperUrl').value = '';
+  document.getElementById('cfgHomeWallpaperDim').value = '55';
+  document.getElementById('homeDimVal').textContent = '55%';
+  saveCurrentSettings(null);
 }});
 
 document.getElementById('cfgAccentColor').addEventListener('input', (e) => {{

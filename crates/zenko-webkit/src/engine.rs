@@ -84,7 +84,7 @@ use crate::palette::{
 };
 use crate::protocol::{RpcRequest, RpcResponse, SidecarTab, build_key_dispatch_js};
 use crate::reader::{ReaderArticle, ZENKO_READER_EXTRACT_JS, render_reader_page_html};
-use crate::start_page::{collect_url_autocomplete_entries, render_start_page_html_with_style};
+use crate::start_page::{collect_url_autocomplete_entries, render_start_page_html_with_home};
 use base64::Engine;
 use libc::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use serde_json::{Value, json};
@@ -99,8 +99,8 @@ use std::time::Instant;
 use zenko_browser_core::{
     AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY,
     BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserThemeColors, BrowserVault,
-    ColorBreakdown, CustomBang, DownloadRisk, EffectiveMemoryBudget, NavigationPrivacyOptions,
-    NetworkProxySpec, RgbColor, SavedLoginMeta, StandaloneBrowserSettings, VaultCredentialPolicy,
+    ColorBreakdown, CustomBang, DownloadRisk, EffectiveMemoryBudget, HomePageConfig,
+    NavigationPrivacyOptions, NetworkProxySpec, RgbColor, SavedLoginMeta, StandaloneBrowserSettings, VaultCredentialPolicy,
     WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS,
     WEB_STUDIO_TECH_PROBE_JS, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID,
     ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
@@ -212,6 +212,7 @@ pub struct SidecarLaunchConfig {
     pub debug_logging: bool,
     pub font_preset: String,
     pub icon_pack: String,
+    pub home_config: HomePageConfig,
     pub theme: BrowserThemeColors,
 }
 
@@ -469,6 +470,7 @@ struct EngineState {
     sidebar_bm_renaming_cat: Option<String>,
     font_preset: String,
     icon_pack: String,
+    home_config: HomePageConfig,
     active_bookmarked: bool,
     theme: BrowserThemeColors,
     overlay_config_json: Option<String>,
@@ -5246,11 +5248,25 @@ extern "C" fn on_internal_script_message(
                     bcfg.icon_pack = ip.trim().to_ascii_lowercase();
                     state.icon_pack = bcfg.icon_pack.clone();
                 }
+                let mut home_changed = false;
+                if let Some(hp) = patch.get("home")
+                    && let Ok(parsed_home) = serde_json::from_value::<HomePageConfig>(hp.clone())
+                {
+                    let clean_home = parsed_home.sanitized();
+                    if state.home_config != clean_home {
+                        home_changed = true;
+                    }
+                    bcfg.home = clean_home.clone();
+                    state.home_config = clean_home;
+                }
                 let next_theme = patch
                     .get("theme")
                     .and_then(|v| serde_json::from_value::<BrowserThemeColors>(v.clone()).ok())
                     .unwrap_or_else(|| state.theme.clone());
                 state.apply_live_theme(next_theme);
+                if home_changed {
+                    state.sync_open_home_tabs();
+                }
 
                 let toast = match save_standalone_browser_settings(&cfg_path, bcfg, &state.theme) {
                     Ok(()) => "Settings saved",
@@ -5882,6 +5898,7 @@ impl EngineState {
                 loaded.browser.no_focus_steal = self.no_focus_steal;
                 loaded.browser.font_preset = self.font_preset.clone();
                 loaded.browser.icon_pack = self.icon_pack.clone();
+                loaded.browser.home = self.home_config.clone();
                 loaded.browser.proxy_url = self.proxy_url.clone();
                 (
                     render_settings_page_html_with_shield(
@@ -5915,12 +5932,13 @@ impl EngineState {
                 )
             }
             _ => (
-                render_start_page_html_with_style(
+                render_start_page_html_with_home(
                     &self.data_dir,
                     &self.theme,
                     &self.search_engine,
                     &self.font_preset,
                     &self.icon_pack,
+                    &self.home_config,
                 ),
                 ZBROWSER_START_PAGE_URI,
             ),
@@ -6144,6 +6162,21 @@ impl EngineState {
         self.sync_shield_badge_ui();
     }
 
+    fn sync_open_home_tabs(&self) {
+        let safe_home = safe_json_for_script(&json!(&self.home_config));
+        let expr = format!(
+            "(() => {{ if (window.__zenkoApplyHomeConfig) window.__zenkoApplyHomeConfig({safe_home}); }})()"
+        );
+        for tab in &self.tabs {
+            if !tab.view.is_null() {
+                let (u, _) = self.tab_url_and_title(tab.view);
+                if u.starts_with(ZBROWSER_START_PAGE_URI) {
+                    fire_and_forget_js(self.api, tab.view, &expr);
+                }
+            }
+        }
+    }
+
     fn apply_live_theme(&mut self, theme: BrowserThemeColors) {
         crate::cairo_icons::clear_cairo_icon_cache();
         apply_theme_css_with_font(&self.api, self.chrome.css_provider, &theme, &self.font_preset);
@@ -6233,6 +6266,7 @@ impl EngineState {
         self.theme = theme;
         self.last_sidebar_key.clear();
         self.sync_sidebar_tabs_ui();
+        self.sync_sidebar_bookmarks_tree_ui();
     }
 
     fn refresh_autocomplete(&self) {
@@ -8750,6 +8784,8 @@ impl EngineState {
             &bookmarks,
             &self.sidebar_bm_expanded,
             &self.sidebar_bm_query,
+            &self.theme,
+            &self.icon_pack,
             SidebarBookmarksCallbacks {
                 on_toggle_folder: on_sidebar_bm_toggle_folder,
                 on_add_to_folder: on_sidebar_bm_add_to_folder,
@@ -13195,7 +13231,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         bridge_mode: initial_bridge_mode,
         native_zenko_scheme,
         profile_dir: cfg.profile_dir.clone(),
-        data_dir: cfg.data_dir,
+        data_dir: cfg.data_dir.clone(),
         downloads_dir: cfg.downloads_dir,
         search_engine: cfg.search_engine,
         remember_sessions: cfg.remember_sessions,
@@ -13234,10 +13270,20 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         last_sidebar_key: String::new(),
         sidebar_bookmarks_open: false,
         sidebar_bm_query: String::new(),
-        sidebar_bm_expanded: HashSet::from([String::new()]),
+        sidebar_bm_expanded: {
+            let mut set = HashSet::from([String::new()]);
+            for cat in zenko_browser_core::load_bookmark_categories(&cfg.data_dir)
+                .into_iter()
+                .take(4)
+            {
+                set.insert(cat);
+            }
+            set
+        },
         sidebar_bm_renaming_cat: None,
         font_preset: cfg.font_preset,
         icon_pack: cfg.icon_pack,
+        home_config: cfg.home_config.sanitized(),
         active_bookmarked: false,
         theme: cfg.theme,
         overlay_config_json: None,
