@@ -728,6 +728,11 @@ pub const ZBROWSER_WEBKIT_SANDBOX_ENV: &str = "ZENKO_WEBKIT_SANDBOX";
 pub const ZBROWSER_IDLE_TAB_HIBERNATE_SECS: u64 = 600;
 pub const ZBROWSER_IDLE_TAB_MIN_COUNT: usize = 2;
 pub const ZBROWSER_IDLE_TAB_POLL_MS: u32 = 30_000;
+/// Grace period (seconds) before closed auxiliary UI WebViews (`devtools_view`, `palette_view`)
+/// are reaped to reclaim their dedicated `WebKitWebProcess` RAM (~45–70 MB PSS each).
+pub const ZBROWSER_AUX_VIEW_IDLE_REAP_SECS: u64 = 150;
+/// Shorter grace period (seconds) for closed auxiliary WebViews under `memory_saver_mode = "maximum"`.
+pub const ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS: u64 = 45;
 pub const ZBROWSER_DEFAULT_MEMORY_SAVER_MODE: &str = "balanced";
 pub const ZBROWSER_PRECONNECT_MSG_HANDLER: &str = "zenkoPreconnect";
 pub const ZBROWSER_HOVER_PRECONNECT_DELAY_MS: u32 = 85;

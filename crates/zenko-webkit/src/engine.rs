@@ -96,7 +96,9 @@ use zenko_browser_core::{
     AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY,
     BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserThemeColors, BrowserVault, CustomBang,
     DownloadRisk, NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings,
-    VaultCredentialPolicy, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME,
+    VaultCredentialPolicy, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID,
+    ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
+    ZBROWSER_BOOKMARKS_FILENAME,
     ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
     ZBROWSER_CONTAINERS_DIR_NAME, ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS,
     ZBROWSER_DEVTOOLS_ANIM_OPEN_MS, ZBROWSER_DEVTOOLS_MIN_PANE_PX,
@@ -347,6 +349,7 @@ struct EngineState {
     palette_pending_query: Option<String>,
     palette_close_fallback_timer: c_uint,
     palette_opened_at: Option<Instant>,
+    palette_closed_at: Option<Instant>,
     palette_last_height: c_int,
     palette_last_shape: Option<PaletteShapeSpec>,
     sidebar_pinned: bool,
@@ -374,6 +377,7 @@ struct EngineState {
     pending_devtools_close: Option<PendingDevToolsClose>,
     devtools_sync_idle: c_uint,
     last_dt_spacer_geom: (c_int, c_int),
+    devtools_closed_at: Option<Instant>,
     pending_inspect_path: Option<String>,
     mute_audio: bool,
     no_focus_steal: bool,
@@ -625,6 +629,7 @@ extern "C" fn on_idle_tab_hibernate_tick(_user_data: *mut c_void) -> GBoolean {
             return G_SOURCE_REMOVE;
         };
         let _ = state.hibernate_idle_background_tabs();
+        let _ = state.reap_idle_aux_views(false);
         G_SOURCE_CONTINUE
     })
 }
@@ -7172,6 +7177,7 @@ impl EngineState {
             self.palette_ucm = p_ucm;
             self.palette_view = p_view;
             self.palette_ready = false;
+            self.palette_closed_at = None;
             self.palette_last_height = 72;
             self.palette_last_shape = None;
         }
@@ -7308,16 +7314,23 @@ impl EngineState {
         self.cancel_palette_close_timer();
         self.palette_ready = false;
         self.palette_pending_query = None;
+        self.palette_opened_at = None;
+        self.palette_closed_at = None;
         self.palette_last_height = 0;
         self.palette_last_shape = None;
+        let p_view = self.palette_view;
+        let p_ucm = self.palette_ucm;
+        self.palette_view = ptr::null_mut();
+        self.palette_ucm = ptr::null_mut();
         unsafe {
-            if !self.palette_view.is_null() {
-                (self.api.gtk_widget_destroy)(self.palette_view);
-                self.palette_view = ptr::null_mut();
+            if !p_view.is_null() {
+                if let Some(term) = self.api.webkit_web_view_terminate_web_process {
+                    term(p_view);
+                }
+                (self.api.gtk_widget_destroy)(p_view);
             }
-            if !self.palette_ucm.is_null() {
-                (self.api.g_object_unref)(self.palette_ucm);
-                self.palette_ucm = ptr::null_mut();
+            if !p_ucm.is_null() {
+                (self.api.g_object_unref)(p_ucm);
             }
         }
     }
@@ -7359,6 +7372,7 @@ impl EngineState {
             n => (78 + (n as i32) * 36 + 14).min(352),
         };
         self.palette_opened_at = Some(Instant::now());
+        self.palette_closed_at = None;
         self.palette_last_height = initial_h;
         if let Some(set_req) = self.api.gtk_widget_set_size_request {
             unsafe {
@@ -7441,6 +7455,7 @@ impl EngineState {
         self.cancel_palette_close_timer();
         self.palette_pending_query = None;
         self.palette_opened_at = None;
+        self.palette_closed_at = (!self.palette_view.is_null()).then(Instant::now);
         hide_palette_bar(&self.api, &self.chrome);
         if let Some(view) = self.active_view()
             && let Some(grab) = self.api.gtk_widget_grab_focus
@@ -7685,6 +7700,49 @@ impl EngineState {
         self.last_sidebar_key.clear();
         self.sync_sidebar_tabs_ui();
         count
+    }
+
+    /// Reclaims idle closed auxiliary UI WebViews (`devtools_view`, `palette_view`) and their
+    /// dedicated `WebKitWebProcess` RAM (~45–70 MB PSS each) once their warm grace window has
+    /// elapsed — or immediately when `force == true` (explicit `trim_memory`).
+    fn reap_idle_aux_views(&mut self, force: bool) -> usize {
+        let grace_secs = aux_view_reap_grace_secs(&self.memory_saver_mode);
+        let mut reaped = 0usize;
+
+        let reap_devtools = should_reap_idle_aux_view(
+            !self.devtools_view.is_null(),
+            self.devtools_open,
+            self.devtools_anim.is_some() || self.pending_devtools_close.is_some(),
+            self.devtools_closed_at.map(|t| t.elapsed().as_secs()),
+            grace_secs,
+            force,
+        );
+        if reap_devtools {
+            self.destroy_devtools_view();
+            reaped += 1;
+        }
+
+        let reap_palette = should_reap_idle_aux_view(
+            !self.palette_view.is_null(),
+            is_palette_bar_visible(&self.api, &self.chrome),
+            self.palette_close_fallback_timer != 0,
+            self.palette_closed_at.map(|t| t.elapsed().as_secs()),
+            grace_secs,
+            force,
+        );
+        if reap_palette {
+            self.destroy_palette_view();
+            reaped += 1;
+        }
+
+        if reaped > 0
+            && let Some(trim_fn) = self.api.malloc_trim
+        {
+            unsafe {
+                let _ = trim_fn(0);
+            }
+        }
+        reaped
     }
 
     fn build_security_status_json(&self) -> Value {
@@ -8281,6 +8339,7 @@ impl EngineState {
             (self.api.gtk_widget_show)(dt_view);
             self.devtools_ucm = dt_ucm;
             self.devtools_view = dt_view;
+            self.devtools_closed_at = None;
         }
         true
     }
@@ -8522,6 +8581,7 @@ impl EngineState {
             if opening {
                 self.devtools_progress = 1.0;
                 self.devtools_opacity = 1.0;
+                self.devtools_closed_at = None;
                 self.last_dt_spacer_geom = (0, 0);
                 self.apply_devtools_paned_layout();
                 unsafe {
@@ -8532,6 +8592,7 @@ impl EngineState {
             } else {
                 self.devtools_progress = 0.0;
                 self.devtools_opacity = 0.0;
+                self.devtools_closed_at = (!self.devtools_view.is_null()).then(Instant::now);
                 if !self.chrome.devtools_anim_stage.is_null()
                     && let Some(hide_fn) = self.api.gtk_widget_hide
                 {
@@ -8551,6 +8612,7 @@ impl EngineState {
         self.devtools_open = false;
         self.devtools_progress = 0.0;
         self.devtools_opacity = 0.0;
+        self.devtools_closed_at = None;
         self.last_dt_spacer_geom = (0, 0);
         self.devtools_html_key.clear();
         if let Some(hide_fn) = self.api.gtk_widget_hide {
@@ -8561,14 +8623,19 @@ impl EngineState {
                 unsafe { hide_fn(self.chrome.devtools_anim_stage) };
             }
         }
+        let dt_view = self.devtools_view;
+        let dt_ucm = self.devtools_ucm;
+        self.devtools_view = ptr::null_mut();
+        self.devtools_ucm = ptr::null_mut();
         unsafe {
-            if !self.devtools_view.is_null() {
-                (self.api.gtk_widget_destroy)(self.devtools_view);
-                self.devtools_view = ptr::null_mut();
+            if !dt_view.is_null() {
+                if let Some(term) = self.api.webkit_web_view_terminate_web_process {
+                    term(dt_view);
+                }
+                (self.api.gtk_widget_destroy)(dt_view);
             }
-            if !self.devtools_ucm.is_null() {
-                (self.api.g_object_unref)(self.devtools_ucm);
-                self.devtools_ucm = ptr::null_mut();
+            if !dt_ucm.is_null() {
+                (self.api.g_object_unref)(dt_ucm);
             }
         }
     }
@@ -8725,6 +8792,7 @@ impl EngineState {
             }
 
             self.devtools_open = true;
+            self.devtools_closed_at = None;
             set_devtools_button_active(
                 &self.api,
                 &self.chrome,
@@ -8908,6 +8976,7 @@ impl EngineState {
                 unsafe { hide_fn(self.chrome.devtools_pane_box) };
             }
             self.devtools_progress = 0.0;
+            self.devtools_closed_at = (!self.devtools_view.is_null()).then(Instant::now);
             self.queue_viewport_redraw();
         }
         self.devtools_open
@@ -11106,6 +11175,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
         }
         "trim_memory" => {
             let before = measure_self_tree_pss_mb();
+            let reaped_aux = state.reap_idle_aux_views(true);
             for tab in &state.tabs {
                 if tab.view.is_null() {
                     continue;
@@ -11120,7 +11190,11 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
             let after = measure_self_tree_pss_mb();
             send_response(RpcResponse::ok(
                 id,
-                json!({ "before_pss_mb": before, "after_pss_mb": after }),
+                json!({
+                    "before_pss_mb": before,
+                    "after_pss_mb": after,
+                    "reaped_aux_views": reaped_aux,
+                }),
             ));
         }
         "ping" => {
@@ -11722,6 +11796,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         palette_pending_query: None,
         palette_close_fallback_timer: 0,
         palette_opened_at: None,
+        palette_closed_at: None,
         palette_last_height: 0,
         palette_last_shape: None,
         sidebar_pinned: false,
@@ -11749,6 +11824,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         pending_devtools_close: None,
         devtools_sync_idle: 0,
         last_dt_spacer_geom: (0, 0),
+        devtools_closed_at: None,
         pending_inspect_path: None,
         mute_audio: cfg.mute_audio,
         no_focus_steal: cfg.no_focus_steal,
@@ -12171,6 +12247,31 @@ fn persist_session_urls_if_allowed(data_dir: &Path, urls: &[String], private_mod
     }
 }
 
+/// Resolves the closed-idle grace window (seconds) for auxiliary UI WebViews (`devtools_view`,
+/// `palette_view`) from the active `memory_saver_mode`.
+fn aux_view_reap_grace_secs(memory_saver_mode: &str) -> u64 {
+    match memory_saver_mode {
+        "maximum" => ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS,
+        _ => ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
+    }
+}
+
+/// Pure decision helper governing when a closed auxiliary WebView (`devtools_view` or
+/// `palette_view`) should be destroyed to reclaim its dedicated `WebKitWebProcess` RAM.
+fn should_reap_idle_aux_view(
+    has_view: bool,
+    is_open: bool,
+    is_animating: bool,
+    closed_elapsed_secs: Option<u64>,
+    grace_secs: u64,
+    force: bool,
+) -> bool {
+    if !has_view || is_open || is_animating {
+        return false;
+    }
+    force || closed_elapsed_secs.is_some_and(|secs| secs >= grace_secs)
+}
+
 /// Records standalone desktop visits into `browser_history.json` unless disabled, private,
 /// or originating from an isolated ephemeral tab.
 fn record_standalone_history_if_allowed(
@@ -12346,5 +12447,28 @@ mod tests {
         assert_eq!(parsed[0].r, 24.0);
         assert_eq!(parsed[1].y, 70.0);
         assert_eq!(parsed[1].r, 16.0);
+    }
+
+    #[test]
+    fn idle_aux_view_reaper_respects_open_animating_grace_and_force_trim() {
+        let balanced_grace = aux_view_reap_grace_secs("balanced");
+        let max_grace = aux_view_reap_grace_secs("maximum");
+        assert_eq!(balanced_grace, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS);
+        assert_eq!(max_grace, ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS);
+        assert!(max_grace < balanced_grace);
+
+        // Missing view, open view, or view mid-animation must never be reaped — even on force trim.
+        assert!(!should_reap_idle_aux_view(false, false, false, Some(999), balanced_grace, true));
+        assert!(!should_reap_idle_aux_view(true, true, false, Some(999), balanced_grace, true));
+        assert!(!should_reap_idle_aux_view(true, false, true, Some(999), balanced_grace, true));
+
+        // Within grace window: kept warm for instant reopen unless explicit trim_memory forces reap.
+        assert!(!should_reap_idle_aux_view(true, false, false, Some(balanced_grace - 1), balanced_grace, false));
+        assert!(!should_reap_idle_aux_view(true, false, false, None, balanced_grace, false));
+        assert!(should_reap_idle_aux_view(true, false, false, Some(0), balanced_grace, true));
+
+        // Past grace window: reaped automatically by the idle background tick.
+        assert!(should_reap_idle_aux_view(true, false, false, Some(balanced_grace), balanced_grace, false));
+        assert!(should_reap_idle_aux_view(true, false, false, Some(max_grace), max_grace, false));
     }
 }

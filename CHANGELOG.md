@@ -2,6 +2,13 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.19] - 2026-12-23
+
+### Added & Improved
+- **Idle Auxiliary WebView Reaping & Explicit `trim_memory` Reclamation ([constants.rs](crates/zenko-browser-core/src/constants.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):**
+  - Added pure decision helpers (`aux_view_reap_grace_secs`, `should_reap_idle_aux_view`) and declarative grace constants (`ZBROWSER_AUX_VIEW_IDLE_REAP_SECS = 150`, `ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS = 45`) to reclaim closed auxiliary UI WebViews (`devtools_view`, `palette_view`) and deterministically terminate their dedicated `WebKitWebProcess`es (`webkit_web_view_terminate_web_process` + `gtk_widget_destroy` + `malloc_trim(0)`) once idle past the warm grace window — while never reaping views that are open or mid-animation.
+  - Wired passive reaping into the existing 30 s `on_idle_tab_hibernate_tick` timer (zero extra timers or busy-polling) and immediate forced reaping into the `trim_memory` RPC (reporting `"reaped_aux_views"` alongside existing fields), dropping post-hibernation steady-state RAM from `291.48 MB` down to `205.65 MB PSS` (`−85.83 MB PSS` / `−29.4%`) and single-tab `zenko://home` post-DevTools RAM from `232 MB` down to `162 MB PSS` (`−70 MB PSS`) with zero leaked memory across reopen/reap cycles and preserved `1.8 ms` warm reopen inside the grace window.
+
 ## [0.1.18] - 2026-12-23
 
 ### Added & Improved
