@@ -6,10 +6,8 @@
 //! attached to an interactive TTY, and cleanly falls back to machine-readable JSON
 //! when stdout is piped or `--json` is requested.
 
-#![cfg(target_os = "linux")]
-
 use serde_json::Value;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -42,9 +40,7 @@ enum WorkerMsg {
 
 /// Returns `true` when stdout is an interactive color-capable terminal.
 pub fn is_interactive_tty() -> bool {
-    // SAFETY: `libc::isatty` is thread-safe and inspects only the file descriptor.
-    let tty = unsafe { libc::isatty(libc::STDOUT_FILENO) != 0 };
-    if !tty {
+    if !io::stdout().is_terminal() {
         return false;
     }
     !matches!(std::env::var("TERM").as_deref(), Ok("dumb"))

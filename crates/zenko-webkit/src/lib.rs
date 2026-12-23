@@ -19,30 +19,25 @@ mod content_filter;
 #[cfg(target_os = "linux")]
 mod cookies;
 #[cfg(target_os = "linux")]
-pub mod devtools;
-#[cfg(target_os = "linux")]
 pub mod engine;
 #[cfg(target_os = "linux")]
 pub mod features;
 #[cfg(target_os = "linux")]
 pub mod ffi;
 #[cfg(target_os = "linux")]
-pub mod icons;
-#[cfg(target_os = "linux")]
 mod input;
-#[cfg(target_os = "linux")]
-pub mod internal_pages;
-#[cfg(target_os = "linux")]
+
 pub mod ipc;
-#[cfg(target_os = "linux")]
-pub mod palette;
-pub mod protocol;
-#[cfg(target_os = "linux")]
-pub mod reader;
-#[cfg(target_os = "linux")]
-pub mod start_page;
-#[cfg(target_os = "linux")]
-pub mod tui;
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub mod engine_cross;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub mod install_cross;
+
+pub use zenko_ui::{
+    devtools, icons, internal_pages, palette, palette_ranker, protocol, reader, sidebar_shell,
+    start_page, tui,
+};
 
 use std::path::PathBuf;
 use zenko_browser_core::{
@@ -80,7 +75,7 @@ fn print_help(default_standalone: bool) {
         false => "zenko-webkit",
     };
     println!(
-        "{ZBROWSER_APP_NAME} v{} — Ultra-light native Linux WebKit2GTK browser powered by Zenko\n\n\
+        "{ZBROWSER_APP_NAME} v{} — Ultra-light native cross-platform browser powered by Zenko\n\n\
 USAGE:\n  {bin} [OPTIONS] [URL ...]\n\n\
 OPTIONS:\n  \
   --standalone            Launch as standalone desktop browser (default for zenko-browser)\n  \
@@ -91,14 +86,14 @@ OPTIONS:\n  \
   --profile-dir <path>    Browser profile directory\n  \
   --data-dir <path>       Zenko data directory (vault, bookmarks, history, IPC socket)\n  \
   --downloads-dir <path>  Downloads directory\n  \
-  --socket <path>         Override owner-only UNIX IPC socket path\n  \
-  --no-ipc                Disable UNIX IPC socket listener\n  \
+  --socket <path>         Override owner-only IPC socket / metadata path\n  \
+  --no-ipc                Disable IPC listener\n  \
   --search-engine <id>    Search engine id (duckduckgo, brave, startpage, qwant, ...)\n  \
-  --install-desktop       Install ~/.local/bin/zenko-browser + XDG .desktop entry & icon\n  \
+  --install-desktop       Install standalone desktop app (Linux XDG, macOS .app, Windows Start Menu)\n  \
   --set-default           With --install-desktop, also register as system default browser\n  \
-  --uninstall-desktop     Remove desktop entry, icon, and ~/.local/bin/zenko-browser\n  \
+  --uninstall-desktop     Remove desktop entry, icon, and installed binary\n  \
   --json                  Print raw JSON output for install/uninstall (disables TUI animation)\n  \
-  --check                 Verify WebKit2GTK-4.1 runtime libraries and exit\n  \
+  --check                 Verify native WebView runtime (WebKit2GTK / WKWebView / WebView2) and exit\n  \
   -V, --version           Print version\n  \
   -h, --help              Show this help",
         env!("CARGO_PKG_VERSION")
@@ -556,7 +551,228 @@ pub fn run_cli(default_standalone: bool) {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        if install_desktop {
+            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("zenko-browser"));
+            let res = if !json_output && tui::is_interactive_tty() {
+                let exe_bg = exe.clone();
+                tui::run_animated_steps(
+                    "Installing Desktop App",
+                    env!("CARGO_PKG_VERSION"),
+                    ZBROWSER_INSTALL_STEPS,
+                    &theme,
+                    move |report| {
+                        install_cross::install_standalone_desktop_app_with_progress(
+                            &exe_bg,
+                            set_default,
+                            |ev| report(ev),
+                        )
+                    },
+                )
+            } else {
+                install_cross::install_standalone_desktop_app(&exe, set_default)
+            };
+            match res {
+                Ok(report) => {
+                    if json_output || !tui::is_interactive_tty() {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
+                        );
+                    }
+                    std::process::exit(0);
+                }
+                Err(err) => {
+                    if json_output || !tui::is_interactive_tty() {
+                        eprintln!("zenko-browser install failed: {err}");
+                    }
+                    std::process::exit(1);
+                }
+            }
+        }
+        if uninstall_desktop {
+            let res = if !json_output && tui::is_interactive_tty() {
+                tui::run_animated_steps(
+                    "Uninstalling Desktop App",
+                    env!("CARGO_PKG_VERSION"),
+                    ZBROWSER_UNINSTALL_STEPS,
+                    &theme,
+                    move |report| {
+                        install_cross::uninstall_standalone_desktop_app_with_progress(|ev| {
+                            report(ev)
+                        })
+                    },
+                )
+            } else {
+                install_cross::uninstall_standalone_desktop_app()
+            };
+            match res {
+                Ok(report) => {
+                    if json_output || !tui::is_interactive_tty() {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
+                        );
+                    }
+                    std::process::exit(0);
+                }
+                Err(err) => {
+                    if json_output || !tui::is_interactive_tty() {
+                        eprintln!("zenko-browser uninstall failed: {err}");
+                    }
+                    std::process::exit(1);
+                }
+            }
+        }
+        if check_only {
+            let webview_ok = {
+                #[cfg(target_os = "windows")]
+                {
+                    wry::webview_version().is_ok()
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    true
+                }
+            };
+            println!(
+                "{}",
+                serde_json::json!({
+                    "ok": webview_ok,
+                    "backend": zenko_browser_core::current_native_backend_id(),
+                    "os": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
+                })
+            );
+            std::process::exit(if webview_ok { 0 } else { 1 });
+        }
+
+        let _ = (block_images, mute_audio, no_focus_steal);
+        let zcfg = match standalone {
+            true => StandaloneBrowserSettings::load_or_default(
+                &StandaloneBrowserSettings::default_config_path(),
+            ),
+            false => StandaloneBrowserSettings::default(),
+        };
+        let resolved_data_dir = data_dir.unwrap_or_else(|| {
+            if standalone {
+                zcfg.resolved_data_dir()
+            } else {
+                std::env::temp_dir().join("zenko_webkit_profile")
+            }
+        });
+        let resolved_profile_dir = profile_dir.unwrap_or_else(|| {
+            if private_mode {
+                std::env::temp_dir().join(format!(
+                    "zenko_browser_private_{}_{}",
+                    std::process::id(),
+                    zenko_browser_core::new_id()
+                ))
+            } else if standalone {
+                let prof = match zcfg.browser.default_profile.trim() {
+                    "" => ZBROWSER_DEFAULT_PROFILE,
+                    p => p,
+                };
+                resolved_data_dir
+                    .join(ZBROWSER_PROFILES_DIR_NAME)
+                    .join(prof)
+            } else {
+                std::env::temp_dir().join("zenko_webkit_profile")
+            }
+        });
+        let resolved_downloads = downloads_dir.unwrap_or_else(|| {
+            if standalone {
+                zcfg.resolved_hub_dir().join(BROWSER_HUB_SUBDIR_DOWNLOADS)
+            } else {
+                resolved_profile_dir.join("downloads")
+            }
+        });
+        let ipc_socket_path = if disable_ipc || private_mode {
+            None
+        } else if let Some(sock) = socket_override {
+            Some(sock)
+        } else if standalone {
+            Some(resolved_data_dir.join(ZBROWSER_IPC_SOCKET_NAME))
+        } else {
+            None
+        };
+        if standalone
+            && !new_window
+            && let Some(ref sock) = ipc_socket_path
+            && matches!(
+                ipc::try_forward_to_existing_instance(sock, &initial_urls),
+                Ok(true)
+            )
+        {
+            std::process::exit(0);
+        }
+
+        let search_engine = search_engine_override.unwrap_or_else(|| {
+            if standalone && !zcfg.browser.search_engine.trim().is_empty() {
+                zcfg.browser.search_engine.clone()
+            } else {
+                ZBROWSER_DEFAULT_SEARCH_ENGINE.to_string()
+            }
+        });
+        let effective_theme = match (standalone, theme_overridden) {
+            (true, false) => zcfg.browser_theme.clone(),
+            _ => theme,
+        };
+        let res = engine_cross::run_cross_browser(engine_cross::CrossLaunchConfig {
+            gui,
+            standalone,
+            private_mode,
+            profile_dir: resolved_profile_dir.clone(),
+            data_dir: resolved_data_dir,
+            downloads_dir: resolved_downloads,
+            ipc_socket_path,
+            initial_urls,
+            width: width_override.unwrap_or_else(|| match standalone {
+                true => (zcfg.browser.viewport_width as i32).clamp(320, 3840),
+                false => ZBROWSER_DEFAULT_VIEWPORT_WIDTH as i32,
+            }),
+            height: height_override.unwrap_or_else(|| match standalone {
+                true => (zcfg.browser.viewport_height as i32).clamp(320, 3840),
+                false => ZBROWSER_DEFAULT_VIEWPORT_HEIGHT as i32,
+            }),
+            block_trackers: block_trackers_override.unwrap_or(standalone && zcfg.browser.block_trackers),
+            adblock_level: zcfg.browser.adblock_level.clone(),
+            youtube_ad_shield: zcfg.browser.youtube_ad_shield,
+            adblock_allowlist: zcfg.browser.adblock_allowlist.clone(),
+            cookie_banner_block: zcfg.browser.cookie_banner_block,
+            strip_tracking_params: zcfg.browser.strip_tracking_params,
+            debounce_redirects: zcfg.browser.debounce_redirects,
+            https_first: zcfg.browser.https_first,
+            fingerprint_farbling: zcfg.browser.fingerprint_farbling,
+            compact_mode: zcfg.browser.compact_mode,
+            forgetful_domains: zcfg.browser.forgetful_domains.clone(),
+            https_http_allowlist: zcfg.browser.https_http_allowlist.clone(),
+            search_engine,
+            remember_sessions: remember_sessions_override.unwrap_or(!standalone || zcfg.browser.remember_sessions),
+            save_history: !private_mode && standalone && zcfg.browser.save_history,
+            restore_session: restore_session_override.unwrap_or(standalone && zcfg.browser.restore_last_session),
+            lazy_session_restore: zcfg.browser.lazy_session_restore,
+            memory_saver_mode: zcfg.browser.memory_saver_mode.clone(),
+            bfcache_enabled: zcfg.browser.bfcache_enabled,
+            hover_preconnect: zcfg.browser.hover_preconnect,
+            proxy_url: zcfg.browser.proxy_url.clone(),
+            debug_logging: debug_logging_override.unwrap_or(standalone && zcfg.browser.debug_logging),
+            font_preset: zcfg.browser.font_preset.clone(),
+            icon_pack: zcfg.browser.icon_pack.clone(),
+            home_config: zcfg.browser.home.sanitized(),
+            theme: effective_theme,
+        });
+        if private_mode {
+            let _ = std::fs::remove_dir_all(&resolved_profile_dir);
+        }
+        if let Err(err) = res {
+            eprintln!("zenko-browser error: {err}");
+            std::process::exit(1);
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         let _ = (
             standalone,
@@ -587,7 +803,7 @@ pub fn run_cli(default_standalone: bool) {
             theme_overridden,
             initial_urls,
         );
-        eprintln!("zenko-browser / zenko-webkit is currently supported on Linux with WebKit2GTK-4.1");
+        eprintln!("zenko-browser supports Linux (WebKit2GTK), macOS (WKWebView), and Windows (WebView2)");
         std::process::exit(1);
     }
 }

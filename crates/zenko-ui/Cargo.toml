@@ -1,0 +1,15 @@
+[package]
+name = "zenko-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Cross-platform 60/30/10 UI renderers (zenko://home, settings, devtools/Web Studio, palette, reader, sidebar, icons, TUI) for Zenko Browser"
+
+[dependencies]
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+zenko-browser-core.workspace = true

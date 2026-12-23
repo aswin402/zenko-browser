@@ -414,7 +414,11 @@ pub fn detect_desktop_display() -> Option<DesktopDisplayTarget> {
         }
         None
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        Some(DesktopDisplayTarget::Inherited)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         None
     }
@@ -447,28 +451,45 @@ pub fn has_desktop_display() -> bool {
     detect_desktop_display().is_some()
 }
 
-/// Returns `true` when Zenko's native `zenko-webkit` browser is ready for the requested display mode.
+/// Returns `true` when Zenko's native browser binary (`WebKit2GTK` on Linux, `WKWebView` on
+/// macOS, `WebView2` on Windows) is ready for the requested display mode.
 pub fn is_webkit_ready(mode: BrowserDisplayMode) -> bool {
-    if discover_webkit_sidecar().is_none() || !is_webkit_lib_installed() {
-        return false;
-    }
-    match mode {
-        BrowserDisplayMode::Gui => true,
-        BrowserDisplayMode::Headless => {
-            detect_x11_display().is_some() || discover_xvfb_binary().is_some()
+    #[cfg(target_os = "linux")]
+    {
+        if discover_webkit_sidecar().is_none() || !is_webkit_lib_installed() {
+            return false;
         }
-        BrowserDisplayMode::Attach => false,
+        match mode {
+            BrowserDisplayMode::Gui => true,
+            BrowserDisplayMode::Headless => {
+                detect_x11_display().is_some() || discover_xvfb_binary().is_some()
+            }
+            BrowserDisplayMode::Attach => false,
+        }
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        match mode {
+            BrowserDisplayMode::Gui => discover_desktop_browser_binary().is_some(),
+            BrowserDisplayMode::Headless | BrowserDisplayMode::Attach => false,
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        let _ = mode;
+        false
     }
 }
 
 fn discover_zenko_browser_artifact(bin_name: &str) -> Option<PathBuf> {
-    if !cfg!(target_os = "linux") {
-        return None;
-    }
+    let exe_name = match cfg!(windows) {
+        true if !bin_name.ends_with(".exe") => format!("{bin_name}.exe"),
+        _ => bin_name.to_string(),
+    };
     if let Ok(override_dir) = std::env::var("ZENKO_BROWSER_BIN_DIR") {
         let trimmed = override_dir.trim();
         if !trimmed.is_empty() {
-            let cand = expand_tilde(trimmed).join(bin_name);
+            let cand = expand_tilde(trimmed).join(&exe_name);
             if is_executable_file(&cand) {
                 return Some(cand);
             }
@@ -477,14 +498,14 @@ fn discover_zenko_browser_artifact(bin_name: &str) -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        let sibling = dir.join(bin_name);
+        let sibling = dir.join(&exe_name);
         if is_executable_file(&sibling) {
             return Some(sibling);
         }
         // Walk up through `target/{debug,release}[/deps|/build/<pkg>/<hash>/out]` to find
         // either local target binaries OR sibling `../zenko-browser/target/{release,debug}/`.
         for anc in dir.ancestors().take(7) {
-            let direct = anc.join(bin_name);
+            let direct = anc.join(&exe_name);
             if is_executable_file(&direct) {
                 return Some(direct);
             }
@@ -493,7 +514,7 @@ fn discover_zenko_browser_artifact(bin_name: &str) -> Option<PathBuf> {
                     .join("zenko-browser")
                     .join("target")
                     .join(profile)
-                    .join(bin_name);
+                    .join(&exe_name);
                 if is_executable_file(&sibling_repo) {
                     return Some(sibling_repo);
                 }
@@ -501,12 +522,34 @@ fn discover_zenko_browser_artifact(bin_name: &str) -> Option<PathBuf> {
         }
     }
     if let Some(home) = dirs::home_dir() {
-        let local_bin = home.join(".local").join("bin").join(bin_name);
+        let local_bin = home.join(".local").join("bin").join(&exe_name);
         if is_executable_file(&local_bin) {
             return Some(local_bin);
         }
+        #[cfg(target_os = "macos")]
+        {
+            for root in [home.join("Applications"), PathBuf::from("/Applications")] {
+                let bundled = root
+                    .join(zenko_browser_core::ZBROWSER_MACOS_APP_BUNDLE_NAME)
+                    .join("Contents")
+                    .join("MacOS")
+                    .join(&exe_name);
+                if is_executable_file(&bundled) {
+                    return Some(bundled);
+                }
+            }
+        }
     }
-    find_in_path(bin_name)
+    #[cfg(target_os = "windows")]
+    if let Some(local_app) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+        let installed = local_app
+            .join(zenko_browser_core::ZBROWSER_WINDOWS_INSTALL_DIR_NAME)
+            .join(&exe_name);
+        if is_executable_file(&installed) {
+            return Some(installed);
+        }
+    }
+    find_in_path(&exe_name)
 }
 
 /// Discovers the standalone desktop `zenko-browser` binary next to the current executable,

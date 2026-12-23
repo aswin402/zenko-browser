@@ -1507,6 +1507,33 @@ pub const ZBROWSER_ENVIRONMENT_POLICY: &str = "browser_policy: Prefer `zsearch` 
 
 /// Returns `true` when `zbrowser` args invoke a page-mutating / interactive action
 /// (blocks unintended remote mutations in Read-Only Plan Mode while permitting inspection).
+/// Cross-platform desktop packaging, IPC, and WebView shell constants.
+pub const ZBROWSER_SIDEBAR_PAGE_URI: &str = "zenko://sidebar";
+pub const ZBROWSER_MACOS_APP_BUNDLE_NAME: &str = "Zenko Browser.app";
+pub const ZBROWSER_MACOS_BUNDLE_ID: &str = "dev.zenko.browser";
+pub const ZBROWSER_WINDOWS_INSTALL_DIR_NAME: &str = "ZenkoBrowser";
+pub const ZBROWSER_WINDOWS_IPC_META_FILENAME: &str = "zenko-browser.ipc.json";
+pub const ZBROWSER_IPC_LOOPBACK_HOST: &str = "127.0.0.1";
+pub const ZBROWSER_BACKEND_ID_WKWEBVIEW: &str = "wkwebview";
+pub const ZBROWSER_BACKEND_ID_WEBVIEW2: &str = "webview2";
+pub const ZBROWSER_GITHUB_REPO_SLUG: &str = "aswin402/zenko-browser";
+
+/// Declarative per-platform native backend identifier for `--check --json` & telemetry.
+pub const fn current_native_backend_id() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        ZBROWSER_BACKEND_ID_WKWEBVIEW
+    }
+    #[cfg(target_os = "windows")]
+    {
+        ZBROWSER_BACKEND_ID_WEBVIEW2
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        ZBROWSER_BACKEND_ID_WEBKIT
+    }
+}
+
 pub fn is_zbrowser_args_mutating(args: &serde_json::Value) -> bool {
     let action = args
         .get("action")

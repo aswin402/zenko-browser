@@ -9,8 +9,6 @@
 //! - Live appearance sync across all 5 theme presets, 14 typography presets, and 10 icon packs,
 //!   plus a subtle 1-click escape hatch to open raw WebKit Inspector if desired.
 
-#![cfg(target_os = "linux")]
-
 use crate::icons::{ChromeIcon, IconPackStyle, ZENKO_ICON_MOTION_CSS, render_web_icon_svg};
 use crate::internal_pages::safe_json_for_script;
 use serde_json::json;

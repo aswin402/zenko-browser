@@ -152,7 +152,7 @@ use zenko_browser_core::{
 use zeroize::Zeroizing;
 
 const ZBROWSER_BRIDGE_JS: &str = include_str!("../../zenko-browser/src/bridge.js");
-const ZBROWSER_HUMAN_CORE_JS: &str = include_str!("human_core.js");
+const ZBROWSER_HUMAN_CORE_JS: &str = zenko_ui::HUMAN_CORE_JS;
 
 /// Governs which JavaScript runtime is injected at `DOCUMENT_START`:
 /// - `HumanLightweight`: ~6 KB `TOP_FRAME`-only human browsing core (vault capture, bezel corners,

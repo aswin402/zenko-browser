@@ -35,6 +35,8 @@ enum RpcWriter {
     Child(ChildStdin),
     #[cfg(unix)]
     Unix(tokio::net::unix::OwnedWriteHalf),
+    #[cfg(windows)]
+    Tcp(tokio::net::tcp::OwnedWriteHalf),
 }
 
 impl RpcWriter {
@@ -46,6 +48,11 @@ impl RpcWriter {
             }
             #[cfg(unix)]
             Self::Unix(s) => {
+                s.write_all(bytes).await?;
+                s.flush().await
+            }
+            #[cfg(windows)]
+            Self::Tcp(s) => {
                 s.write_all(bytes).await?;
                 s.flush().await
             }
@@ -354,8 +361,76 @@ impl WebKitBackend {
         })
     }
 
+    #[cfg(windows)]
+    async fn try_attach_standalone_socket(spec: &LaunchSpec) -> Option<Self> {
+        let meta_path = spec
+            .data_dir
+            .join(zenko_browser_core::ZBROWSER_WINDOWS_IPC_META_FILENAME);
+        let raw = std::fs::read_to_string(&meta_path).ok()?;
+        let meta: Value = serde_json::from_str(&raw).ok()?;
+        let addr = meta.get("addr").and_then(Value::as_str)?;
+        let token = meta.get("token").and_then(Value::as_str)?;
+        let connect_timeout = Duration::from_millis(ZBROWSER_IPC_CONNECT_TIMEOUT_MS);
+        let stream = tokio::time::timeout(connect_timeout, tokio::net::TcpStream::connect(addr))
+            .await
+            .ok()?
+            .ok()?;
+        let (read_half, mut write_half) = stream.into_split();
+        let auth_line = format!("{}\n", json!({ "auth": token }));
+        write_half.write_all(auth_line.as_bytes()).await.ok()?;
+        write_half.flush().await.ok()?;
+        let mut lines = BufReader::new(read_half).lines();
+        let ready_line = tokio::time::timeout(connect_timeout, lines.next_line())
+            .await
+            .ok()?
+            .ok()??;
+        let parsed: Value = serde_json::from_str(&ready_line).ok()?;
+        if parsed.get("ready").and_then(Value::as_bool) != Some(true) {
+            return None;
+        }
+        let remote_pid = parsed.get("pid").and_then(Value::as_u64).map(|p| p as u32);
+        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let stderr_tail: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::with_capacity(12)));
+        let human_takeover = Arc::new(AtomicBool::new(false));
+        let human_takeover_dirty = Arc::new(AtomicBool::new(false));
+        let connected = Arc::new(AtomicBool::new(true));
+        let child_slot: Arc<std::sync::Mutex<Option<Child>>> =
+            Arc::new(std::sync::Mutex::new(None));
+        let reader_task = spawn_rpc_reader_task(
+            lines,
+            pending.clone(),
+            human_takeover.clone(),
+            human_takeover_dirty.clone(),
+            stderr_tail.clone(),
+            child_slot.clone(),
+            connected.clone(),
+        );
+        let bin_path = discover_desktop_browser_binary().unwrap_or(meta_path);
+        Some(Self {
+            mode: BrowserDisplayMode::Gui,
+            sidecar_path: bin_path,
+            rpc: SidecarRpc {
+                writer: Mutex::new(RpcWriter::Tcp(write_half)),
+                next_id: AtomicU64::new(1),
+                pending,
+                stderr_tail,
+                _reader_task: reader_task,
+            },
+            child: child_slot,
+            attached_external: true,
+            remote_pid,
+            connected,
+            xvfb_lease: None,
+            routes: Vec::new(),
+            human_takeover,
+            human_takeover_dirty,
+        })
+    }
+
     pub async fn launch(spec: LaunchSpec) -> Result<Self> {
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if matches!(spec.mode, BrowserDisplayMode::Gui | BrowserDisplayMode::Attach)
             && let Some(attached) = Self::try_attach_standalone_socket(&spec).await
         {

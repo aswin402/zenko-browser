@@ -1,0 +1,845 @@
+//! Cross-platform 60/30/10 Obsidian Vermilion Zenko Left Sidebar Chrome (`zenko://sidebar`)
+//! rendered natively inside a child WebView on macOS (`WKWebView`) and Windows (`WebView2`).
+//!
+//! Mirrors the Linux GTK3 sidebar 1:1 in layout, proportions (`274px` width, `36px` URL pill,
+//! `34px` quick actions, `32px` rounded tab & bookmark rows, `34px` utility footer, `34px`
+//! Settings button), active icon pack (`icons.rs`), and font preset (`find_font_preset`).
+
+use crate::icons::{ChromeIcon, IconPackStyle, ZENKO_ICON_MOTION_CSS, render_web_icon_svg};
+use crate::internal_pages::safe_json_for_script;
+use serde_json::{Value, json};
+use zenko_browser_core::{
+    BrowserThemeColors, ZBROWSER_APP_NAME, ZBROWSER_SIDEBAR_WIDTH_PX, find_font_preset,
+};
+
+fn sanitize_css_token(raw: &str, fallback: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'#' | b'-' | b'_' | b'.'))
+    {
+        return fallback.to_string();
+    }
+    trimmed.to_string()
+}
+
+/// Renders the full cross-platform `zenko://sidebar` chrome document inheriting active
+/// `BrowserThemeColors`, `font_preset_id`, `icon_pack_id`, and `initial_state` JSON.
+pub fn render_sidebar_shell_html(
+    theme: &BrowserThemeColors,
+    font_preset_id: &str,
+    icon_pack_id: &str,
+    initial_state: &Value,
+) -> String {
+    let bg = sanitize_css_token(&theme.bg, "#0a0a0b");
+    let surface = sanitize_css_token(&theme.surface, "#141417");
+    let border = sanitize_css_token(&theme.border, "#26262b");
+    let text = sanitize_css_token(&theme.text, "#f5f5f6");
+    let muted = sanitize_css_token(&theme.muted, "#a1a1aa");
+    let accent = sanitize_css_token(&theme.accent, "#ea5829");
+    let scheme = match theme.mode.trim().eq_ignore_ascii_case("light") {
+        true => "light",
+        false => "dark",
+    };
+
+    let font = find_font_preset(font_preset_id);
+    let pack = IconPackStyle::parse(icon_pack_id);
+    let icon_anim = match pack.is_animated() {
+        true => "true",
+        false => "false",
+    };
+
+    let ico = |icon: ChromeIcon| -> String {
+        render_web_icon_svg(icon_pack_id, icon, &format!("zi-svg zi-{}", icon.key()))
+    };
+
+    let icons_json = safe_json_for_script(&json!({
+        "win_min": ico(ChromeIcon::WinMin),
+        "win_max": ico(ChromeIcon::WinMax),
+        "win_close": ico(ChromeIcon::WinClose),
+        "home": ico(ChromeIcon::Home),
+        "command": ico(ChromeIcon::Command),
+        "reload": ico(ChromeIcon::Reload),
+        "shield": ico(ChromeIcon::Shield),
+        "star": ico(ChromeIcon::Bookmark),
+        "star_filled": ico(ChromeIcon::BookmarkFilled),
+        "back": ico(ChromeIcon::Back),
+        "plus": ico(ChromeIcon::Plus),
+        "bookmarks": ico(ChromeIcon::Bookmarks),
+        "forward": ico(ChromeIcon::Forward),
+        "reader": ico(ChromeIcon::Reader),
+        "camera": ico(ChromeIcon::Camera),
+        "devtools": ico(ChromeIcon::DevTools),
+        "takeover": ico(ChromeIcon::Pause),
+        "takeover_play": ico(ChromeIcon::Play),
+        "pin": ico(ChromeIcon::Pin),
+        "settings": ico(ChromeIcon::Settings),
+        "globe": ico(ChromeIcon::Globe),
+        "folder": ico(ChromeIcon::Folder),
+        "folder_open": ico(ChromeIcon::FolderOpen),
+        "folder_plus": ico(ChromeIcon::FolderPlus),
+        "bm_plus": ico(ChromeIcon::BookmarkPlus),
+        "chevron_down": ico(ChromeIcon::ChevronDown),
+        "chevron_right": ico(ChromeIcon::ChevronRight),
+        "edit": ico(ChromeIcon::Edit),
+        "move_folder": ico(ChromeIcon::MoveFolder),
+        "close_sm": ico(ChromeIcon::WinClose),
+        "plus_sm": ico(ChromeIcon::Plus),
+        "volume": ico(ChromeIcon::Volume),
+        "volume_mute": ico(ChromeIcon::VolumeMute),
+    }));
+    let state_json = safe_json_for_script(initial_state);
+
+    format!(
+        r##"<!doctype html>
+<html lang="en" data-icon-anim="{icon_anim}">
+<head>
+<meta charset="utf-8" />
+<title>{ZBROWSER_APP_NAME} Sidebar</title>
+<style>
+:root {{
+  color-scheme: {scheme};
+  --bg: {bg};
+  --surface: {surface};
+  --border: {border};
+  --text: {text};
+  --muted: {muted};
+  --accent: {accent};
+  --font-ui: {font_ui};
+  --font-mono: {font_mono};
+  --sb-w: {sb_w}px;
+}}
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+html, body {{
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}}
+{ZENKO_ICON_MOTION_CSS}
+.zi-svg {{ width: 16px; height: 16px; display: block; }}
+.quick-btn .zi-svg {{ width: 17px; height: 17px; }}
+.util-row .zi-svg {{ width: 16px; height: 16px; }}
+.row-mini .zi-svg {{ width: 13px; height: 13px; }}
+.tab-ico .zi-svg {{ width: 16px; height: 16px; }}
+.shell {{
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 6px 8px 8px 8px;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}}
+.row {{
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}}
+.top-row {{
+  justify-content: space-between;
+  padding-bottom: 6px;
+  cursor: grab;
+}}
+.top-group {{
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}}
+.icon-btn {{
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  min-width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}}
+.icon-btn:hover {{
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}}
+.icon-btn.active {{
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--accent);
+}}
+.icon-btn.danger:hover {{
+  color: var(--accent);
+}}
+.url-pill {{
+  display: flex;
+  align-items: center;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  margin-bottom: 8px;
+  overflow: hidden;
+  transition: border-color 140ms ease;
+}}
+.url-pill:focus-within {{
+  border-color: var(--accent);
+}}
+.url-side {{
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  width: 34px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 120ms ease, background-color 120ms ease;
+}}
+.url-side.shield {{
+  color: var(--accent);
+  border-right: 1px solid var(--border);
+}}
+.url-side.star {{
+  border-left: 1px solid var(--border);
+}}
+.url-side.star.on {{ color: var(--accent); }}
+.url-side:hover {{ background: rgba(255,255,255,0.03); color: var(--text); }}
+#urlInput {{
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  padding: 0 9px;
+  caret-color: var(--accent);
+}}
+#urlInput::placeholder {{ color: var(--muted); opacity: 0.72; }}
+.quick-row {{
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}}
+.quick-btn {{
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}}
+.quick-btn:hover {{
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}}
+.quick-btn.active {{
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--accent);
+}}
+.sec-head {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 4px 6px 6px;
+}}
+.sec-lbl {{
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.9px;
+  color: var(--muted);
+  text-transform: uppercase;
+}}
+.scroll-area {{
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 1px;
+}}
+.scroll-area::-webkit-scrollbar {{ width: 5px; }}
+.scroll-area::-webkit-scrollbar-thumb {{
+  background: var(--border);
+  border-radius: 99px;
+}}
+.tab-row, .bm-row, .bm-folder {{
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 2px 5px 2px 8px;
+  margin: 2px 0;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}}
+.tab-row:hover, .bm-row:hover, .bm-folder:hover {{
+  background: var(--surface);
+  border-color: var(--border);
+}}
+.tab-row.active {{
+  background: var(--surface);
+  border-color: var(--accent);
+}}
+.tab-row.sleeping {{ opacity: 0.56; }}
+.tab-ico {{
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}}
+.tab-row.active .tab-ico {{ color: var(--text); }}
+.tab-title {{
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-weight: 500;
+}}
+.tab-row.active .tab-title {{ color: var(--text); font-weight: 600; }}
+.bm-row .tab-title {{ color: var(--text); }}
+.bm-folder .tab-title {{ color: var(--text); font-weight: 600; }}
+.row-mini {{
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0.34;
+  flex-shrink: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}}
+.tab-row:hover .row-mini, .bm-row:hover .row-mini, .bm-folder:hover .row-mini {{ opacity: 1; }}
+.row-mini:hover {{ background: var(--bg); color: var(--text); }}
+.row-mini.del:hover {{ color: var(--accent); }}
+.bm-search {{
+  width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  margin-bottom: 7px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+  caret-color: var(--accent);
+}}
+.bm-search:focus {{ border-color: var(--muted); }}
+.bm-children {{
+  margin: 1px 0 5px 10px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
+}}
+.bm-count {{
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0 3px;
+}}
+.bm-empty {{
+  font-size: 11.5px;
+  color: var(--muted);
+  padding: 8px;
+}}
+.bm-folder-bar {{
+  display: none;
+  gap: 5px;
+  padding: 4px;
+  margin-bottom: 7px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}}
+.bm-folder-bar.open {{ display: flex; }}
+.bm-folder-in {{
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}}
+.bm-folder-in:focus {{ border-color: var(--accent); }}
+.bm-folder-ok {{
+  border: none;
+  border-radius: 8px;
+  padding: 0 10px;
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}}
+.status-pills {{
+  display: flex;
+  gap: 5px;
+  padding: 4px 0;
+  flex-wrap: wrap;
+}}
+.status-pill {{
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 9px;
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11px;
+  cursor: pointer;
+}}
+.status-pill:hover {{ color: var(--text); border-color: var(--accent); }}
+.util-row {{
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding-top: 8px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}}
+.settings-btn {{
+  appearance: none;
+  width: 100%;
+  height: 34px;
+  margin-top: 4px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}}
+.settings-btn:hover {{
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}}
+.hidden {{ display: none !important; }}
+</style>
+</head>
+<body>
+<div class="shell" id="shell">
+  <div class="row top-row" id="dragBar">
+    <div class="top-group">
+      <button class="icon-btn" id="btnMin" title="Minimize"></button>
+      <button class="icon-btn" id="btnMax" title="Maximize / Restore"></button>
+      <button class="icon-btn danger" id="btnCloseWin" title="Close Window"></button>
+    </div>
+    <div class="top-group">
+      <button class="icon-btn" id="btnHome" title="Start Page (zenko://home)"></button>
+      <button class="icon-btn" id="btnPalette" title="Command Palette (Ctrl/Cmd+K)"></button>
+      <button class="icon-btn" id="btnReload" title="Reload Page"></button>
+    </div>
+  </div>
+
+  <div class="url-pill">
+    <button class="url-side shield" id="btnShield" title="Zenko Privacy Shield"></button>
+    <input id="urlInput" type="text" autocomplete="off" spellcheck="false" placeholder="Search or URL — Ctrl+L" aria-label="Address bar" />
+    <button class="url-side star" id="btnStar" title="Bookmark current page"></button>
+  </div>
+
+  <div class="quick-row">
+    <button class="quick-btn" id="btnBack" title="Back"></button>
+    <button class="quick-btn" id="btnNewTab" title="New Tab"></button>
+    <button class="quick-btn" id="btnBmToggle" title="Bookmarks"></button>
+    <button class="quick-btn" id="btnForward" title="Forward"></button>
+  </div>
+
+  <div id="tabsPane" style="display:flex;flex-direction:column;flex:1;min-height:0">
+    <div class="sec-head"><span class="sec-lbl">Tabs</span></div>
+    <div class="scroll-area" id="tabsList"></div>
+  </div>
+
+  <div id="bmPane" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:0">
+    <div class="sec-head">
+      <span class="sec-lbl">Bookmarks</span>
+      <div class="top-group">
+        <button class="icon-btn" id="btnBmAddPage" style="min-width:26px;height:26px" title="Bookmark current page"></button>
+        <button class="icon-btn" id="btnBmNewFolder" style="min-width:26px;height:26px" title="New bookmark folder"></button>
+        <button class="icon-btn" id="btnBmClose" style="min-width:26px;height:26px" title="Back to Tabs"></button>
+      </div>
+    </div>
+    <input class="bm-search" id="bmSearch" type="text" autocomplete="off" placeholder="Filter bookmarks..." aria-label="Filter bookmarks" />
+    <div class="bm-folder-bar" id="bmFolderBar">
+      <input class="bm-folder-in" id="bmFolderInput" type="text" placeholder="Folder name..." />
+      <button class="bm-folder-ok" id="bmFolderOk" type="button">Add</button>
+    </div>
+    <div class="scroll-area" id="bmTree"></div>
+  </div>
+
+  <div class="status-pills hidden" id="statusPills"></div>
+
+  <div class="util-row">
+    <button class="quick-btn" id="btnReader" title="Reader Mode (F9)"></button>
+    <button class="quick-btn" id="btnShot" title="Capture Screenshot"></button>
+    <button class="quick-btn" id="btnDevTools" title="DevTools & Web Studio (F12)"></button>
+    <button class="quick-btn" id="btnTakeover" title="Pause / Resume AI Takeover"></button>
+    <button class="quick-btn" id="btnPin" title="Pin Left Sidebar"></button>
+  </div>
+
+  <button class="settings-btn" id="btnSettings" title="Browser Settings">
+    <span id="icoSettings"></span><span>Settings</span>
+  </button>
+</div>
+<script>
+const ICONS = {icons_json};
+let STATE = {state_json};
+let BM_QUERY = '';
+let BM_EXPANDED = new Set(['']);
+let BM_RENAMING = null;
+
+function post(op, extra) {{
+  const msg = Object.assign({{ op }}, extra || {{}});
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.zenkoSidebar) {{
+    window.webkit.messageHandlers.zenkoSidebar.postMessage(msg);
+  }} else if (window.ipc && window.ipc.postMessage) {{
+    window.ipc.postMessage(JSON.stringify({{ channel: 'zenkoSidebar', payload: msg }}));
+  }}
+}}
+
+function esc(s) {{
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}}
+
+function mountStaticIcons() {{
+  const map = {{
+    btnMin: 'win_min', btnMax: 'win_max', btnCloseWin: 'win_close',
+    btnHome: 'home', btnPalette: 'command', btnReload: 'reload',
+    btnShield: 'shield', btnBack: 'back', btnNewTab: 'plus',
+    btnBmToggle: 'bookmarks', btnForward: 'forward',
+    btnBmAddPage: 'bm_plus', btnBmNewFolder: 'folder_plus', btnBmClose: 'close_sm',
+    btnReader: 'reader', btnShot: 'camera', btnDevTools: 'devtools',
+    btnTakeover: 'takeover', btnPin: 'pin', icoSettings: 'settings'
+  }};
+  for (const [id, k] of Object.entries(map)) {{
+    const el = document.getElementById(id);
+    if (el && ICONS[k]) el.innerHTML = ICONS[k];
+  }}
+}}
+
+function renderState() {{
+  const urlEl = document.getElementById('urlInput');
+  if (document.activeElement !== urlEl) {{
+    const u = String(STATE.active_url || '');
+    urlEl.value = (u === 'zenko://home' || u === 'about:blank') ? '' : u;
+  }}
+  const star = document.getElementById('btnStar');
+  star.innerHTML = STATE.active_bookmarked ? ICONS.star_filled : ICONS.star;
+  star.classList.toggle('on', !!STATE.active_bookmarked);
+
+  const bmOpen = !!STATE.bookmarks_open;
+  document.getElementById('tabsPane').classList.toggle('hidden', bmOpen);
+  document.getElementById('bmPane').classList.toggle('hidden', !bmOpen);
+  document.getElementById('btnBmToggle').classList.toggle('active', bmOpen);
+  document.getElementById('btnDevTools').classList.toggle('active', !!STATE.devtools_open);
+  document.getElementById('btnPin').classList.toggle('active', !!STATE.sidebar_pinned);
+  document.getElementById('btnTakeover').classList.toggle('active', !!STATE.human_takeover);
+
+  // Render Tabs
+  const tabsList = document.getElementById('tabsList');
+  const tabs = STATE.tabs || [];
+  tabsList.innerHTML = tabs.map((t) => {{
+    const iconSvg = (t.url || '').startsWith('zenko://settings')
+      ? ICONS.settings
+      : (t.url || '').startsWith('zenko://home')
+        ? ICONS.home
+        : ICONS.globe;
+    const cls = 'tab-row' + (t.active ? ' active' : '') + (t.suspended ? ' sleeping' : '');
+    return `<div class="${{cls}}" data-tab-id="${{esc(t.id)}}" title="${{esc(t.url || t.title)}}">
+      <span class="tab-ico">${{iconSvg}}</span>
+      <span class="tab-title">${{esc(t.title || t.url || 'New Tab')}}</span>
+      ${{t.muted ? `<button class="row-mini" data-mute-id="${{esc(t.id)}}" title="Unmute">${{ICONS.volume_mute}}</button>` : ''}}
+      <button class="row-mini del" data-close-id="${{esc(t.id)}}" title="Close tab">${{ICONS.close_sm}}</button>
+    </div>`;
+  }}).join('');
+
+  // Render Bookmarks tree
+  if (bmOpen) renderBookmarks();
+
+  // Active status pills (Zoom / Downloads)
+  const pills = document.getElementById('statusPills');
+  const parts = [];
+  if (STATE.zoom_pct && STATE.zoom_pct !== 100) {{
+    parts.push(`<button class="status-pill" data-act="zoom_reset">${{STATE.zoom_pct}}%</button>`);
+  }}
+  if (STATE.downloads_count > 0) {{
+    parts.push(`<button class="status-pill" data-act="open_downloads">${{STATE.downloads_count}} Downloads</button>`);
+  }}
+  pills.innerHTML = parts.join('');
+  pills.classList.toggle('hidden', parts.length === 0);
+}}
+
+function renderBookmarks() {{
+  const tree = document.getElementById('bmTree');
+  const cats = STATE.bookmark_categories || [];
+  const items = STATE.bookmarks || [];
+  const q = BM_QUERY.trim().toLowerCase();
+  const match = (bm) => !q
+    || (bm.title || '').toLowerCase().includes(q)
+    || (bm.url || '').toLowerCase().includes(q)
+    || (bm.folder || '').toLowerCase().includes(q);
+
+  const grouped = new Map();
+  for (const c of cats) grouped.set(c, []);
+  const other = [];
+  for (const bm of items) {{
+    if (!match(bm)) continue;
+    const f = (bm.folder || '').trim();
+    if (f) {{
+      if (!grouped.has(f)) grouped.set(f, []);
+      grouped.get(f).push(bm);
+    }} else {{
+      other.push(bm);
+    }}
+  }}
+
+  let html = '';
+  for (const [cat, list] of grouped.entries()) {{
+    if (q && list.length === 0) continue;
+    const open = !!q || BM_EXPANDED.has(cat);
+    html += `<div class="bm-folder" data-bm-cat="${{esc(cat)}}">
+      <span class="tab-ico" style="width:12px">${{open ? ICONS.chevron_down : ICONS.chevron_right}}</span>
+      <span class="tab-ico" style="color:${{open ? 'var(--accent)' : 'var(--muted)'}}">${{open ? ICONS.folder_open : ICONS.folder}}</span>
+      <span class="tab-title">${{esc(cat)}}</span>
+      <span class="bm-count">${{list.length}}</span>
+      <button class="row-mini" data-bm-add="${{esc(cat)}}" title="Add current page">${{ICONS.plus_sm}}</button>
+      <button class="row-mini" data-bm-ren="${{esc(cat)}}" title="Rename folder">${{ICONS.edit}}</button>
+      <button class="row-mini del" data-bm-delcat="${{esc(cat)}}" title="Delete folder">${{ICONS.close_sm}}</button>
+    </div>`;
+    if (open) {{
+      html += '<div class="bm-children">' + (list.length
+        ? list.map(renderBmItem).join('')
+        : '<div class="bm-empty">Empty folder</div>') + '</div>';
+    }}
+  }}
+
+  const otherOpen = !!q || BM_EXPANDED.has('');
+  if (!q || other.length > 0) {{
+    html += `<div class="bm-folder" data-bm-cat="">
+      <span class="tab-ico" style="width:12px">${{otherOpen ? ICONS.chevron_down : ICONS.chevron_right}}</span>
+      <span class="tab-ico" style="color:${{otherOpen ? 'var(--accent)' : 'var(--muted)'}}">${{ICONS.bookmarks}}</span>
+      <span class="tab-title">Other Bookmarks</span>
+      <span class="bm-count">${{other.length}}</span>
+      <button class="row-mini" data-bm-add="" title="Add current page">${{ICONS.plus_sm}}</button>
+    </div>`;
+    if (otherOpen) {{
+      html += '<div class="bm-children">' + (other.length
+        ? other.map(renderBmItem).join('')
+        : '<div class="bm-empty">No bookmarks yet</div>') + '</div>';
+    }}
+  }}
+  tree.innerHTML = html;
+}}
+
+function renderBmItem(bm) {{
+  return `<div class="bm-row" data-bm-url="${{esc(bm.url)}}" title="${{esc(bm.url)}}">
+    <span class="tab-ico">${{ICONS.globe}}</span>
+    <span class="tab-title">${{esc(bm.title || bm.url)}}</span>
+    <button class="row-mini" data-bm-move="${{esc(bm.id)}}" title="Move folder">${{ICONS.move_folder}}</button>
+    <button class="row-mini del" data-bm-del="${{esc(bm.id)}}" title="Remove bookmark">${{ICONS.close_sm}}</button>
+  </div>`;
+}}
+
+window.__zenkoSidebarSync = (next) => {{
+  STATE = Object.assign({{}}, STATE, next || {{}});
+  if (Array.isArray(STATE.bookmark_categories) && BM_EXPANDED.size === 1) {{
+    for (const c of STATE.bookmark_categories.slice(0, 4)) BM_EXPANDED.add(c);
+  }}
+  renderState();
+}};
+
+window.__zenkoApplyAppearance = (ap) => {{
+  if (!ap) return;
+  const r = document.documentElement.style;
+  if (ap.scheme) r.colorScheme = ap.scheme;
+  for (const k of ['bg','surface','border','text','muted','accent']) {{
+    if (ap[k]) r.setProperty('--' + k, ap[k]);
+  }}
+  if (ap.font_ui) r.setProperty('--font-ui', ap.font_ui);
+  if (ap.font_mono) r.setProperty('--font-mono', ap.font_mono);
+  if (typeof ap.icon_anim === 'boolean') {{
+    document.documentElement.dataset.iconAnim = ap.icon_anim ? 'true' : 'false';
+  }}
+}};
+
+document.getElementById('dragBar').addEventListener('mousedown', (e) => {{
+  if (!e.target.closest('button')) post('drag_window');
+}});
+
+const clicks = {{
+  btnMin: 'win_minimize', btnMax: 'win_maximize', btnCloseWin: 'win_close',
+  btnHome: 'open_home', btnPalette: 'open_palette', btnReload: 'reload',
+  btnShield: 'open_settings_privacy', btnStar: 'toggle_bookmark',
+  btnBack: 'back', btnNewTab: 'new_tab', btnBmToggle: 'toggle_bookmarks_panel',
+  btnForward: 'forward', btnBmAddPage: 'bm_add_current', btnBmClose: 'toggle_bookmarks_panel',
+  btnReader: 'reader_toggle', btnShot: 'screenshot', btnDevTools: 'devtools_toggle',
+  btnTakeover: 'takeover_toggle', btnPin: 'toggle_sidebar_pin', btnSettings: 'open_settings'
+}};
+for (const [id, op] of Object.entries(clicks)) {{
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('click', () => post(op));
+}}
+
+document.getElementById('urlInput').addEventListener('keydown', (e) => {{
+  if (e.key === 'Enter') {{
+    e.preventDefault();
+    const raw = e.target.value.trim();
+    if (raw) post('navigate_input', {{ input: raw }});
+    e.target.blur();
+  }} else if (e.key === 'Escape') {{
+    e.target.blur();
+    renderState();
+  }}
+}});
+
+document.getElementById('bmSearch').addEventListener('input', (e) => {{
+  BM_QUERY = e.target.value || '';
+  renderBookmarks();
+}});
+
+document.getElementById('btnBmNewFolder').addEventListener('click', () => {{
+  BM_RENAMING = null;
+  const bar = document.getElementById('bmFolderBar');
+  const inp = document.getElementById('bmFolderInput');
+  document.getElementById('bmFolderOk').textContent = 'Add';
+  inp.value = '';
+  bar.classList.toggle('open');
+  if (bar.classList.contains('open')) inp.focus();
+}});
+
+function commitFolderBar() {{
+  const name = document.getElementById('bmFolderInput').value.trim();
+  document.getElementById('bmFolderBar').classList.remove('open');
+  if (!name) return;
+  if (BM_RENAMING) {{
+    post('bm_rename_folder', {{ old_name: BM_RENAMING, new_name: name }});
+    BM_RENAMING = null;
+  }} else {{
+    BM_EXPANDED.add(name);
+    post('bm_create_folder', {{ name }});
+  }}
+}}
+document.getElementById('bmFolderOk').addEventListener('click', commitFolderBar);
+document.getElementById('bmFolderInput').addEventListener('keydown', (e) => {{
+  if (e.key === 'Enter') commitFolderBar();
+  if (e.key === 'Escape') document.getElementById('bmFolderBar').classList.remove('open');
+}});
+
+document.getElementById('tabsList').addEventListener('click', (e) => {{
+  const close = e.target.closest('[data-close-id]');
+  if (close) {{ e.stopPropagation(); post('close_tab', {{ id: close.dataset.closeId }}); return; }}
+  const mute = e.target.closest('[data-mute-id]');
+  if (mute) {{ e.stopPropagation(); post('toggle_mute', {{ id: mute.dataset.muteId }}); return; }}
+  const row = e.target.closest('[data-tab-id]');
+  if (row) post('switch_tab', {{ id: row.dataset.tabId }});
+}});
+
+document.getElementById('bmTree').addEventListener('click', (e) => {{
+  const add = e.target.closest('[data-bm-add]');
+  if (add) {{ e.stopPropagation(); post('bm_add_current', {{ folder: add.dataset.bmAdd }}); return; }}
+  const ren = e.target.closest('[data-bm-ren]');
+  if (ren) {{
+    e.stopPropagation();
+    BM_RENAMING = ren.dataset.bmRen;
+    const bar = document.getElementById('bmFolderBar');
+    const inp = document.getElementById('bmFolderInput');
+    document.getElementById('bmFolderOk').textContent = 'Save';
+    inp.value = BM_RENAMING;
+    bar.classList.add('open');
+    inp.focus();
+    return;
+  }}
+  const delCat = e.target.closest('[data-bm-delcat]');
+  if (delCat) {{ e.stopPropagation(); post('bm_delete_folder', {{ name: delCat.dataset.bmDelcat }}); return; }}
+  const move = e.target.closest('[data-bm-move]');
+  if (move) {{ e.stopPropagation(); post('bm_cycle_folder', {{ id: move.dataset.bmMove }}); return; }}
+  const del = e.target.closest('[data-bm-del]');
+  if (del) {{ e.stopPropagation(); post('bm_delete', {{ id: del.dataset.bmDel }}); return; }}
+  const item = e.target.closest('[data-bm-url]');
+  if (item) {{ post('open_url', {{ url: item.dataset.bmUrl }}); return; }}
+  const folder = e.target.closest('[data-bm-cat]');
+  if (folder) {{
+    const c = folder.dataset.bmCat;
+    if (BM_EXPANDED.has(c)) BM_EXPANDED.delete(c); else BM_EXPANDED.add(c);
+    renderBookmarks();
+  }}
+}});
+
+document.getElementById('statusPills').addEventListener('click', (e) => {{
+  const btn = e.target.closest('[data-act]');
+  if (btn) post(btn.dataset.act);
+}});
+
+mountStaticIcons();
+renderState();
+</script>
+</body>
+</html>"##,
+        font_ui = font.css_stack,
+        font_mono = font.mono_stack,
+        sb_w = ZBROWSER_SIDEBAR_WIDTH_PX,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_shell_inherits_theme_and_escapes_state() {
+        let mut theme = BrowserThemeColors::default();
+        theme.accent = "#10b981".into();
+        let state = json!({
+            "active_url": "https://example.com/?x=</script>",
+            "tabs": [{ "id": "t1", "title": "<b>Hi</b>", "url": "https://example.com", "active": true }]
+        });
+        let html = render_sidebar_shell_html(&theme, "apple_sf", "lucide_animated", &state);
+        assert!(html.contains("--accent: #10b981;"));
+        assert!(html.contains("window.__zenkoSidebarSync"));
+        assert!(!html.contains("</script><script>"));
+    }
+}

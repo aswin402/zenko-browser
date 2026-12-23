@@ -77,6 +77,25 @@ fn harden_file_mode_0600(path: &Path) {
             );
         }
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if path.exists()
+            && let Some(path_str) = path.to_str()
+            && let Ok(user) = std::env::var("USERNAME")
+            && !user.trim().is_empty()
+        {
+            let grant = format!("{}:(F)", user.trim());
+            let _ = std::process::Command::new("icacls")
+                .args([path_str, "/inheritance:r", "/grant:r", &grant])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
 }
 
 /// Standalone file-backed ChaCha20-Poly1305 encrypted secret vault (envelope v1).
@@ -308,9 +327,49 @@ impl BrowserSecretStore for BrowserVault {
     }
 }
 
-/// Atomically writes `bytes` into a unique sibling temp file created directly with `0o600`
+/// Replaces `target` with `tmp` atomically across Unix (`rename(2)`) and Windows
+/// (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`).
+fn replace_file_atomic(tmp: &Path, target: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+        const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn MoveFileExW(
+                lp_existing_file_name: *const u16,
+                lp_new_file_name: *const u16,
+                dw_flags: u32,
+            ) -> i32;
+        }
+        let mut src: Vec<u16> = tmp.as_os_str().encode_wide().collect();
+        src.push(0);
+        let mut dst: Vec<u16> = target.as_os_str().encode_wide().collect();
+        dst.push(0);
+        // SAFETY: `src` and `dst` are valid NUL-terminated UTF-16 paths pointing to live buffers.
+        let ok = unsafe {
+            MoveFileExW(
+                src.as_ptr(),
+                dst.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok != 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(tmp, target)
+    }
+}
+
+/// Atomically writes `bytes` into a unique sibling temp file created directly with owner-only
 /// permissions and symlink protection (preventing world-readable TOCTOU or symlink hijack),
-/// then renames into `target`.
+/// then replaces `target`.
 pub fn write_owner_only_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
     assert_not_symlink(target, "target file")?;
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
@@ -339,10 +398,12 @@ pub fn write_owner_only_atomic(target: &Path, bytes: &[u8]) -> Result<()> {
         return Err(err);
     }
 
-    if let Err(err) = std::fs::rename(&tmp, target) {
+    if let Err(err) = replace_file_atomic(&tmp, target) {
         let _ = std::fs::remove_file(&tmp);
         return Err(err.into());
     }
+    #[cfg(windows)]
+    harden_file_mode_0600(target);
     Ok(())
 }
 

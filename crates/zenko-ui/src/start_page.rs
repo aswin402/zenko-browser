@@ -3,8 +3,6 @@
 //! Renders a calm centered search bar and Firefox-style pinned shortcuts grid
 //! (`browser_shortcuts.json`) strictly inheriting active 60/30/10 theme tokens.
 
-#![cfg(target_os = "linux")]
-
 use crate::icons::{ChromeIcon, IconPackStyle, ZENKO_ICON_MOTION_CSS, render_web_icon_svg};
 use crate::internal_pages::safe_json_for_script;
 use std::collections::HashSet;

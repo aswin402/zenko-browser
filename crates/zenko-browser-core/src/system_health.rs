@@ -254,22 +254,222 @@ pub fn detect_power_source_from_dir(dir: &Path) -> PowerState {
     }
 }
 
-/// Samples current host PSI, `/proc/meminfo`, and AC/battery status cleanly (returns graceful
-/// fallbacks on non-Linux or container environments lacking PSI/sysfs).
-pub fn sample_system_health() -> SystemHealthSnapshot {
-    let psi = std::fs::read_to_string(ZBROWSER_PROC_PSI_MEMORY_PATH)
+/// Deterministic zero-regex parser for macOS `vm_stat` output combined with `hw.memsize` bytes.
+pub fn parse_macos_vm_stat_text(raw: &str, total_bytes: u64) -> Option<MemInfoReading> {
+    if total_bytes == 0 {
+        return None;
+    }
+    let mut page_size: u64 = 4096;
+    let mut free_pages: u64 = 0;
+    let mut inactive_pages: u64 = 0;
+    let mut speculative_pages: u64 = 0;
+    let mut purgeable_pages: u64 = 0;
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Mach Virtual Memory Statistics:")
+            && let Some(idx) = rest.find("page size of ")
+        {
+            let tail = &rest[idx + "page size of ".len()..];
+            if let Some(ps) = tail
+                .split_ascii_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                && ps >= 512
+            {
+                page_size = ps;
+            }
+            continue;
+        }
+        let Some((key, val_raw)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let count = val_raw
+            .trim()
+            .trim_end_matches('.')
+            .parse::<u64>()
+            .unwrap_or(0);
+        match key.trim() {
+            "Pages free" => free_pages = count,
+            "Pages inactive" => inactive_pages = count,
+            "Pages speculative" => speculative_pages = count,
+            "Pages purgeable" => purgeable_pages = count,
+            _ => {}
+        }
+    }
+
+    let total_kb = total_bytes / 1024;
+    let avail_bytes = free_pages
+        .saturating_add(inactive_pages)
+        .saturating_add(speculative_pages)
+        .saturating_add(purgeable_pages)
+        .saturating_mul(page_size)
+        .min(total_bytes);
+    Some(MemInfoReading {
+        total_kb,
+        available_kb: avail_bytes / 1024,
+        swap_total_kb: 0,
+        swap_free_kb: 0,
+    })
+}
+
+/// Deterministic zero-regex parser for macOS `pmset -g batt` output.
+pub fn parse_macos_pmset_batt_text(raw: &str) -> PowerState {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("ac power") {
+        return PowerState::Ac;
+    }
+    if lower.contains("battery power") {
+        let mut cap: Option<u8> = None;
+        for token in raw.split(|c: char| c.is_ascii_whitespace() || c == ';') {
+            if let Some(num) = token.strip_suffix('%')
+                && let Ok(pct) = num.parse::<u8>()
+            {
+                cap = Some(pct.min(100));
+                break;
+            }
+        }
+        return PowerState::Battery { capacity_pct: cap };
+    }
+    PowerState::Unknown
+}
+
+#[cfg(target_os = "macos")]
+fn sample_macos_health() -> SystemHealthSnapshot {
+    let total_bytes = std::process::Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
         .ok()
-        .and_then(|s| parse_psi_memory_text(&s));
-    let mem = std::fs::read_to_string(ZBROWSER_PROC_MEMINFO_PATH)
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let mem = std::process::Command::new("vm_stat")
+        .output()
         .ok()
-        .and_then(|s| parse_meminfo_text(&s));
-    let pressure = classify_memory_pressure(psi, mem);
-    let power = detect_power_source_from_dir(Path::new(ZBROWSER_SYS_POWER_SUPPLY_DIR));
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|raw| parse_macos_vm_stat_text(&raw, total_bytes));
+    let power = std::process::Command::new("pmset")
+        .args(["-g", "batt"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|raw| parse_macos_pmset_batt_text(&raw))
+        .unwrap_or(PowerState::Unknown);
+    let pressure = classify_memory_pressure(None, mem);
     SystemHealthSnapshot {
-        psi,
+        psi: None,
         mem,
         pressure,
         power,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn sample_windows_health() -> SystemHealthSnapshot {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+    #[repr(C)]
+    struct SystemPowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        system_status_flag: u8,
+        battery_life_time: u32,
+        battery_full_life_time: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+        fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
+    }
+
+    let mut ms = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+    // SAFETY: `ms` is a stack-allocated repr(C) struct with `dw_length` set to its exact byte size.
+    let mem = match unsafe { GlobalMemoryStatusEx(&mut ms) } != 0 && ms.ull_total_phys > 0 {
+        true => Some(MemInfoReading {
+            total_kb: ms.ull_total_phys / 1024,
+            available_kb: ms.ull_avail_phys / 1024,
+            swap_total_kb: ms.ull_total_page_file / 1024,
+            swap_free_kb: ms.ull_avail_page_file / 1024,
+        }),
+        false => None,
+    };
+
+    let mut ps = SystemPowerStatus {
+        ac_line_status: 255,
+        battery_flag: 0,
+        battery_life_percent: 255,
+        system_status_flag: 0,
+        battery_life_time: u32::MAX,
+        battery_full_life_time: u32::MAX,
+    };
+    // SAFETY: `ps` is a valid stack-allocated repr(C) Windows SYSTEM_POWER_STATUS buffer.
+    let power = match unsafe { GetSystemPowerStatus(&mut ps) } != 0 {
+        true => match ps.ac_line_status {
+            1 => PowerState::Ac,
+            0 => PowerState::Battery {
+                capacity_pct: (ps.battery_life_percent <= 100).then_some(ps.battery_life_percent),
+            },
+            _ => PowerState::Unknown,
+        },
+        false => PowerState::Unknown,
+    };
+    let pressure = classify_memory_pressure(None, mem);
+    SystemHealthSnapshot {
+        psi: None,
+        mem,
+        pressure,
+        power,
+    }
+}
+
+/// Samples current host memory pressure and AC/battery status cleanly across Linux, macOS,
+/// and Windows (returning graceful fallbacks on containers/VMs without telemetry).
+pub fn sample_system_health() -> SystemHealthSnapshot {
+    #[cfg(target_os = "macos")]
+    {
+        return sample_macos_health();
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return sample_windows_health();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let psi = std::fs::read_to_string(ZBROWSER_PROC_PSI_MEMORY_PATH)
+            .ok()
+            .and_then(|s| parse_psi_memory_text(&s));
+        let mem = std::fs::read_to_string(ZBROWSER_PROC_MEMINFO_PATH)
+            .ok()
+            .and_then(|s| parse_meminfo_text(&s));
+        let pressure = classify_memory_pressure(psi, mem);
+        let power = detect_power_source_from_dir(Path::new(ZBROWSER_SYS_POWER_SUPPLY_DIR));
+        SystemHealthSnapshot {
+            psi,
+            mem,
+            pressure,
+            power,
+        }
     }
 }
 
@@ -483,5 +683,35 @@ mod tests {
         );
         assert!(critical_off.force_reap_aux);
         assert!(critical_off.force_trim);
+    }
+
+    #[test]
+    fn macos_vm_stat_and_pmset_parsers_handle_apple_silicon_16k_pages() {
+        let vm = "\
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               16384.
+Pages active:                            300000.
+Pages inactive:                           32768.
+Pages speculative:                         4096.
+Pages purgeable:                           8192.
+";
+        let total_bytes: u64 = 16 * 1024 * 1024 * 1024;
+        let mem = parse_macos_vm_stat_text(vm, total_bytes).expect("parsed macOS vm_stat");
+        assert_eq!(mem.total_kb, 16 * 1024 * 1024);
+        assert_eq!(mem.available_kb, (16384 + 32768 + 4096 + 8192) * 16);
+        assert_eq!(
+            classify_memory_pressure(None, Some(mem)),
+            SystemMemoryPressure::Critical
+        );
+
+        let batt = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=12345)\t24%; discharging; 1:42 remaining present: true\n";
+        assert_eq!(
+            parse_macos_pmset_batt_text(batt),
+            PowerState::Battery {
+                capacity_pct: Some(24)
+            }
+        );
+        let ac = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=12345)\t100%; charged; 0:00 remaining\n";
+        assert_eq!(parse_macos_pmset_batt_text(ac), PowerState::Ac);
     }
 }

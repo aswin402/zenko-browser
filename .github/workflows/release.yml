@@ -1,0 +1,197 @@
+name: Release Cross-Platform Packages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.23)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-linux:
+    name: Package Linux (tar.gz + .deb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libcairo2-dev pkg-config dpkg-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binaries
+        run: cargo build --release -p zenko-webkit --bins
+      - name: Package tar.gz and .deb
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [ -n "${{ inputs.tag }}" ]; then VER="${{ inputs.tag }}"; VER="${VER#v}"; fi
+          mkdir -p dist/linux-tar
+          cp target/release/zenko-browser target/release/zenko-webkit LICENSE README.md dist/linux-tar/
+          tar -czf "dist/zenko-browser-${VER}-linux-x86_64.tar.gz" -C dist/linux-tar .
+
+          PKG="dist/deb/zenko-browser_${VER}_amd64"
+          mkdir -p "${PKG}/DEBIAN" "${PKG}/usr/bin" "${PKG}/usr/share/applications" "${PKG}/usr/share/icons/hicolor/256x256/apps"
+          install -m 0755 target/release/zenko-browser "${PKG}/usr/bin/zenko-browser"
+          install -m 0755 target/release/zenko-webkit "${PKG}/usr/bin/zenko-webkit"
+          install -m 0644 assets/zenko-browser.png "${PKG}/usr/share/icons/hicolor/256x256/apps/zenko-browser.png"
+          cat > "${PKG}/usr/share/applications/zenko-browser.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=Zenko Browser
+          Comment=Ultra-light AI-native browser built in Rust
+          Exec=/usr/bin/zenko-browser --standalone %U
+          Icon=zenko-browser
+          Type=Application
+          Categories=Network;WebBrowser;
+          MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+          StartupWMClass=zenko-browser
+          EOF
+          cat > "${PKG}/DEBIAN/control" <<EOF
+          Package: zenko-browser
+          Version: ${VER}
+          Section: web
+          Priority: optional
+          Architecture: amd64
+          Depends: libgtk-3-0, libwebkit2gtk-4.1-0
+          Maintainer: Aswin <aswin402@users.noreply.github.com>
+          Description: Ultra-light AI-native desktop browser built in Rust
+          EOF
+          dpkg-deb --build "${PKG}" "dist/zenko-browser_${VER}_amd64.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+
+  build-macos:
+    name: Package macOS Universal (.dmg + .tar.gz)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Apple Silicon & Intel release binaries
+        run: |
+          cargo build --release --target aarch64-apple-darwin -p zenko-webkit --bins
+          cargo build --release --target x86_64-apple-darwin -p zenko-webkit --bins
+      - name: Create Universal .app, .dmg, and .tar.gz
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [ -n "${{ inputs.tag }}" ]; then VER="${{ inputs.tag }}"; VER="${VER#v}"; fi
+          mkdir -p dist/universal
+          lipo -create \
+            target/aarch64-apple-darwin/release/zenko-browser \
+            target/x86_64-apple-darwin/release/zenko-browser \
+            -output dist/universal/zenko-browser
+          lipo -create \
+            target/aarch64-apple-darwin/release/zenko-webkit \
+            target/x86_64-apple-darwin/release/zenko-webkit \
+            -output dist/universal/zenko-webkit
+          chmod +x dist/universal/zenko-browser dist/universal/zenko-webkit
+          tar -czf "dist/zenko-browser-${VER}-macos-universal.tar.gz" -C dist/universal zenko-browser zenko-webkit
+
+          APP="dist/dmg-root/Zenko Browser.app"
+          mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
+          cp dist/universal/zenko-browser "${APP}/Contents/MacOS/zenko-browser"
+          cp dist/universal/zenko-webkit "${APP}/Contents/MacOS/zenko-webkit"
+          cp assets/zenko-browser.png "${APP}/Contents/Resources/zenko-browser.png"
+          cat > "${APP}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Zenko Browser</string>
+            <key>CFBundleDisplayName</key><string>Zenko Browser</string>
+            <key>CFBundleIdentifier</key><string>dev.zenko.browser</string>
+            <key>CFBundleVersion</key><string>${VER}</string>
+            <key>CFBundleShortVersionString</key><string>${VER}</string>
+            <key>CFBundleExecutable</key><string>zenko-browser</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>CFBundleURLTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleURLName</key><string>Web site URL</string>
+                <key>CFBundleURLSchemes</key>
+                <array><string>http</string><string>https</string></array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          EOF
+          ln -s /Applications dist/dmg-root/Applications
+          hdiutil create -volname "Zenko Browser" -srcfolder dist/dmg-root -ov -format UDZO \
+            "dist/Zenko-Browser-${VER}-macos-universal.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: |
+            dist/*.dmg
+            dist/*.tar.gz
+
+  build-windows:
+    name: Package Windows x86_64 (.zip + Setup .exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build release binaries
+        run: cargo build --release -p zenko-webkit --bins
+      - name: Package portable .zip and InnoSetup installer
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart('v')
+          if ("${{ inputs.tag }}" -ne "") { $ver = "${{ inputs.tag }}".TrimStart('v') }
+          New-Item -ItemType Directory -Force -Path dist/win-zip | Out-Null
+          Copy-Item target\release\zenko-browser.exe dist/win-zip/
+          Copy-Item target\release\zenko-webkit.exe dist/win-zip/
+          Copy-Item LICENSE, README.md dist/win-zip/
+          Compress-Archive -Path dist/win-zip/* -DestinationPath "dist/zenko-browser-$ver-windows-x86_64.zip" -Force
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (Test-Path $iscc) {
+            & $iscc "/DMyAppVersion=$ver" "packaging\windows\zenko-browser.iss"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            dist/*.zip
+            dist/*.exe
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux, build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: sha256sum * > SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ -n "${{ inputs.tag }}" ]; then TAG="${{ inputs.tag }}"; fi
+          gh release create "${TAG}" release-assets/* \
+            --title "Zenko Browser ${TAG}" \
+            --generate-notes

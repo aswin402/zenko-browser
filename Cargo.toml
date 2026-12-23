@@ -2,13 +2,14 @@
 resolver = "2"
 members = [
     "crates/zenko-browser-core",
+    "crates/zenko-ui",
     "crates/zenko-browser",
     "crates/zenko-webkit",
 ]
 default-members = ["crates/zenko-webkit"]
 
 [workspace.package]
-version = "0.1.22"
+version = "0.1.23"
 edition = "2024"
 license = "MIT"
 authors = ["Aswin <aswin402>"]
@@ -18,6 +19,7 @@ rust-version = "1.88"
 [workspace.dependencies]
 # Internal crates
 zenko-browser-core = { path = "crates/zenko-browser-core" }
+zenko-ui = { path = "crates/zenko-ui" }
 
 # Async runtime & concurrency
 tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "process", "fs", "io-util", "io-std"] }

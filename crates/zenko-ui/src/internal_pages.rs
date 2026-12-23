@@ -5,8 +5,6 @@
 //! Both pages communicate strictly with Rust over the `zenko://`-gated WebKit script message
 //! handler `zenkoInternal` (zero open ports, zero external network requests).
 
-#![cfg(target_os = "linux")]
-
 use crate::icons::{IconPackStyle, ZENKO_ICON_MOTION_CSS, build_icon_packs_svg_payload};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -3380,7 +3378,11 @@ function hydrateControls() {{
   applySearchFilter();
 }}
 
+let pendingSaves = 0;
+let homeGreetTimer = null;
+
 function saveCurrentSettings(themePatch) {{
+  clearTimeout(homeGreetTimer);
   const nextTheme = Object.assign({{}}, STATE.theme || {{}}, themePatch || {{}}, {{
     chrome_style: document.getElementById('cfgChrome').value,
     window_controls: document.getElementById('cfgControls').value,
@@ -3453,6 +3455,7 @@ function saveCurrentSettings(themePatch) {{
   renderLivePreview(nextTheme);
   renderHomePreview(homeCfg, nextTheme);
   setStamp('Saving...');
+  pendingSaves += 1;
   postInternal({{ op: 'settings_save', patch }});
 }}
 
@@ -3482,8 +3485,11 @@ window.__zenkoApplyAppearance = (ap) => {{
 
 window.__zenkoSyncState = (next) => {{
   if (!next) return;
+  if (pendingSaves > 0) pendingSaves -= 1;
   STATE = next;
-  hydrateControls();
+  if (pendingSaves === 0) {{
+    hydrateControls();
+  }}
   if (next.toast) setStamp(next.toast);
 }};
 
@@ -3629,7 +3635,6 @@ function renderHomePreview(hc, th) {{
   if (el) el.addEventListener('change', () => saveCurrentSettings(null));
 }});
 
-let homeGreetTimer = null;
 document.getElementById('cfgHomeGreeting').addEventListener('input', (e) => {{
   const curHome = Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{
     show_clock: !!document.getElementById('cfgHomeClock').checked,

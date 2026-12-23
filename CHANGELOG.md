@@ -2,6 +2,24 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.23] - 2026-12-23
+
+### Added
+- **Full Cross-Platform Architecture — Linux (`WebKit2GTK-4.1`), macOS (`WKWebView`), and Windows (`WebView2`) ([crates/zenko-ui](crates/zenko-ui/src/lib.rs), [engine_cross.rs](crates/zenko-webkit/src/engine_cross.rs), [install_cross.rs](crates/zenko-webkit/src/install_cross.rs), [lib.rs](crates/zenko-webkit/src/lib.rs)):**
+  - Extracted all platform-neutral 60/30/10 UI renderers (`zenko://home`, `zenko://settings`, `zenko://devtools`/Web Studio, `zenko://palette`, `zenko://reader`, `zenko://bookmarks`, `zenko://crash`, 10 icon packs, fuzzy ranker, NDJSON protocol, and `std::io::IsTerminal` animated TUI) into a shared `crates/zenko-ui` crate compiling identically across Linux, macOS, and Windows (with full backward-compatible `zenko_webkit::*` re-exports).
+  - Added [sidebar_shell.rs](crates/zenko-ui/src/sidebar_shell.rs) (`zenko://sidebar`), bringing Zenko's exact 60/30/10 left sidebar (window controls, shield + address bar + star, quick strip, Tabs, minimal icon-driven Bookmarks folders & CRUD, utility footer, Settings, and live theme/font/icon sync) natively to macOS and Windows.
+  - Built native multi-child `tao` (`0.38`) + `wry` (`0.58`) desktop browser engine in [engine_cross.rs](crates/zenko-webkit/src/engine_cross.rs) (target-gated off Linux so Linux keeps zero added dependencies and its `3.1 MB` binary footprint), featuring custom `zenko://` protocol, persistent/incognito profiles, AdBlock + YouTube Shield + Farbling + HTTPS-First + HTTP/SOCKS5 proxy, tab hibernation, DevTools/Web Studio, Command Palette, and live IPC/RPC.
+  - Added native `--install-desktop` / `--uninstall-desktop` for macOS (`~/Applications/Zenko Browser.app` + `~/.local/bin/zenko-browser`) and Windows (`%LOCALAPPDATA%\ZenkoBrowser\zenko-browser.exe` + Start Menu shortcut).
+- **Cross-Platform Core Telemetry, Atomic Vault & Owner-Only IPC ([system_health.rs](crates/zenko-browser-core/src/system_health.rs), [vault.rs](crates/zenko-browser-core/src/vault.rs), [ipc.rs](crates/zenko-webkit/src/ipc.rs), [discovery.rs](crates/zenko-browser/src/discovery.rs), [webkit.rs](crates/zenko-browser/src/webkit.rs)):**
+  - Added zero-regex macOS (`sysctl`/`vm_stat`/`pmset`) parsers and direct Win32 `kernel32` (`GlobalMemoryStatusEx` / `GetSystemPowerStatus`) memory & battery telemetry alongside Linux `/proc` & `/sys`.
+  - Added Windows-safe atomic file replacement (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`) and owner-only NTFS ACL hardening (`icacls`) for `BrowserVault` and persistent JSON/TOML stores.
+  - Hardened IPC across all 3 OSes: Linux `SO_PEERCRED` + macOS `getpeereid` `0o600` UNIX sockets, and owner-only constant-time token-authenticated `127.0.0.1` loopback IPC (`zenko-browser.ipc.json`) on Windows with full single-instance forwarding and live Zenko Agent attach.
+- **Automated Multi-OS CI, Release Packaging & Verified Installers ([ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml), [install.sh](scripts/install.sh), [install.ps1](scripts/install.ps1)):**
+  - Added GitHub Actions CI (`ubuntu-latest`, `macos-latest`, `windows-latest`) and automated tag-driven Release packaging producing Linux `.tar.gz` + `.deb`, macOS Universal (`arm64` + `x86_64`) `.dmg` + `.tar.gz`, Windows `.zip` + InnoSetup `.exe`, `SHA256SUMS.txt`, Homebrew Cask template, and SHA-256-verifying one-line installers (`install.sh`, `install.ps1`).
+
+### Fixed
+- **Rapid Settings Save Re-Hydration Race ([internal_pages.rs](crates/zenko-ui/src/internal_pages.rs)):** Added an in-flight `pendingSaves` guard and cleared pending greeting debounce timers inside `saveCurrentSettings` so rapid multi-control changes in `zenko://settings` never race or revert while syncing.
+
 ## [0.1.22] - 2026-12-23
 
 ### Added & Improved

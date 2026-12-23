@@ -3,8 +3,6 @@
 //! - Safe Rust HTML escaping & 60/30/10 typography renderer inheriting active `BrowserThemeColors`
 //!   and the user's chosen font preset (from 14 flagship/modern/luxury/mono presets).
 
-#![cfg(target_os = "linux")]
-
 use crate::icons::{ChromeIcon, render_web_icon_svg};
 use serde::Deserialize;
 use zenko_browser_core::{

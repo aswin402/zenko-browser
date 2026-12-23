@@ -5,10 +5,8 @@
 //! runs natively inside an isolated `WebKitWebView` with zero React/Node.js runtime, and
 //! bridges fuzzy search queries & picks over `window.webkit.messageHandlers.zenkoInternal`.
 
-#![cfg(target_os = "linux")]
-
-use crate::features::PaletteItem;
 use crate::internal_pages::safe_json_for_script;
+use crate::palette_ranker::PaletteItem;
 use serde_json::{Value, json};
 use zenko_browser_core::{
     BrowserThemeColors, ZBROWSER_APP_NAME, ZBROWSER_INTERNAL_MSG_HANDLER, find_font_preset,
