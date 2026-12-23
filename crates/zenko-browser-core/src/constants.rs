@@ -733,6 +733,39 @@ pub const ZBROWSER_IDLE_TAB_POLL_MS: u32 = 30_000;
 pub const ZBROWSER_AUX_VIEW_IDLE_REAP_SECS: u64 = 150;
 /// Shorter grace period (seconds) for closed auxiliary WebViews under `memory_saver_mode = "maximum"`.
 pub const ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS: u64 = 45;
+/// Linux kernel Pressure Stall Information (PSI) memory path for proactive low-RAM hibernation.
+pub const ZBROWSER_PROC_PSI_MEMORY_PATH: &str = "/proc/pressure/memory";
+/// Linux `/proc/meminfo` path for `MemAvailable` / `MemTotal` pressure fallback.
+pub const ZBROWSER_PROC_MEMINFO_PATH: &str = "/proc/meminfo";
+/// Linux sysfs power supply directory for zero-dependency AC vs. battery detection.
+pub const ZBROWSER_SYS_POWER_SUPPLY_DIR: &str = "/sys/class/power_supply";
+/// PSI `some avg10` (%) threshold triggering elevated proactive background tab sleep + cache trim
+/// (guarded by `ZBROWSER_MEM_AVAIL_PSI_GUARD_PCT` so transient cache reclaim on plentiful RAM stays calm).
+pub const ZBROWSER_PSI_ELEVATED_SOME_AVG10: f64 = 10.0;
+/// PSI `some avg10` (%) threshold triggering critical background tab reclamation under tight RAM.
+pub const ZBROWSER_PSI_CRITICAL_SOME_AVG10: f64 = 30.0;
+/// PSI `full avg10` (%) threshold indicating sustained system-wide memory thrashing.
+pub const ZBROWSER_PSI_CRITICAL_FULL_AVG10: f64 = 15.0;
+/// PSI `full avg10` (%) hard emergency ceiling regardless of `MemAvailable`.
+pub const ZBROWSER_PSI_EMERGENCY_FULL_AVG10: f64 = 25.0;
+/// `MemAvailable / MemTotal` (%) ceiling below which PSI stalls escalate pressure level.
+pub const ZBROWSER_MEM_AVAIL_PSI_GUARD_PCT: f64 = 25.0;
+/// `MemAvailable / MemTotal` (%) below which memory pressure is elevated.
+pub const ZBROWSER_MEM_AVAIL_ELEVATED_PCT: f64 = 15.0;
+/// `MemAvailable / MemTotal` (%) below which memory pressure is critical.
+pub const ZBROWSER_MEM_AVAIL_CRITICAL_PCT: f64 = 8.0;
+/// Minimum tab idle duration (seconds) before elevated-pressure hibernation sleeps a background tab.
+pub const ZBROWSER_PSI_MIN_TAB_IDLE_ELEVATED_SECS: u64 = 60;
+/// Minimum tab idle duration (seconds) before critical-pressure hibernation sleeps a background tab.
+pub const ZBROWSER_PSI_MIN_TAB_IDLE_CRITICAL_SECS: u64 = 15;
+/// Floor (seconds) when battery power halves the configured background tab sleep timer.
+pub const ZBROWSER_BATTERY_MIN_TAB_IDLE_SECS: u64 = 90;
+/// Battery capacity (%) threshold for aggressive low-battery power saver scaling.
+pub const ZBROWSER_BATTERY_LOW_PCT: u8 = 25;
+/// Stamp-validated shield manifest filename persisted inside `<profile_dir>/webkit_filters/`.
+pub const ZBROWSER_SHIELD_MANIFEST_FILENAME: &str = "shield_manifest.json";
+/// Schema version for `shield_manifest.json`; bump whenever compiled filter layout changes.
+pub const ZBROWSER_SHIELD_MANIFEST_SCHEMA_VERSION: u32 = 1;
 pub const ZBROWSER_DEFAULT_MEMORY_SAVER_MODE: &str = "balanced";
 pub const ZBROWSER_PRECONNECT_MSG_HANDLER: &str = "zenkoPreconnect";
 pub const ZBROWSER_HOVER_PRECONNECT_DELAY_MS: u32 = 85;

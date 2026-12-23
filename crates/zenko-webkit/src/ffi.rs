@@ -63,6 +63,9 @@ pub const GDK_WINDOW_OFFSCREEN: c_int = 5;
 pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND: c_int = 0;
 pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS: c_int = 1;
 pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER: c_int = 2;
+pub const WEBKIT_AUTOPLAY_ALLOW: c_int = 0;
+pub const WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND: c_int = 1;
+pub const WEBKIT_AUTOPLAY_DENY: c_int = 2;
 pub const WEBKIT_LOAD_COMMITTED: c_int = 2;
 pub const WEBKIT_LOAD_FINISHED: c_int = 3;
 pub const WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES: c_int = 0;
@@ -614,9 +617,12 @@ pub struct WebKitApi {
     pub soup_cookie_get_http_only: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
     pub soup_cookie_set_secure: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub soup_cookie_set_http_only: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub webkit_web_context_get_type: Option<unsafe extern "C" fn() -> GType>,
     pub webkit_web_context_new_with_website_data_manager:
         unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub webkit_web_context_set_cache_model: unsafe extern "C" fn(*mut c_void, c_int),
+    pub webkit_web_context_set_spell_checking_enabled:
+        Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub webkit_web_context_set_sandbox_enabled:
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub webkit_web_context_add_path_to_sandbox:
@@ -705,6 +711,8 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub webkit_settings_set_enable_webgl:
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub webkit_settings_set_enable_2d_canvas_acceleration:
+        Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub webkit_settings_set_enable_webaudio:
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub webkit_settings_set_enable_smooth_scrolling:
@@ -726,6 +734,8 @@ pub struct WebKitApi {
     pub webkit_permission_request_deny: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_settings_set_user_agent:
         Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub webkit_website_policies_new_with_policies:
+        Option<unsafe extern "C" fn(*const c_char, ...) -> *mut c_void>,
     pub webkit_web_view_set_background_color:
         Option<unsafe extern "C" fn(*mut c_void, *const GdkRGBA)>,
     pub webkit_web_view_set_is_muted: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
@@ -1300,6 +1310,7 @@ impl WebKitApi {
                 soup_cookie_get_http_only: load_opt_sym(wk, "soup_cookie_get_http_only"),
                 soup_cookie_set_secure: load_opt_sym(wk, "soup_cookie_set_secure"),
                 soup_cookie_set_http_only: load_opt_sym(wk, "soup_cookie_set_http_only"),
+                webkit_web_context_get_type: load_opt_sym(wk, "webkit_web_context_get_type"),
                 webkit_web_context_new_with_website_data_manager: load_sym(
                     wk,
                     "webkit_web_context_new_with_website_data_manager",
@@ -1308,6 +1319,10 @@ impl WebKitApi {
                     wk,
                     "webkit_web_context_set_cache_model",
                 )?,
+                webkit_web_context_set_spell_checking_enabled: load_opt_sym(
+                    wk,
+                    "webkit_web_context_set_spell_checking_enabled",
+                ),
                 webkit_web_context_set_sandbox_enabled: load_opt_sym(
                     wk,
                     "webkit_web_context_set_sandbox_enabled",
@@ -1432,6 +1447,10 @@ impl WebKitApi {
                     wk,
                     "webkit_settings_set_enable_webgl",
                 ),
+                webkit_settings_set_enable_2d_canvas_acceleration: load_opt_sym(
+                    wk,
+                    "webkit_settings_set_enable_2d_canvas_acceleration",
+                ),
                 webkit_settings_set_enable_webaudio: load_opt_sym(
                     wk,
                     "webkit_settings_set_enable_webaudio",
@@ -1475,6 +1494,10 @@ impl WebKitApi {
                 webkit_settings_set_user_agent: load_opt_sym(
                     wk,
                     "webkit_settings_set_user_agent",
+                ),
+                webkit_website_policies_new_with_policies: load_opt_sym(
+                    wk,
+                    "webkit_website_policies_new_with_policies",
                 ),
                 webkit_web_view_set_background_color: load_opt_sym(
                     wk,

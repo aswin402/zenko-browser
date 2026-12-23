@@ -32,8 +32,9 @@ use crate::chrome::{
     update_header_title, update_shield_badge, update_zoom_pill,
 };
 use crate::content_filter::{
-    build_shield_bundle_full, create_filter_store, headless_asset_filter_spec,
-    load_or_compile_filter_async, update_community_filter_lists,
+    build_shield_bundle_cached, build_shield_bundle_full, create_filter_store,
+    headless_asset_filter_spec, load_or_compile_filter_async, load_or_compile_filter_async_lazy,
+    update_community_filter_lists,
 };
 use crate::devtools::{
     ZENKO_DEVTOOLS_SNAPSHOT_JS, build_element_at_point_path_js, build_element_picker_promise_js,
@@ -50,7 +51,8 @@ use crate::ffi::{
     G_SOURCE_REMOVE, GBoolean, GDK_BUTTON_PRESS, GDK_BUTTON1_MASK, GDK_BUTTON2_MASK,
     GDK_BUTTON3_MASK, GDK_CONTROL_MASK, GDK_MOD1_MASK, GDK_SHIFT_MASK, GError,
     GTK_ORIENTATION_HORIZONTAL, GTK_ORIENTATION_VERTICAL, GTK_WINDOW_TOPLEVEL, GdkEventButton,
-    GdkEventKey, GdkRGBA, GtkAllocation, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER,
+    GdkEventKey, GdkRGBA, GtkAllocation, WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
+    WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER,
     WEBKIT_CACHE_MODEL_WEB_BROWSER, WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT,
     WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY,
     WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE, WEBKIT_FIND_OPTIONS_WRAP_AROUND,
@@ -95,8 +97,8 @@ use std::time::Instant;
 use zenko_browser_core::{
     AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY,
     BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserThemeColors, BrowserVault, CustomBang,
-    DownloadRisk, NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings,
-    VaultCredentialPolicy, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID,
+    DownloadRisk, EffectiveMemoryBudget, NavigationPrivacyOptions, SavedLoginMeta,
+    StandaloneBrowserSettings, VaultCredentialPolicy, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID,
     ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
     ZBROWSER_BOOKMARKS_FILENAME,
     ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
@@ -122,14 +124,16 @@ use zenko_browser_core::{
     ZBROWSER_WEBKIT_RAM_LIMIT_MB, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
     ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV,
     ZBROWSER_WEBKIT_SANDBOX_ENV, ZoomMemoryStore,
-    canonical_origin, classify_download_filename, create_bookmark_category, current_utc_rfc3339,
+    canonical_origin, classify_download_filename, compute_effective_memory_budget,
+    create_bookmark_category, current_utc_rfc3339,
     delete_bookmark_category, delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut,
     detect_idn_spoof, extract_url_host, find_container_preset, find_memory_saver_preset,
     generate_default_strong_password, generate_session_farble_seed, is_credential_origin_match,
     is_domain_in_list, is_local_or_private_host, load_bookmark_categories, load_bookmarks_store,
     load_custom_bangs, load_pinned_shortcuts, load_vault_credential_policy, load_zoom_memory,
     parse_hex_rgb, record_history_visit_with_timestamp, remove_vault_credential_policy,
-    rename_bookmark_category, sanitize_credential_meta_url, sanitize_navigation_url,
+    rename_bookmark_category, sample_system_health, sanitize_credential_meta_url,
+    sanitize_navigation_url,
     save_custom_adblock_rules, save_standalone_browser_settings, save_vault_credential_policy,
     save_zoom_memory, step_zoom_level, strip_tracking_params, update_bookmark_item,
     upsert_bookmark_item, upsert_custom_bang, upsert_pinned_shortcut, write_owner_only_atomic,
@@ -397,7 +401,8 @@ struct EngineState {
     bfcache_enabled: bool,
     hover_preconnect: bool,
     prefetched_dns_hosts: Vec<String>,
-    preconnect_adblock: AdblockEngine,
+    preconnect_adblock: Option<AdblockEngine>,
+    startup_ui_synced: bool,
     debug_logging: bool,
     window: *mut c_void,
     window_destroy_hid: c_ulong,
@@ -498,6 +503,12 @@ unsafe fn harden_webkit_context(
             && let Some(set_tls) = api.webkit_web_context_set_tls_errors_policy
         {
             set_tls(ctx, WEBKIT_TLS_ERRORS_POLICY_FAIL);
+        }
+        if !ctx.is_null()
+            && let Some(set_spell) = api.webkit_web_context_set_spell_checking_enabled
+        {
+            // Avoid loading Enchant/Hunspell dictionaries into every WebKitWebProcess.
+            set_spell(ctx, 0);
         }
         if !ctx.is_null()
             && probe_bwrap_sandbox_available()
@@ -628,9 +639,42 @@ extern "C" fn on_idle_tab_hibernate_tick(_user_data: *mut c_void) -> GBoolean {
         let Some(state) = borrow.as_mut() else {
             return G_SOURCE_REMOVE;
         };
-        let _ = state.hibernate_idle_background_tabs();
-        let _ = state.reap_idle_aux_views(false);
+        let health = sample_system_health();
+        let preset = find_memory_saver_preset(&state.memory_saver_mode);
+        let base_aux_grace = aux_view_reap_grace_secs(&state.memory_saver_mode);
+        let budget = compute_effective_memory_budget(
+            preset.idle_hibernate_secs,
+            preset.idle_min_tabs,
+            base_aux_grace,
+            health.pressure,
+            health.power,
+        );
+        let slept = state.hibernate_idle_background_tabs_with_budget(&budget);
+        let reaped =
+            state.reap_idle_aux_views_with_grace(budget.aux_reap_grace_secs, budget.force_reap_aux);
+        if budget.force_trim && slept == 0 && reaped == 0 {
+            state.clear_web_caches();
+        }
         G_SOURCE_CONTINUE
+    })
+}
+
+/// Deferred one-shot post-first-paint startup hook so cold boot presents the window and opens
+/// the IPC socket before indexing URL autocomplete and building the collapsed bookmarks tree.
+extern "C" fn on_post_paint_startup_idle(_user_data: *mut c_void) -> GBoolean {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return G_SOURCE_REMOVE;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return G_SOURCE_REMOVE;
+        };
+        if state.gui && !state.startup_ui_synced {
+            state.startup_ui_synced = true;
+            state.refresh_autocomplete();
+            state.sync_sidebar_bookmarks_tree_ui();
+        }
+        G_SOURCE_REMOVE
     })
 }
 
@@ -3182,6 +3226,9 @@ fn apply_webkit_settings(
         if let Some(set_gl) = api.webkit_settings_set_enable_webgl {
             set_gl(settings, i32::from(gpu_accel));
         }
+        if let Some(set_2d) = api.webkit_settings_set_enable_2d_canvas_acceleration {
+            set_2d(settings, i32::from(gpu_accel));
+        }
         if let Some(set_media) = api.webkit_settings_set_enable_media {
             set_media(settings, 1);
         }
@@ -4286,8 +4333,13 @@ extern "C" fn on_preconnect_script_message(
         let cur_host = state.active_site_host();
         if state.block_trackers {
             let probe_url = format!("https://{host}/");
-            if state
-                .preconnect_adblock
+            let engine = state.preconnect_adblock.get_or_insert_with(|| {
+                AdblockEngine::from_ruleset(
+                    &AdblockRuleSet::with_builtins(state.adblock_level),
+                    &state.adblock_allowlist,
+                )
+            });
+            if engine
                 .check_network_request(&probe_url, &cur_host, "document")
                 .is_blocked()
             {
@@ -5563,7 +5615,8 @@ impl EngineState {
                 }
             }
         }
-        let bundle = build_shield_bundle_full(
+        let bundle = build_shield_bundle_cached(
+            &self.profile_dir,
             &self.data_dir,
             self.adblock_level,
             self.youtube_ad_shield,
@@ -5572,6 +5625,7 @@ impl EngineState {
             self.farble_seed,
             &self.adblock_allowlist,
         );
+        self.preconnect_adblock = None;
         self.compiled_filter_id = bundle.filter_id.clone();
         self.shield_script_js = bundle.shield_script_js;
         self.shield_stats = bundle.stats;
@@ -5599,11 +5653,29 @@ impl EngineState {
             }
         }
         if self.block_trackers && !self.filter_store.is_null() {
-            load_or_compile_filter_async(
+            let fb_data_dir = self.data_dir.clone();
+            let fb_level = self.adblock_level;
+            let fb_yt = self.youtube_ad_shield;
+            let fb_cb = self.cookie_banner_block;
+            let fb_allow = self.adblock_allowlist.clone();
+            load_or_compile_filter_async_lazy(
                 &self.api,
                 self.filter_store,
                 bundle.filter_id,
                 bundle.rules_json,
+                Some(Box::new(move || {
+                    build_shield_bundle_full(
+                        &fb_data_dir,
+                        fb_level,
+                        fb_yt,
+                        fb_cb,
+                        false,
+                        0,
+                        &fb_allow,
+                    )
+                    .rules_json
+                    .unwrap_or_else(|| "[]".to_string())
+                })),
                 on_tracker_filter_ready,
             );
         }
@@ -7118,18 +7190,13 @@ impl EngineState {
             let p_ctx = WebKitApi::cstring("web-context");
             let p_ucm_key = WebKitApi::cstring("user-content-manager");
             let p_set = WebKitApi::cstring("settings");
-            let p_settings = (self.api.webkit_settings_new)();
-            let use_settings = if !p_settings.is_null() {
-                (self.api.webkit_settings_set_auto_load_images)(p_settings, 1);
-                if let Some(set_hw) = self.api.webkit_settings_set_hardware_acceleration_policy {
-                    set_hw(p_settings, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
-                }
-                if let Some(set_pc) = self.api.webkit_settings_set_enable_page_cache {
-                    set_pc(p_settings, 0);
-                }
-                p_settings
-            } else {
-                self.settings
+            let p_settings = create_internal_ui_webview_settings(
+                &self.api,
+                WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
+            );
+            let use_settings = match p_settings.is_null() {
+                true => self.settings,
+                false => p_settings,
             };
             let vtype = (self.api.webkit_web_view_get_type)();
             let p_view = (self.api.g_object_new)(
@@ -7658,20 +7725,26 @@ impl EngineState {
         self.sync_sidebar_tabs_ui();
     }
 
-    /// Automatically hibernates idle background tabs according to the active `MemorySaverPreset`
-    /// (`balanced` = 10m / >2 tabs, `maximum` = 3m / >1 tab, `off` = disabled), skipping active
-    /// tabs, audio-playing tabs, and internal `zenko://` pages while preserving session state.
-    fn hibernate_idle_background_tabs(&mut self) -> usize {
-        let preset = find_memory_saver_preset(&self.memory_saver_mode);
-        if preset.idle_hibernate_secs == 0 || self.tabs.len() <= preset.idle_min_tabs {
+    /// Automatically hibernates idle background tabs according to the active `EffectiveMemoryBudget`
+    /// (combining `MemorySaverPreset`, Linux kernel PSI + `MemAvailable`, and AC/battery state),
+    /// evicting least-recently-used non-audio HTTP(S) tabs first while preserving session state.
+    fn hibernate_idle_background_tabs_with_budget(
+        &mut self,
+        budget: &EffectiveMemoryBudget,
+    ) -> usize {
+        if budget.idle_hibernate_secs == 0
+            || budget.max_sleep_per_tick == 0
+            || self.tabs.len() <= budget.idle_min_tabs
+        {
             return 0;
         }
-        let mut to_sleep: Vec<usize> = Vec::new();
+        let mut candidates: Vec<(usize, u64)> = Vec::new();
         for (idx, tab) in self.tabs.iter().enumerate() {
             if idx == self.active_idx || tab.sleeping_url.is_some() || tab.view.is_null() {
                 continue;
             }
-            if tab.last_active_at.elapsed().as_secs() < preset.idle_hibernate_secs {
+            let idle_secs = tab.last_active_at.elapsed().as_secs();
+            if idle_secs < budget.idle_hibernate_secs {
                 continue;
             }
             let playing_audio = self
@@ -7684,11 +7757,13 @@ impl EngineState {
             }
             let (url, _) = self.tab_url_and_title(tab.view);
             if url.starts_with("http://") || url.starts_with("https://") {
-                to_sleep.push(idx);
+                candidates.push((idx, idle_secs));
             }
         }
+        // Evict least-recently-used (longest idle) background tabs first.
+        candidates.sort_by(|a, b| b.1.cmp(&a.1));
         let mut count = 0usize;
-        for idx in to_sleep {
+        for (idx, _) in candidates.into_iter().take(budget.max_sleep_per_tick) {
             if self.sleep_tab_at_index(idx) {
                 count += 1;
             }
@@ -7707,6 +7782,10 @@ impl EngineState {
     /// elapsed — or immediately when `force == true` (explicit `trim_memory`).
     fn reap_idle_aux_views(&mut self, force: bool) -> usize {
         let grace_secs = aux_view_reap_grace_secs(&self.memory_saver_mode);
+        self.reap_idle_aux_views_with_grace(grace_secs, force)
+    }
+
+    fn reap_idle_aux_views_with_grace(&mut self, grace_secs: u64, force: bool) -> usize {
         let mut reaped = 0usize;
 
         let reap_devtools = should_reap_idle_aux_view(
@@ -7750,7 +7829,7 @@ impl EngineState {
             self.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
             self.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
         );
-        let health = vault.health_check();
+        let health_vault = vault.health_check();
         let meta_path = self.data_dir.join(ZBROWSER_SAVED_LOGINS_FILENAME);
         let metas: Vec<SavedLoginMeta> = std::fs::read_to_string(&meta_path)
             .ok()
@@ -7771,10 +7850,15 @@ impl EngineState {
             .count();
         let live_webviews_count = self.tabs.iter().filter(|t| !t.view.is_null()).count();
         let preset = find_memory_saver_preset(&self.memory_saver_mode);
+        let health = sample_system_health();
         let hw_accel_policy = match (self.gui && !self.disable_gpu, self.webgl) {
             (true, _) => "always",
             (false, true) => "on_demand",
             (false, false) => "never",
+        };
+        let autoplay_policy = match self.gui {
+            true => "allow_without_sound",
+            false => "user_gesture",
         };
         json!({
             "sandbox_enabled": self.webkit_sandbox_active,
@@ -7791,7 +7875,7 @@ impl EngineState {
             "ipc_peercred_enforced": true,
             "prompt_injection_shield": true,
             "origin_bound_vault": true,
-            "vault_health": health,
+            "vault_health": health_vault,
             "saved_logins_count": metas.len(),
             "agent_allowed_logins_count": agent_allowed_count,
             "idle_hibernation_enabled": preset.idle_hibernate_secs > 0,
@@ -7799,6 +7883,13 @@ impl EngineState {
             "live_webviews_count": live_webviews_count,
             "memory_saver_mode": preset.id,
             "memory_saver_kill_threshold": preset.kill_threshold,
+            "web_process_memory_pressure": self.api.webkit_web_context_get_type.is_some(),
+            "autoplay_policy": autoplay_policy,
+            "canvas_2d_accel": (self.gui && !self.disable_gpu) || self.webgl,
+            "system_memory_pressure": health.pressure.as_str(),
+            "mem_available_mb": health.mem.map(|m| m.available_mb()),
+            "psi_some_avg10": health.psi.map(|p| (p.some_avg10 * 100.0).round() / 100.0),
+            "power_source": health.power.as_str(),
             "lazy_session_restore": self.lazy_session_restore,
             "bfcache_enabled": self.gui && self.bfcache_enabled && preset.enable_bfcache,
             "hover_preconnect": self.hover_preconnect,
@@ -7885,7 +7976,12 @@ impl EngineState {
                     let _ = g_ref(cm);
                 }
             }
-            let ctx = (self.api.webkit_web_context_new_with_website_data_manager)(wdm);
+            let ctx = create_web_context_with_memory_diet(
+                &self.api,
+                wdm,
+                self.gui,
+                &self.memory_saver_mode,
+            );
             if ctx.is_null() {
                 if !cm.is_null() {
                     (self.api.g_object_unref)(cm);
@@ -7974,7 +8070,12 @@ impl EngineState {
                     set_pol(cm, WEBKIT_COOKIE_POLICY_ACCEPT_NO_THIRD_PARTY);
                 }
             }
-            let ectx = (self.api.webkit_web_context_new_with_website_data_manager)(dm);
+            let ectx = create_web_context_with_memory_diet(
+                &self.api,
+                dm,
+                self.gui,
+                &self.memory_saver_mode,
+            );
             if !ectx.is_null() {
                 let _ = harden_webkit_context(&self.api, dm, ectx, &self.downloads_dir);
             }
@@ -8308,6 +8409,15 @@ impl EngineState {
             let p_ctx = WebKitApi::cstring("web-context");
             let p_ucm = WebKitApi::cstring("user-content-manager");
             let p_set = WebKitApi::cstring("settings");
+            let dt_hw = match self.gui && !self.disable_gpu {
+                true => WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS,
+                false => WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
+            };
+            let dt_settings = create_internal_ui_webview_settings(&self.api, dt_hw);
+            let use_settings = match dt_settings.is_null() {
+                true => self.settings,
+                false => dt_settings,
+            };
             let vtype = (self.api.webkit_web_view_get_type)();
             let dt_view = (self.api.g_object_new)(
                 vtype,
@@ -8316,9 +8426,12 @@ impl EngineState {
                 p_ucm.as_ptr(),
                 dt_ucm,
                 p_set.as_ptr(),
-                self.settings,
+                use_settings,
                 ptr::null::<c_void>(),
             );
+            if !dt_settings.is_null() {
+                (self.api.g_object_unref)(dt_settings);
+            }
             if dt_view.is_null() {
                 (self.api.g_object_unref)(dt_ucm);
                 return false;
@@ -9236,16 +9349,48 @@ impl EngineState {
         let p_set = WebKitApi::cstring("settings");
         let view = unsafe {
             let vtype = (self.api.webkit_web_view_get_type)();
-            (self.api.g_object_new)(
-                vtype,
-                p_ctx.as_ptr(),
-                ctx_for_view,
-                p_ucm.as_ptr(),
-                ucm_for_view,
-                p_set.as_ptr(),
-                self.settings,
-                ptr::null::<c_void>(),
-            )
+            let policies = if self.gui
+                && let Some(new_pol) = self.api.webkit_website_policies_new_with_policies
+            {
+                let k_auto = WebKitApi::cstring("autoplay");
+                new_pol(
+                    k_auto.as_ptr(),
+                    WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND,
+                    ptr::null::<c_void>(),
+                )
+            } else {
+                ptr::null_mut()
+            };
+            let created = if !policies.is_null() {
+                let p_pol = WebKitApi::cstring("website-policies");
+                (self.api.g_object_new)(
+                    vtype,
+                    p_ctx.as_ptr(),
+                    ctx_for_view,
+                    p_ucm.as_ptr(),
+                    ucm_for_view,
+                    p_set.as_ptr(),
+                    self.settings,
+                    p_pol.as_ptr(),
+                    policies,
+                    ptr::null::<c_void>(),
+                )
+            } else {
+                (self.api.g_object_new)(
+                    vtype,
+                    p_ctx.as_ptr(),
+                    ctx_for_view,
+                    p_ucm.as_ptr(),
+                    ucm_for_view,
+                    p_set.as_ptr(),
+                    self.settings,
+                    ptr::null::<c_void>(),
+                )
+            };
+            if !policies.is_null() {
+                (self.api.g_object_unref)(policies);
+            }
+            created
         };
         if let Some(set_req) = self.api.gtk_widget_set_size_request {
             unsafe {
@@ -9443,7 +9588,12 @@ impl EngineState {
                             let _ = g_ref(ecm);
                         }
                     }
-                    let ectx = (self.api.webkit_web_context_new_with_website_data_manager)(dm);
+                    let ectx = create_web_context_with_memory_diet(
+                        &self.api,
+                        dm,
+                        self.gui,
+                        &self.memory_saver_mode,
+                    );
                     if !ectx.is_null() {
                         let _ = harden_webkit_context(&self.api, dm, ectx, &self.downloads_dir);
                         let _ = register_zenko_uri_scheme(&self.api, ectx);
@@ -11303,56 +11453,166 @@ extern "C" fn on_window_destroy(_widget: *mut c_void, user_data: *mut c_void) {
     unsafe { quit_fn() };
 }
 
-fn apply_webkit_memory_pressure_diet(api: &WebKitApi, gui: bool, memory_saver_mode: &str) {
-    if let (Some(new_fn), Some(set_limit), Some(set_mgr), Some(free_fn)) = (
+/// Builds a stripped, low-RAM `WebKitSettings` instance for trusted internal drawer WebViews
+/// (`devtools_view`, `palette_view`) disabling WebGL, Media/MSE/WebAudio, WebRTC, and BFCache.
+unsafe fn create_internal_ui_webview_settings(api: &WebKitApi, hw_policy: c_int) -> *mut c_void {
+    unsafe {
+        let s = (api.webkit_settings_new)();
+        if s.is_null() {
+            return ptr::null_mut();
+        }
+        (api.webkit_settings_set_auto_load_images)(s, 1);
+        if let Some(f) = api.webkit_settings_set_hardware_acceleration_policy {
+            f(s, hw_policy);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_page_cache {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_webgl {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_2d_canvas_acceleration {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_media {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_mediasource {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_media_capabilities {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_media_stream {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_webaudio {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_encrypted_media {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_webrtc {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_dns_prefetching {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_enable_hyperlink_auditing {
+            f(s, 0);
+        }
+        if let Some(f) = api.webkit_settings_set_javascript_can_open_windows_automatically {
+            f(s, 0);
+        }
+        s
+    }
+}
+
+/// Constructs a `WebKitMemoryPressureSettings` handle tuned to the active `MemorySaverPreset`
+/// (GUI) or headless RAM diet. Caller owns the returned boxed pointer and must free it.
+unsafe fn build_webkit_memory_pressure_settings(
+    api: &WebKitApi,
+    gui: bool,
+    memory_saver_mode: &str,
+) -> *mut c_void {
+    let (Some(new_fn), Some(set_limit)) = (
         api.webkit_memory_pressure_settings_new,
         api.webkit_memory_pressure_settings_set_memory_limit,
+    ) else {
+        return ptr::null_mut();
+    };
+    unsafe {
+        let mps = new_fn();
+        if mps.is_null() {
+            return ptr::null_mut();
+        }
+        let (limit_mb, conservative, strict, kill, poll_secs) = match gui {
+            true => {
+                let preset = find_memory_saver_preset(memory_saver_mode);
+                (
+                    preset.webkit_ram_limit_mb,
+                    preset.conservative_threshold,
+                    preset.strict_threshold,
+                    preset.kill_threshold,
+                    preset.poll_secs,
+                )
+            }
+            false => (
+                ZBROWSER_WEBKIT_RAM_LIMIT_MB,
+                ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
+                ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
+                0.0,
+                ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
+            ),
+        };
+        set_limit(mps, limit_mb);
+        // WebKit asserts `conservative < strict` and `kill == 0.0 || kill > strict`,
+        // so configure strict -> conservative -> kill in order.
+        if let Some(set_strict) = api.webkit_memory_pressure_settings_set_strict_threshold {
+            set_strict(mps, strict);
+        }
+        if let Some(set_cons) = api.webkit_memory_pressure_settings_set_conservative_threshold {
+            set_cons(mps, conservative);
+        }
+        if let Some(set_kill) = api.webkit_memory_pressure_settings_set_kill_threshold {
+            set_kill(mps, kill);
+        }
+        if let Some(set_poll) = api.webkit_memory_pressure_settings_set_poll_interval {
+            set_poll(mps, poll_secs);
+        }
+        mps
+    }
+}
+
+fn apply_webkit_memory_pressure_diet(api: &WebKitApi, gui: bool, memory_saver_mode: &str) {
+    if let (Some(set_mgr), Some(free_fn)) = (
         api.webkit_website_data_manager_set_memory_pressure_settings,
         api.webkit_memory_pressure_settings_free,
     ) {
         unsafe {
-            let mps = new_fn();
+            let mps = build_webkit_memory_pressure_settings(api, gui, memory_saver_mode);
             if !mps.is_null() {
-                let (limit_mb, conservative, strict, kill, poll_secs) = match gui {
-                    true => {
-                        let preset = find_memory_saver_preset(memory_saver_mode);
-                        (
-                            preset.webkit_ram_limit_mb,
-                            preset.conservative_threshold,
-                            preset.strict_threshold,
-                            preset.kill_threshold,
-                            preset.poll_secs,
-                        )
-                    }
-                    false => (
-                        ZBROWSER_WEBKIT_RAM_LIMIT_MB,
-                        ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
-                        ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS,
-                        0.0,
-                        ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
-                    ),
-                };
-                set_limit(mps, limit_mb);
-                // WebKit asserts `conservative < strict` and `kill == 0.0 || kill > strict`,
-                // so configure strict -> conservative -> kill in order.
-                if let Some(set_strict) = api.webkit_memory_pressure_settings_set_strict_threshold {
-                    set_strict(mps, strict);
-                }
-                if let Some(set_cons) =
-                    api.webkit_memory_pressure_settings_set_conservative_threshold
-                {
-                    set_cons(mps, conservative);
-                }
-                if let Some(set_kill) = api.webkit_memory_pressure_settings_set_kill_threshold {
-                    set_kill(mps, kill);
-                }
-                if let Some(set_poll) = api.webkit_memory_pressure_settings_set_poll_interval {
-                    set_poll(mps, poll_secs);
-                }
                 set_mgr(mps);
                 free_fn(mps);
             }
         }
+    }
+}
+
+/// Creates a `WebKitWebContext` bound to `wdm` AND attaches `"memory-pressure-settings"` so
+/// every spawned `WebKitWebProcess` enforces the active `MemorySaverPreset` RAM ceiling,
+/// conservative/strict cache eviction, JSC GC pressure handler, and runaway-tab kill guard.
+unsafe fn create_web_context_with_memory_diet(
+    api: &WebKitApi,
+    wdm: *mut c_void,
+    gui: bool,
+    memory_saver_mode: &str,
+) -> *mut c_void {
+    unsafe {
+        let mps = build_webkit_memory_pressure_settings(api, gui, memory_saver_mode);
+        let ctx = if !mps.is_null()
+            && let Some(get_type) = api.webkit_web_context_get_type
+        {
+            let k_wdm = WebKitApi::cstring("website-data-manager");
+            let k_mps = WebKitApi::cstring("memory-pressure-settings");
+            let ctx_type = get_type();
+            (api.g_object_new)(
+                ctx_type,
+                k_wdm.as_ptr(),
+                wdm,
+                k_mps.as_ptr(),
+                mps,
+                ptr::null::<c_void>(),
+            )
+        } else {
+            (api.webkit_web_context_new_with_website_data_manager)(wdm)
+        };
+        if !mps.is_null()
+            && let Some(free_fn) = api.webkit_memory_pressure_settings_free
+        {
+            free_fn(mps);
+        }
+        ctx
     }
 }
 
@@ -11614,7 +11874,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
                 let _ = g_ref(cm);
             }
         }
-        let web_context = (api.webkit_web_context_new_with_website_data_manager)(wdm);
+        let web_context =
+            create_web_context_with_memory_diet(&api, wdm, cfg.gui, &cfg.memory_saver_mode);
         let webkit_sandbox_active = harden_webkit_context(&api, wdm, web_context, &cfg.downloads_dir);
         let native_zenko_scheme = register_zenko_uri_scheme(&api, web_context);
         // Use full `WEB_BROWSER` cache model in GUI mode so MSE/media subresources stay stable
@@ -11644,7 +11905,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
 
         let initial_adblock_level = AdblockLevel::parse(&cfg.adblock_level);
         let farble_seed = generate_session_farble_seed();
-        let initial_shield = build_shield_bundle_full(
+        let initial_shield = build_shield_bundle_cached(
+            &cfg.profile_dir,
             &cfg.data_dir,
             initial_adblock_level,
             cfg.youtube_ad_shield,
@@ -11846,10 +12108,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         bfcache_enabled: cfg.bfcache_enabled,
         hover_preconnect: cfg.hover_preconnect,
         prefetched_dns_hosts: Vec::new(),
-        preconnect_adblock: AdblockEngine::from_ruleset(
-            &AdblockRuleSet::with_builtins(initial_adblock_level),
-            &cfg.adblock_allowlist,
-        ),
+        preconnect_adblock: None,
+        startup_ui_synced: false,
         debug_logging: cfg.debug_logging,
         window,
         window_destroy_hid,
@@ -11938,8 +12198,6 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         }
     }
     if state.gui {
-        state.refresh_autocomplete();
-        state.sync_sidebar_bookmarks_tree_ui();
         state.sync_sidebar_tabs_ui();
         state.sync_shield_badge_ui();
         state.sync_tab_bar_visibility();
@@ -11956,6 +12214,11 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
     let load_trackers = state.block_trackers;
     let start_tracker_id = initial_shield.filter_id;
     let start_tracker_rules = initial_shield.rules_json;
+    let start_fb_data_dir = state.data_dir.clone();
+    let start_fb_level = state.adblock_level;
+    let start_fb_yt = state.youtube_ad_shield;
+    let start_fb_cb = state.cookie_banner_block;
+    let start_fb_allow = state.adblock_allowlist.clone();
     state.idle_hibernate_timer = unsafe {
         (api.g_timeout_add_full)(
             G_PRIORITY_DEFAULT,
@@ -11972,23 +12235,10 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             st.schedule_stage_sync();
         }
     });
-    if !start_filter_store.is_null() {
-        if load_trackers {
-            load_or_compile_filter_async(
-                &api,
-                start_filter_store,
-                start_tracker_id,
-                start_tracker_rules,
-                on_tracker_filter_ready,
-            );
+    if cfg.gui {
+        unsafe {
+            (api.g_idle_add)(on_post_paint_startup_idle, ptr::null_mut());
         }
-        load_or_compile_filter_async(
-            &api,
-            start_filter_store,
-            headless_filter_id,
-            headless_filter_rules,
-            on_headless_asset_filter_ready,
-        );
     }
 
     let idle_fn = api.g_idle_add;
@@ -12017,6 +12267,38 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         ) {
             eprintln!("zenko-browser IPC socket warning: {err}");
         }
+    }
+
+    if !start_filter_store.is_null() {
+        if load_trackers {
+            load_or_compile_filter_async_lazy(
+                &api,
+                start_filter_store,
+                start_tracker_id,
+                start_tracker_rules,
+                Some(Box::new(move || {
+                    build_shield_bundle_full(
+                        &start_fb_data_dir,
+                        start_fb_level,
+                        start_fb_yt,
+                        start_fb_cb,
+                        false,
+                        0,
+                        &start_fb_allow,
+                    )
+                    .rules_json
+                    .unwrap_or_else(|| "[]".to_string())
+                })),
+                on_tracker_filter_ready,
+            );
+        }
+        load_or_compile_filter_async(
+            &api,
+            start_filter_store,
+            headless_filter_id,
+            headless_filter_rules,
+            on_headless_asset_filter_ready,
+        );
     }
 
     if !cfg.standalone {

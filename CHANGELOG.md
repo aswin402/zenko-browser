@@ -2,6 +2,19 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.20] - 2026-12-23
+
+### Added & Improved
+- **Real `WebKitWebProcess` Memory Pressure Enforcement, Spell-Check Diet & Stripped Drawer Settings ([ffi.rs](crates/zenko-webkit/src/ffi.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):**
+  - Passed `"memory-pressure-settings"` directly into `WebKitWebContext` construction (`create_web_context_with_memory_diet`) across main, workspace container, Glance, and ephemeral contexts so every `WebKitWebProcess` enforces the active `MemorySaverPreset` RAM ceiling, cache eviction, JSC GC pressure handler, and runaway-tab kill guard (previously applied only to `WebKitNetworkProcess`).
+  - Disabled per-process Enchant/Hunspell spell-checking (`webkit_web_context_set_spell_checking_enabled(0)`) and gave `devtools_view` and `palette_view` dedicated stripped `WebKitSettings` (disabling WebGL, Media/MSE/WebAudio, WebRTC, and BFCache), cutting 5-tab RAM from `401.44 MB` down to `353.19 MB PSS` (`−48.25 MB PSS` / `−66.34 MB USS`), per-tab cost to `46.1 MB PSS` (`25.4 MB USS`), and post-hibernation RAM to `167.52 MB PSS` (`108.39 MB USS`).
+- **Linux Kernel PSI + `MemAvailable` Adaptive Hibernation & Auto Battery Power Saver ([system_health.rs](crates/zenko-browser-core/src/system_health.rs), [constants.rs](crates/zenko-browser-core/src/constants.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):**
+  - Added zero-regex Linux `/proc/pressure/memory`, `/proc/meminfo`, and `/sys/class/power_supply/*` parsers plus `compute_effective_memory_budget()` (`MemAvailable <= 25%` PSI guard against transient cache-reclaim false positives) driving LRU background tab hibernation on the existing 30 s tick (automatically scaling sleep grace on battery and proactively reclaiming oldest background tabs under elevated/critical OS memory pressure) and surfaced live telemetry in `security_status`.
+- **Native `WebKitWebsitePolicies` Autoplay Control, Skia 2D Canvas Acceleration & Hidden Media Diet ([engine.rs](crates/zenko-webkit/src/engine.rs), [human_core.js](crates/zenko-webkit/src/human_core.js)):**
+  - Attached native C++ `WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND` website policies to GUI WebViews (blocking unmuted background video pipelines while keeping muted video & user-initiated playback intact), enabled `webkit_settings_set_enable_2d_canvas_acceleration(1)` for WebKitGTK `2.52.6` Skia batched GPU 2D canvas, and added a 60 s hidden-tab paused/muted `<video>` buffer release (`preload = 'none'`) in `human_core.js`.
+- **~30% Faster Warm Cold Boot via Stamp-Validated Shield Cache & Deferred Post-Paint Init ([content_filter.rs](crates/zenko-webkit/src/content_filter.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):**
+  - Persisted `<profile_dir>/webkit_filters/shield_manifest.json` (`0600` atomic write) fingerprinted over package version, settings, allowlist, and list file `(size, mtime)` so unchanged launches skip blocklist parsing and 35,000-rule JSON serialization (`load_or_compile_filter_async_lazy`), made `preconnect_adblock` lazy, and moved URL autocomplete indexing + collapsed bookmarks sync to a one-shot post-paint `g_idle_add` — cutting warm cold boot to IPC from `575–607 ms` down to `404.8–448.1 ms`.
+
 ## [0.1.19] - 2026-12-23
 
 ### Added & Improved

@@ -292,9 +292,10 @@
     }
   } catch (_) {}
 
-  // Hidden-tab muted autoplay video pause/resume
+  // Hidden-tab muted autoplay video pause/resume + 60s offscreen media buffer trim
   try {
     const pausedBg = new WeakSet();
+    let hiddenTrimTimer = 0;
     document.addEventListener('visibilitychange', () => {
       if (window.__zbrowser && window.__zbrowser.info && window.__zbrowser.info().visibility_always_visible) return;
       const vids = document.querySelectorAll('video');
@@ -306,7 +307,18 @@
             pausedBg.add(v);
           }
         }
+        if (!hiddenTrimTimer) {
+          hiddenTrimTimer = setTimeout(() => {
+            hiddenTrimTimer = 0;
+            if (!document.hidden) return;
+            trimMediaAndCaches();
+          }, 60000);
+        }
       } else {
+        if (hiddenTrimTimer) {
+          clearTimeout(hiddenTrimTimer);
+          hiddenTrimTimer = 0;
+        }
         for (let i = 0; i < vids.length; i++) {
           const v = vids[i];
           if (v && pausedBg.has(v)) {
