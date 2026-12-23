@@ -356,11 +356,27 @@ pub const ZBROWSER_ADBLOCK_LEVELS: &[BrowserMenuPositionDescriptor] = &[
     BrowserMenuPositionDescriptor { id: "aggressive", label: "Aggressive (Strict Trackers)" },
 ];
 
-/// Declarative 60/30/10 theme preset descriptor shared between `zenko://settings` and GTK chrome.
+/// Declarative global color mode choices (`light` | `dark` | `system`).
+pub const ZBROWSER_COLOR_MODES: &[BrowserMenuPositionDescriptor] = &[
+    BrowserMenuPositionDescriptor { id: "light", label: "Light" },
+    BrowserMenuPositionDescriptor { id: "dark", label: "Dark" },
+    BrowserMenuPositionDescriptor { id: "system", label: "System" },
+];
+
+/// Declarative navigation shell layout options (`left_sidebar` | `top_bar`).
+pub const ZBROWSER_SHELL_LAYOUTS: &[BrowserMenuPositionDescriptor] = &[
+    BrowserMenuPositionDescriptor { id: "left_sidebar", label: "Left Sidebar" },
+    BrowserMenuPositionDescriptor { id: "top_bar", label: "Top Bar" },
+];
+
+/// Declarative unified 60/30/10 theme palette family containing BOTH curated Dark and Light
+/// variants so switching global Color Mode (`light` / `dark` / `system`) automatically resolves
+/// the matching surface & ink tokens without duplicate dark/light preset entries.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub struct BrowserThemePreset {
     pub id: &'static str,
     pub label: &'static str,
+    /// Legacy default mode token (`"dark"`), kept for backward compatibility.
     pub mode: &'static str,
     pub bg: &'static str,
     pub surface: &'static str,
@@ -368,7 +384,17 @@ pub struct BrowserThemePreset {
     pub text: &'static str,
     pub muted: &'static str,
     pub accent: &'static str,
+    pub light_bg: &'static str,
+    pub light_surface: &'static str,
+    pub light_border: &'static str,
+    pub light_text: &'static str,
+    pub light_muted: &'static str,
+    pub light_accent: &'static str,
 }
+
+pub const ZBROWSER_DEFAULT_THEME_PRESET: &str = "obsidian_vermilion";
+pub const ZBROWSER_DEFAULT_COLOR_MODE: &str = "dark";
+pub const ZBROWSER_DEFAULT_SHELL_LAYOUT: &str = "left_sidebar";
 
 pub const ZBROWSER_THEME_PRESETS: &[BrowserThemePreset] = &[
     BrowserThemePreset {
@@ -381,6 +407,12 @@ pub const ZBROWSER_THEME_PRESETS: &[BrowserThemePreset] = &[
         text: "#f5f5f6",
         muted: "#a1a1aa",
         accent: "#ea5829",
+        light_bg: "#f8f7f4",
+        light_surface: "#efede7",
+        light_border: "#dbd7cd",
+        light_text: "#141417",
+        light_muted: "#62626c",
+        light_accent: "#d94e20",
     },
     BrowserThemePreset {
         id: "midnight_cobalt",
@@ -392,6 +424,12 @@ pub const ZBROWSER_THEME_PRESETS: &[BrowserThemePreset] = &[
         text: "#f1f5f9",
         muted: "#94a3b8",
         accent: "#3b82f6",
+        light_bg: "#f5f7fb",
+        light_surface: "#e9eef7",
+        light_border: "#d2dce9",
+        light_text: "#0f172a",
+        light_muted: "#5b6980",
+        light_accent: "#2563eb",
     },
     BrowserThemePreset {
         id: "forest_slate",
@@ -403,6 +441,12 @@ pub const ZBROWSER_THEME_PRESETS: &[BrowserThemePreset] = &[
         text: "#eff7f2",
         muted: "#9ab0a3",
         accent: "#22c55e",
+        light_bg: "#f4f8f5",
+        light_surface: "#e7f0ea",
+        light_border: "#cfe0d5",
+        light_text: "#111c16",
+        light_muted: "#546b5d",
+        light_accent: "#16a34a",
     },
     BrowserThemePreset {
         id: "graphite_amber",
@@ -414,23 +458,176 @@ pub const ZBROWSER_THEME_PRESETS: &[BrowserThemePreset] = &[
         text: "#faf6f0",
         muted: "#a8a095",
         accent: "#f59e0b",
+        light_bg: "#faf8f3",
+        light_surface: "#f0ebe0",
+        light_border: "#ded6c5",
+        light_text: "#1c1917",
+        light_muted: "#6d655c",
+        light_accent: "#d97706",
     },
     BrowserThemePreset {
-        id: "warm_paper",
-        label: "Warm Paper Light",
-        mode: "light",
-        bg: "#f7f6f2",
-        surface: "#eeece6",
-        border: "#d9d5cb",
-        text: "#18181b",
-        muted: "#64646d",
-        accent: "#d94e20",
+        id: "atelier_rose",
+        label: "Atelier Rose",
+        mode: "dark",
+        bg: "#0d0a0c",
+        surface: "#181216",
+        border: "#2e2229",
+        text: "#faf4f7",
+        muted: "#ad9aa4",
+        accent: "#f43f5e",
+        light_bg: "#fbf6f7",
+        light_surface: "#f3e8eb",
+        light_border: "#e3cfd5",
+        light_text: "#1c1216",
+        light_muted: "#725b65",
+        light_accent: "#e11d48",
+    },
+    BrowserThemePreset {
+        id: "monochrome_ink",
+        label: "Monochrome Ink",
+        mode: "dark",
+        bg: "#09090b",
+        surface: "#151518",
+        border: "#27272c",
+        text: "#fafafa",
+        muted: "#9b9ba4",
+        accent: "#e4e4e7",
+        light_bg: "#fafafa",
+        light_surface: "#efefef",
+        light_border: "#d8d8de",
+        light_text: "#111114",
+        light_muted: "#63636e",
+        light_accent: "#18181b",
     },
 ];
 
 pub fn find_theme_preset(id: &str) -> Option<&'static BrowserThemePreset> {
     let needle = id.trim().to_ascii_lowercase();
+    if needle == "warm_paper" {
+        return ZBROWSER_THEME_PRESETS.first();
+    }
     ZBROWSER_THEME_PRESETS.iter().find(|p| p.id == needle)
+}
+
+/// Detects the host operating system's preferred color scheme (`true` = dark, `false` = light)
+/// cleanly across Linux (`GTK_THEME` / `gsettings`), macOS (`AppleInterfaceStyle`), and Windows
+/// (`AppsUseLightTheme`), falling back safely to `true` (dark) if unavailable.
+pub fn detect_system_prefers_dark() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleInterfaceStyle"])
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            return out.status.success() && text.trim().eq_ignore_ascii_case("dark");
+        }
+        true
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Ok(out) = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "/v",
+                "AppsUseLightTheme",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if text.contains("0x1") {
+                return false;
+            }
+            if text.contains("0x0") {
+                return true;
+            }
+        }
+        true
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        if let Ok(gtk_theme) = std::env::var("GTK_THEME") {
+            let lc = gtk_theme.trim().to_ascii_lowercase();
+            if lc.ends_with(":light") || lc.contains("-light") {
+                return false;
+            }
+            if lc.ends_with(":dark") || lc.contains("-dark") {
+                return true;
+            }
+        }
+        if let Ok(out) = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+            .output()
+            && out.status.success()
+        {
+            let text = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            if text.contains("prefer-light") {
+                return false;
+            }
+            if text.contains("prefer-dark") {
+                return true;
+            }
+            if text.contains("default") {
+                if let Ok(gt) = std::process::Command::new("gsettings")
+                    .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+                    .output()
+                    && gt.status.success()
+                {
+                    let t = String::from_utf8_lossy(&gt.stdout).to_ascii_lowercase();
+                    return t.contains("dark");
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Resolves whether the effective UI & website color scheme is dark (`true`) or light (`false`)
+/// given `color_mode` (`"dark"` | `"light"` | `"system"`).
+pub fn resolve_is_dark_mode(color_mode: &str) -> bool {
+    match color_mode.trim().to_ascii_lowercase().as_str() {
+        "light" => false,
+        "system" => detect_system_prefers_dark(),
+        _ => true,
+    }
+}
+
+/// Resolves a unified `BrowserThemePreset` into concrete 60/30/10 `BrowserThemeColors`
+/// for the active Dark or Light color mode while preserving `chrome_style` and `window_controls`.
+pub fn resolve_theme_for_mode(
+    preset: &BrowserThemePreset,
+    resolved_dark: bool,
+    chrome_style: &str,
+    window_controls: &str,
+) -> crate::BrowserThemeColors {
+    match resolved_dark {
+        true => crate::BrowserThemeColors {
+            bg: preset.bg.to_string(),
+            surface: preset.surface.to_string(),
+            border: preset.border.to_string(),
+            text: preset.text.to_string(),
+            muted: preset.muted.to_string(),
+            accent: preset.accent.to_string(),
+            mode: "dark".to_string(),
+            chrome_style: chrome_style.to_string(),
+            window_controls: window_controls.to_string(),
+        },
+        false => crate::BrowserThemeColors {
+            bg: preset.light_bg.to_string(),
+            surface: preset.light_surface.to_string(),
+            border: preset.light_border.to_string(),
+            text: preset.light_text.to_string(),
+            muted: preset.light_muted.to_string(),
+            accent: preset.light_accent.to_string(),
+            mode: "light".to_string(),
+            chrome_style: chrome_style.to_string(),
+            window_controls: window_controls.to_string(),
+        },
+    }
 }
 
 /// Declarative typography preset descriptor shared across GTK3 chrome and `zenko://` pages.
@@ -832,5 +1029,25 @@ mod tests {
         assert_eq!(find_memory_saver_preset("maximum").id, "maximum");
         assert_eq!(find_memory_saver_preset("off").id, "off");
         assert_eq!(find_memory_saver_preset("unknown").id, "balanced");
+    }
+
+    #[test]
+    fn unified_theme_presets_resolve_both_dark_and_light_modes() {
+        assert_eq!(ZBROWSER_THEME_PRESETS.len(), 6);
+        for p in ZBROWSER_THEME_PRESETS {
+            let dark = resolve_theme_for_mode(p, true, "minimal", "minimal");
+            let light = resolve_theme_for_mode(p, false, "minimal", "minimal");
+            assert_eq!(dark.mode, "dark");
+            assert_eq!(light.mode, "light");
+            assert_ne!(dark.bg, light.bg, "preset {} must differ between dark and light bg", p.id);
+            assert!(dark.bg.starts_with('#') && light.bg.starts_with('#'));
+            assert!(dark.accent.starts_with('#') && light.accent.starts_with('#'));
+        }
+        assert_eq!(
+            find_theme_preset("warm_paper").map(|p| p.id),
+            Some("obsidian_vermilion")
+        );
+        assert!(!resolve_is_dark_mode("light"));
+        assert!(resolve_is_dark_mode("dark"));
     }
 }

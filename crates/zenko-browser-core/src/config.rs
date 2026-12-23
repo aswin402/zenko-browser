@@ -188,6 +188,9 @@ pub struct HomePageConfig {
     /// Scrim dim intensity (`0..=90`%) over custom wallpaper to guarantee WCAG text legibility.
     #[serde(default = "default_home_wallpaper_dim")]
     pub wallpaper_dim: u8,
+    /// Optional blur radius (`0..=24` px) applied to custom wallpaper images.
+    #[serde(default)]
+    pub wallpaper_blur: u8,
 }
 
 impl Default for HomePageConfig {
@@ -205,6 +208,7 @@ impl Default for HomePageConfig {
             backdrop: default_home_backdrop(),
             wallpaper_url: String::new(),
             wallpaper_dim: default_home_wallpaper_dim(),
+            wallpaper_blur: 0,
         }
     }
 }
@@ -263,6 +267,7 @@ impl HomePageConfig {
                 false => String::new(),
             },
             wallpaper_dim: self.wallpaper_dim.min(90),
+            wallpaper_blur: self.wallpaper_blur.min(24),
         }
     }
 }
@@ -425,6 +430,15 @@ pub struct BrowserConfig {
     /// Pre-resolve non-tracker HTTPS link hosts after an 85ms hover (privacy-safe speculative preconnect).
     #[serde(default = "default_true")]
     pub hover_preconnect: bool,
+    /// Active unified theme palette family ID (`obsidian_vermilion`, `midnight_cobalt`, ...).
+    #[serde(default = "default_browser_theme_preset")]
+    pub theme_preset: String,
+    /// Global color mode (`dark` | `light` | `system`) governing chrome, internal pages, and websites.
+    #[serde(default = "default_browser_color_mode")]
+    pub color_mode: String,
+    /// Desktop navigation chrome layout (`left_sidebar` | `top_bar`).
+    #[serde(default = "default_browser_shell_layout")]
+    pub shell_layout: String,
     /// Active UI typography preset ID (`apple_sf`, `samsung_one`, `google_sans`, `openmono`, ...).
     #[serde(default = "default_browser_font_preset")]
     pub font_preset: String,
@@ -486,6 +500,9 @@ impl Default for BrowserConfig {
             memory_saver_mode: default_memory_saver_mode(),
             bfcache_enabled: true,
             hover_preconnect: true,
+            theme_preset: default_browser_theme_preset(),
+            color_mode: default_browser_color_mode(),
+            shell_layout: default_browser_shell_layout(),
             font_preset: default_browser_font_preset(),
             icon_pack: default_browser_icon_pack(),
             home: HomePageConfig::default(),
@@ -494,6 +511,15 @@ impl Default for BrowserConfig {
     }
 }
 
+fn default_browser_theme_preset() -> String {
+    crate::registry::ZBROWSER_DEFAULT_THEME_PRESET.to_string()
+}
+fn default_browser_color_mode() -> String {
+    crate::registry::ZBROWSER_DEFAULT_COLOR_MODE.to_string()
+}
+fn default_browser_shell_layout() -> String {
+    crate::registry::ZBROWSER_DEFAULT_SHELL_LAYOUT.to_string()
+}
 fn default_browser_search_engine() -> String {
     ZBROWSER_DEFAULT_SEARCH_ENGINE.to_string()
 }

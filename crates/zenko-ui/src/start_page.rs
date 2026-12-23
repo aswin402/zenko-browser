@@ -3,6 +3,9 @@
 //! Renders a calm centered search bar and Firefox-style pinned shortcuts grid
 //! (`browser_shortcuts.json`) strictly inheriting active 60/30/10 theme tokens.
 
+use crate::home_backgrounds::{
+    ZENKO_HOME_BACKGROUNDS_JS, ZENKO_HOME_BG_HOST_CSS, decompress_background_js,
+};
 use crate::icons::{ChromeIcon, IconPackStyle, ZENKO_ICON_MOTION_CSS, render_web_icon_svg};
 use crate::internal_pages::safe_json_for_script;
 use std::collections::HashSet;
@@ -221,6 +224,19 @@ pub fn render_start_page_html_with_home(
 
     let default_tpl_json = serde_json::to_string(eng.query_template)
         .unwrap_or_else(|_| "\"https://duckduckgo.com/?q={query}\"".into());
+    let init_pal_json = safe_json_for_script(&serde_json::json!({
+        "bg": bg,
+        "surface": surface,
+        "border": border,
+        "text": text,
+        "muted": muted,
+        "accent": accent,
+        "scheme": scheme,
+        "font_mono": font.mono_stack,
+    }));
+    let initial_bg_script = decompress_background_js(&home.backdrop)
+        .map(|js| format!("<script>{js}</script>"))
+        .unwrap_or_default();
 
     format!(
         r#"<!doctype html>
@@ -262,14 +278,15 @@ html, body {{
 button, input {{ font-family: inherit; }}
 {icon_motion_css}
 
-/* Subtle optional atmosphere layer (strictly inherits 60/30/10 theme tokens) */
+/* Optional atmosphere & exact React Bits WebGL/Canvas background layer */
 .bg-layer {{
   position: fixed;
   inset: 0;
-  pointer-events: none;
+  pointer-events: auto;
   z-index: 0;
   overflow: hidden;
 }}
+{home_bg_host_css}
 .bg-grid {{
   position: absolute;
   inset: 0;
@@ -307,11 +324,12 @@ body[data-backdrop="dots"] .bg-grid {{
 body[data-backdrop="glow"] .bg-glow {{ opacity: 0.14; }}
 .bg-wall {{
   position: absolute;
-  inset: 0;
+  inset: -16px;
   background-size: cover;
   background-position: center;
+  filter: blur(var(--wall-blur, 0px));
   opacity: 0;
-  transition: opacity 220ms ease;
+  transition: opacity 220ms ease, filter 200ms ease;
 }}
 body[data-backdrop="custom"].has-wall .bg-wall {{ opacity: 1; }}
 .bg-scrim {{
@@ -322,6 +340,14 @@ body[data-backdrop="custom"].has-wall .bg-wall {{ opacity: 1; }}
   transition: opacity 220ms ease;
 }}
 body[data-backdrop="custom"].has-wall .bg-scrim {{ opacity: var(--wall-dim, 0.55); }}
+.bg-canvas {{
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 280ms ease;
+}}
 
 .canvas {{
   position: relative;
@@ -335,6 +361,16 @@ body[data-backdrop="custom"].has-wall .bg-scrim {{ opacity: var(--wall-dim, 0.55
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  pointer-events: none;
+}}
+.time-head, .search-wrap, .shortcuts-wrap {{
+  pointer-events: auto;
+}}
+body.has-anim-bg .clock,
+body.has-anim-bg .date-line,
+body.has-anim-bg .greeting,
+body.has-anim-bg .sc-label {{
+  text-shadow: 0 1px 12px color-mix(in srgb, var(--bg) 76%, transparent);
 }}
 body[data-align="top"] .canvas {{
   justify-content: flex-start;
@@ -720,6 +756,7 @@ body[data-sc-style="minimal"] .shortcuts {{ gap: 16px 12px; }}
   <div class="bg-scrim" id="bgScrim"></div>
   <div class="bg-grid"></div>
   <div class="bg-glow"></div>
+  <div class="bg-rb-host" id="bgCanvas" aria-hidden="true"></div>
 </div>
 <main class="canvas">
   <header class="time-head" id="timeHead">
@@ -753,12 +790,17 @@ body[data-sc-style="minimal"] .shortcuts {{ gap: 16px 12px; }}
   </section>
 </main>
 
+<script>{home_bg_js}</script>
+{initial_bg_script}
 <script>
 const DEFAULT_TPL = {default_tpl_json};
 const BANGS = {bang_map_json};
 let PLUS_SVG = {plus_svg_json};
 let SHORTCUTS = {shortcuts_json};
 let HOME_CFG = {home_json};
+let BG_PAL = {init_pal_json};
+const BG_CTRL = window.__zenkoMountHomeBg ? window.__zenkoMountHomeBg(document.getElementById('bgCanvas')) : null;
+if (BG_CTRL) BG_CTRL.setPalette(BG_PAL);
 let editingId = null;
 
 const q = document.getElementById('q');
@@ -840,6 +882,7 @@ function applyHomeConfig(cfg) {{
     backdrop: 'flat',
     wallpaper_url: '',
     wallpaper_dim: 55,
+    wallpaper_blur: 0,
   }}, cfg || {{}});
   const showClock = HOME_CFG.show_clock !== false;
   const showDate = HOME_CFG.show_date !== false && showClock;
@@ -864,7 +907,9 @@ function applyHomeConfig(cfg) {{
   document.body.dataset.backdrop = String(HOME_CFG.backdrop || 'flat');
 
   const dim = Math.max(0, Math.min(90, Number(HOME_CFG.wallpaper_dim ?? 55))) / 100;
+  const blurPx = Math.max(0, Math.min(24, Number(HOME_CFG.wallpaper_blur ?? 0)));
   document.documentElement.style.setProperty('--wall-dim', String(dim));
+  document.documentElement.style.setProperty('--wall-blur', blurPx + 'px');
   const wp = String(HOME_CFG.wallpaper_url || '').trim();
   const safeWp = wp && (wp.startsWith('https://') || wp.startsWith('http://') || wp.startsWith('data:image/'));
   if (HOME_CFG.backdrop === 'custom' && safeWp) {{
@@ -874,6 +919,9 @@ function applyHomeConfig(cfg) {{
     bgWallEl.style.backgroundImage = '';
     document.body.classList.remove('has-wall');
   }}
+  const isAnim = !!(BG_CTRL && BG_CTRL.isAnimated(HOME_CFG.backdrop || 'flat'));
+  document.body.classList.toggle('has-anim-bg', isAnim);
+  if (BG_CTRL) BG_CTRL.setMode(HOME_CFG.backdrop || 'flat');
   updateClock();
 }}
 window.__zenkoApplyHomeConfig = applyHomeConfig;
@@ -1049,6 +1097,17 @@ window.__zenkoApplyAppearance = (ap) => {{
   if (ap.font_display) r.setProperty('--font-display', ap.font_display);
   if (ap.font_mono) r.setProperty('--font-mono', ap.font_mono);
   if (ap.font_tracking) r.setProperty('--font-tracking', ap.font_tracking);
+  BG_PAL = Object.assign({{}}, BG_PAL, {{
+    bg: ap.bg || BG_PAL.bg,
+    surface: ap.surface || BG_PAL.surface,
+    border: ap.border || BG_PAL.border,
+    text: ap.text || BG_PAL.text,
+    muted: ap.muted || BG_PAL.muted,
+    accent: ap.accent || BG_PAL.accent,
+    scheme: ap.scheme || BG_PAL.scheme,
+    font_mono: ap.font_mono || BG_PAL.font_mono,
+  }});
+  if (BG_CTRL) BG_CTRL.setPalette(BG_PAL);
   if (typeof ap.icon_anim === 'boolean') {{
     document.documentElement.dataset.iconAnim = ap.icon_anim ? 'true' : 'false';
   }}
@@ -1077,6 +1136,9 @@ renderShortcuts();
         font_mono = font.mono_stack,
         font_tracking = font.letter_spacing,
         icon_motion_css = ZENKO_ICON_MOTION_CSS,
+        home_bg_host_css = ZENKO_HOME_BG_HOST_CSS,
+        home_bg_js = ZENKO_HOME_BACKGROUNDS_JS,
+        initial_bg_script = initial_bg_script,
     )
 }
 

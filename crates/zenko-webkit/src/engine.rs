@@ -16,6 +16,7 @@
 use crate::chrome::{
     ChromeExtraCallbacks, ChromeHandles, SidebarBookmarksCallbacks, SidebarTabCallbacks,
     SidebarTabRenderItem, apply_chrome_icons, apply_devtools_stage_frame,
+    apply_gtk_prefer_dark_theme, apply_shell_layout_chrome,
     apply_sidebar_stage_frame, apply_theme_css_with_font, apply_viewport_stage_geometry,
     attach_minimal_chrome,
     build_webkit_scrollbar_user_css, compute_devtools_pane_size, ease_in_out_cubic, ease_out_cubic,
@@ -212,6 +213,9 @@ pub struct SidecarLaunchConfig {
     pub debug_logging: bool,
     pub font_preset: String,
     pub icon_pack: String,
+    pub theme_preset: String,
+    pub color_mode: String,
+    pub shell_layout: String,
     pub home_config: HomePageConfig,
     pub theme: BrowserThemeColors,
 }
@@ -470,6 +474,9 @@ struct EngineState {
     sidebar_bm_renaming_cat: Option<String>,
     font_preset: String,
     icon_pack: String,
+    theme_preset: String,
+    color_mode: String,
+    shell_layout: String,
     home_config: HomePageConfig,
     active_bookmarked: bool,
     theme: BrowserThemeColors,
@@ -595,17 +602,23 @@ extern "C" fn on_zenko_uri_scheme_request(request: *mut c_void, _user_data: *mut
     if request.is_null() {
         return;
     }
-    let rendered: Option<(WebKitApi, String)> = ENGINE.with(|cell| {
+    let rendered: Option<(WebKitApi, String, &'static str)> = ENGINE.with(|cell| {
         let Ok(borrow) = cell.try_borrow() else {
             return None;
         };
         let state = borrow.as_ref()?;
         let get_uri = state.api.webkit_uri_scheme_request_get_uri?;
         let uri = unsafe { WebKitApi::cstr_to_string(get_uri(request)) };
+        if let Some(bg_path) = uri.strip_prefix("zenko://bg/") {
+            let clean_id = bg_path.split(['?', '#']).next().unwrap_or("");
+            let js = zenko_ui::home_backgrounds::decompress_background_js(clean_id)
+                .unwrap_or_default();
+            return Some((state.api, js, "application/javascript; charset=utf-8"));
+        }
         let (html, _) = state.render_internal_page_html(&uri);
-        Some((state.api, html))
+        Some((state.api, html, "text/html; charset=utf-8"))
     });
-    let Some((api, html)) = rendered else {
+    let Some((api, body, content_type)) = rendered else {
         return;
     };
     let (Some(bytes_new), Some(bytes_unref), Some(mem_stream), Some(finish)) = (
@@ -616,8 +629,8 @@ extern "C" fn on_zenko_uri_scheme_request(request: *mut c_void, _user_data: *mut
     ) else {
         return;
     };
-    let raw = html.as_bytes();
-    let mime = WebKitApi::cstring("text/html; charset=utf-8");
+    let raw = body.as_bytes();
+    let mime = WebKitApi::cstring(content_type);
     unsafe {
         let gbytes = bytes_new(raw.as_ptr() as *const c_void, raw.len());
         if gbytes.is_null() {
@@ -1255,7 +1268,7 @@ fn on_sidebar_hover_enter() {
         let Some(state) = borrow.as_mut() else {
             return;
         };
-        if !state.gui {
+        if !state.gui || state.shell_layout == "top_bar" {
             return;
         }
         state.sidebar_hovered = true;
@@ -5248,6 +5261,33 @@ extern "C" fn on_internal_script_message(
                     bcfg.icon_pack = ip.trim().to_ascii_lowercase();
                     state.icon_pack = bcfg.icon_pack.clone();
                 }
+                if let Some(tp) = patch.get("theme_preset").and_then(Value::as_str)
+                    && !tp.trim().is_empty()
+                {
+                    bcfg.theme_preset = tp.trim().to_ascii_lowercase();
+                    state.theme_preset = bcfg.theme_preset.clone();
+                }
+                if let Some(cm) = patch.get("color_mode").and_then(Value::as_str) {
+                    let norm_cm = match cm.trim().to_ascii_lowercase().as_str() {
+                        "light" => "light",
+                        "system" => "system",
+                        _ => "dark",
+                    };
+                    bcfg.color_mode = norm_cm.to_string();
+                    state.color_mode = bcfg.color_mode.clone();
+                }
+                let mut layout_changed = false;
+                if let Some(sl) = patch.get("shell_layout").and_then(Value::as_str) {
+                    let norm_sl = match sl.trim().to_ascii_lowercase().as_str() {
+                        "top_bar" => "top_bar",
+                        _ => "left_sidebar",
+                    };
+                    bcfg.shell_layout = norm_sl.to_string();
+                    if state.shell_layout != norm_sl {
+                        state.shell_layout = norm_sl.to_string();
+                        layout_changed = true;
+                    }
+                }
                 let mut home_changed = false;
                 if let Some(hp) = patch.get("home")
                     && let Ok(parsed_home) = serde_json::from_value::<HomePageConfig>(hp.clone())
@@ -5264,6 +5304,10 @@ extern "C" fn on_internal_script_message(
                     .and_then(|v| serde_json::from_value::<BrowserThemeColors>(v.clone()).ok())
                     .unwrap_or_else(|| state.theme.clone());
                 state.apply_live_theme(next_theme);
+                if layout_changed {
+                    let next_layout = state.shell_layout.clone();
+                    state.apply_shell_layout(&next_layout);
+                }
                 if home_changed {
                     state.sync_open_home_tabs();
                 }
@@ -5898,6 +5942,9 @@ impl EngineState {
                 loaded.browser.no_focus_steal = self.no_focus_steal;
                 loaded.browser.font_preset = self.font_preset.clone();
                 loaded.browser.icon_pack = self.icon_pack.clone();
+                loaded.browser.theme_preset = self.theme_preset.clone();
+                loaded.browser.color_mode = self.color_mode.clone();
+                loaded.browser.shell_layout = self.shell_layout.clone();
                 loaded.browser.home = self.home_config.clone();
                 loaded.browser.proxy_url = self.proxy_url.clone();
                 (
@@ -6178,6 +6225,8 @@ impl EngineState {
     }
 
     fn apply_live_theme(&mut self, theme: BrowserThemeColors) {
+        let prefer_dark = !theme.mode.trim().eq_ignore_ascii_case("light");
+        apply_gtk_prefer_dark_theme(&self.api, prefer_dark);
         crate::cairo_icons::clear_cairo_icon_cache();
         apply_theme_css_with_font(&self.api, self.chrome.css_provider, &theme, &self.font_preset);
         apply_chrome_icons(
@@ -7335,8 +7384,38 @@ impl EngineState {
         G_SOURCE_CONTINUE
     }
 
+    fn apply_shell_layout(&mut self, layout: &str) {
+        let is_top_bar = layout.trim().eq_ignore_ascii_case("top_bar");
+        self.shell_layout = match is_top_bar {
+            true => "top_bar".to_string(),
+            false => "left_sidebar".to_string(),
+        };
+        if !self.gui {
+            return;
+        }
+        if is_top_bar {
+            self.cancel_sidebar_hover_enter_timer();
+            self.cancel_sidebar_hover_hide_timer();
+            self.cancel_sidebar_anim();
+            self.cancel_pending_sidebar_close();
+            self.sidebar_pinned = false;
+            self.sidebar_progress = 0.0;
+        }
+        apply_shell_layout_chrome(&self.api, &self.chrome, is_top_bar && !self.compact_mode);
+        self.sync_viewport_stage_layout();
+        self.last_sidebar_key.clear();
+        self.sync_sidebar_tabs_ui();
+        self.last_header_key.clear();
+        self.sync_active_header();
+        self.queue_viewport_redraw();
+    }
+
     fn reveal_sidebar_and_focus_url(&mut self) {
         if !self.gui {
+            return;
+        }
+        if self.shell_layout == "top_bar" {
+            focus_url_bar(&self.api, &self.chrome);
             return;
         }
         self.cancel_sidebar_hover_enter_timer();
@@ -8660,7 +8739,16 @@ impl EngineState {
     fn set_compact_mode(&mut self, enabled: bool, persist: bool) {
         self.compact_mode = enabled;
         if self.gui {
-            self.set_sidebar_animated(!enabled);
+            if self.shell_layout == "top_bar" {
+                apply_shell_layout_chrome(&self.api, &self.chrome, !enabled);
+                if enabled && !self.chrome.sidebar_hotedge.is_null()
+                    && let Some(hide_fn) = self.api.gtk_widget_hide
+                {
+                    unsafe { hide_fn(self.chrome.sidebar_hotedge) };
+                }
+            } else {
+                self.set_sidebar_animated(!enabled);
+            }
             if enabled {
                 update_download_pill(
                     &self.api,
@@ -12934,6 +13022,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         );
     }
     lock_deterministic_screen_dpi(&api, cfg.gui);
+    apply_gtk_prefer_dark_theme(&api, !cfg.theme.mode.trim().eq_ignore_ascii_case("light"));
 
     let data_dir = cfg.profile_dir.join("webkit_data");
     let cache_dir = cfg.profile_dir.join("webkit_cache");
@@ -13283,6 +13372,12 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         sidebar_bm_renaming_cat: None,
         font_preset: cfg.font_preset,
         icon_pack: cfg.icon_pack,
+        theme_preset: cfg.theme_preset,
+        color_mode: cfg.color_mode,
+        shell_layout: match cfg.shell_layout.trim().eq_ignore_ascii_case("top_bar") {
+            true => "top_bar".to_string(),
+            false => "left_sidebar".to_string(),
+        },
         home_config: cfg.home_config.sanitized(),
         active_bookmarked: false,
         theme: cfg.theme,
@@ -13352,6 +13447,10 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         }
     }
     unsafe { (api.gtk_widget_show_all)(state.window) };
+    if state.gui && state.shell_layout == "top_bar" {
+        let layout = state.shell_layout.clone();
+        state.apply_shell_layout(&layout);
+    }
     if let Some(view) = state.active_view() {
         apply_webkit_focus_state(&api, state.window, view, true);
     }

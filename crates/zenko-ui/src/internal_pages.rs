@@ -5,6 +5,7 @@
 //! Both pages communicate strictly with Rust over the `zenko://`-gated WebKit script message
 //! handler `zenkoInternal` (zero open ports, zero external network requests).
 
+use crate::home_backgrounds::{ZENKO_HOME_BACKGROUNDS_JS, ZENKO_HOME_BG_HOST_CSS};
 use crate::icons::{IconPackStyle, ZENKO_ICON_MOTION_CSS, build_icon_packs_svg_payload};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -12,17 +13,15 @@ use zenko_browser_core::{
     AdblockLevel, AdblockRuleSet, AdblockStats, BrowserConfig, BrowserThemeColors, BrowserVault,
     SavedLoginMeta, StandaloneBrowserSettings, ZBROWSER_ADBLOCK_LEVELS,
     ZBROWSER_ADBLOCK_LIST_SOURCES, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
-    ZBROWSER_CHROME_STYLES, ZBROWSER_CONTAINER_PRESETS, ZBROWSER_ENGINE_DESCRIPTORS,
-    ZBROWSER_FONT_PRESETS, ZBROWSER_HOME_ALIGNMENTS, ZBROWSER_HOME_BACKDROPS,
-    ZBROWSER_HOME_SHORTCUT_COLUMNS, ZBROWSER_HOME_SHORTCUT_STYLES, ZBROWSER_ICON_PACKS,
-    ZBROWSER_INTERNAL_MSG_HANDLER,
-    ZBROWSER_IPC_SOCKET_NAME,
+    ZBROWSER_CHROME_STYLES, ZBROWSER_COLOR_MODES, ZBROWSER_CONTAINER_PRESETS,
+    ZBROWSER_ENGINE_DESCRIPTORS, ZBROWSER_FONT_PRESETS, ZBROWSER_HOME_ALIGNMENTS,
+    ZBROWSER_HOME_BACKDROPS, ZBROWSER_HOME_SHORTCUT_COLUMNS, ZBROWSER_HOME_SHORTCUT_STYLES,
+    ZBROWSER_ICON_PACKS, ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_IPC_SOCKET_NAME,
     ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_MEMORY_SAVER_PRESETS, ZBROWSER_SAVED_LOGINS_FILENAME,
-    ZBROWSER_SEARCH_BANGS,
-    ZBROWSER_SEARCH_ENGINES, ZBROWSER_THEME_PRESETS, ZBROWSER_VAULT_ENC_FILENAME,
-    ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_WINDOW_CONTROL_STYLES, find_font_preset,
-    load_bookmark_categories, load_bookmarks_store, load_custom_adblock_rules, load_custom_bangs,
-    load_vault_credential_policy, load_workspace_store,
+    ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES, ZBROWSER_SHELL_LAYOUTS, ZBROWSER_THEME_PRESETS,
+    ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_WINDOW_CONTROL_STYLES,
+    find_font_preset, load_bookmark_categories, load_bookmarks_store, load_custom_adblock_rules,
+    load_custom_bangs, load_vault_credential_policy, load_workspace_store,
 };
 
 fn sanitize_css_token(raw: &str, fallback: &str) -> String {
@@ -170,7 +169,15 @@ pub fn build_settings_state_payload_with_shield(
 
     let home_backdrops: Vec<Value> = ZBROWSER_HOME_BACKDROPS
         .iter()
-        .map(|d| json!({ "id": d.id, "label": d.label, "hint": d.hint }))
+        .map(|d| {
+            json!({
+                "id": d.id,
+                "label": d.label,
+                "category": d.category,
+                "animated": d.animated,
+                "hint": d.hint,
+            })
+        })
         .collect();
     let home_shortcut_styles: Vec<Value> = ZBROWSER_HOME_SHORTCUT_STYLES
         .iter()
@@ -191,6 +198,8 @@ pub fn build_settings_state_payload_with_shield(
         "config": config,
         "theme": theme,
         "search_engines": search_engines,
+        "color_modes": ZBROWSER_COLOR_MODES,
+        "shell_layouts": ZBROWSER_SHELL_LAYOUTS,
         "theme_presets": ZBROWSER_THEME_PRESETS,
         "font_presets": ZBROWSER_FONT_PRESETS,
         "icon_packs": ZBROWSER_ICON_PACKS,
@@ -779,7 +788,7 @@ pub fn render_settings_page_html_with_shield(
         None,
     ));
     format!(
-        r#"<!doctype html>
+        r##"<!doctype html>
 <html lang="en" data-icon-anim="{icon_anim}">
 <head>
 <meta charset="utf-8" />
@@ -813,6 +822,7 @@ button, input, select {{
   font-family: inherit;
 }}
 {icon_motion_css}
+{home_bg_host_css}
 
 /* Open-plane two-column app shell: 236px left sidebar on page ground + fluid main settings canvas */
 .shell {{
@@ -1432,58 +1442,394 @@ body.searching .sec.has-matches {{ display: block; }}
   flex-shrink: 0;
 }}
 
-/* Clean 5-preset palette grid: 2x2 dark themes + full-width light theme (zero orphan cell, zero truncation) */
-.preset-grid {{
+/* Campsite ThemeToggle (Light / Dark / System) — faithful 3-card radio group in strict 60/30/10 */
+.cm-grid {{
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
   padding-top: 14px;
 }}
-.preset.preset-span {{
-  grid-column: 1 / -1;
+.cm-card {{
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 14px 8px 0;
+  border-radius: 10px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
 }}
-.preset {{
+.cm-card[data-mode="light"] {{
+  background: #f5f5f5;
+}}
+.cm-card:hover {{
+  border-color: color-mix(in srgb, var(--text) 28%, var(--rule));
+}}
+.cm-card[aria-checked="true"] {{
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 34%, transparent);
+}}
+.cm-mock {{
+  display: block;
+  width: 100%;
+  max-width: 177px;
+  border-radius: 6px 6px 0 0;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-bottom: 0;
+  overflow: hidden;
+  line-height: 0;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22); /* taste-skill-ignore: miniature device card elevation */
+}}
+.cm-mock svg {{
+  display: block;
+  width: 100%;
+  height: auto;
+}}
+.cm-pill-wrap {{
+  position: absolute;
+  inset-inline: 0;
+  bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+}}
+.cm-pill {{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--ctrl-border);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.26); /* taste-skill-ignore: floating label pill */
+}}
+.cm-bar {{
+  width: 28px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0;
+  transform: scaleX(0.4);
+  transition: opacity 160ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+.cm-card[aria-checked="true"] .cm-bar {{
+  opacity: 1;
+  transform: scaleX(1);
+}}
+
+/* Rare UI Unified ThemeSelector — 4:3 miniature UI cards (1 card per dual-mode family) */
+.rare-grid {{
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 14px;
+}}
+.rare-card {{
   appearance: none;
   -webkit-appearance: none;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 11px 12px;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
   background: var(--raised);
   border: 1px solid var(--rule);
-  border-radius: var(--r-ctrl);
+  border-radius: 11px;
   color: var(--text);
   text-align: left;
   cursor: pointer;
-  transition: border-color 120ms ease;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
 }}
-.preset:hover {{ border-color: var(--ctrl-border); }}
-.preset.active {{ border-color: var(--text); }}
-.preset-left {{ display: flex; align-items: center; gap: 10px; min-width: 0; }}
+.rare-card:hover {{
+  border-color: color-mix(in srgb, var(--text) 28%, var(--rule));
+  transform: translateY(-1px);
+}}
+.rare-card[aria-checked="true"] {{
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 36%, transparent);
+}}
+.rare-thumb {{
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  border-radius: 7px;
+  padding: 7px;
+  display: grid;
+  grid-template-columns: 28% 1fr;
+  gap: 6px;
+  overflow: hidden;
+}}
+.rare-side {{
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 3px 2px;
+}}
+.rare-sline {{
+  height: 5px;
+  border-radius: 3px;
+}}
+.rare-canvas {{
+  border-radius: 5px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}}
+.rare-head {{
+  height: 6px;
+  width: 58%;
+  border-radius: 3px;
+}}
+.rare-lines {{
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}}
+.rare-line {{
+  height: 4px;
+  border-radius: 2px;
+}}
+.rare-cta {{
+  height: 7px;
+  width: 34%;
+  border-radius: 999px;
+}}
+.rare-foot {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 2px;
+}}
+.rare-name {{
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.rare-meta {{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}}
+.rare-card[aria-checked="true"] .preset-mark {{ opacity: 1; }}
 .sw-stack {{
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
 }}
 .sw-dot {{
-  width: 14px;
-  height: 14px;
+  width: 11px;
+  height: 11px;
   border-radius: 999px;
   border: 1px solid var(--rule);
-  margin-left: -4px;
+  margin-left: -3px;
 }}
 .sw-dot:first-child {{ margin-left: 0; }}
-.preset-name {{ font-size: 13px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-.preset-mode {{ font-size: 12px; color: var(--muted); text-transform: capitalize; }}
 .preset-mark {{
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   color: var(--accent);
   opacity: 0;
   flex-shrink: 0;
 }}
-.preset.active .preset-mark {{ opacity: 1; }}
+
+/* Navigation Shell Layout picker (Left Sidebar vs Top Bar) */
+.shell-grid {{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 12px;
+}}
+.shell-card {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}}
+.shell-card:hover {{
+  border-color: color-mix(in srgb, var(--text) 28%, var(--rule));
+}}
+.shell-card[aria-checked="true"] {{
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 34%, transparent);
+}}
+.shell-card[aria-checked="true"] .preset-mark {{ opacity: 1; }}
+.shell-wire {{
+  height: 68px;
+  width: 100%;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 6px;
+  display: flex;
+  gap: 6px;
+}}
+.shell-wire.top {{
+  flex-direction: column;
+  gap: 5px;
+}}
+.shell-rail {{
+  width: 28%;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}}
+.shell-topstrip {{
+  height: 18px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 0 5px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}}
+.shell-page {{
+  flex: 1;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  opacity: 0.72;
+}}
+.shell-pill {{
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+}}
+.shell-pill.acc {{
+  background: var(--accent);
+}}
+.shell-head {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}}
+.shell-title {{
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+}}
+.shell-sub {{
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}}
+
+/* Categorized Home Backdrop Gallery (31 backdrops: Minimal + Wallpaper + 26 React-Bits) */
+.bd-cats {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 12px;
+}}
+.bd-cat-btn {{
+  appearance: none;
+  -webkit-appearance: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}}
+.bd-cat-btn:hover {{ color: var(--text); border-color: var(--ctrl-border); }}
+.bd-cat-btn.active {{
+  background: var(--raised);
+  border-color: var(--accent);
+  color: var(--text);
+}}
+.bd-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 8px;
+  padding-top: 12px;
+  max-height: 310px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ctrl-border) transparent;
+}}
+.bd-tile {{
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--rule);
+  background: var(--raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}}
+.bd-tile:hover {{ border-color: var(--ctrl-border); }}
+.bd-tile.active {{
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--raised));
+}}
+.bd-tile.active .preset-mark {{ opacity: 1; }}
+.bd-tile-info {{ min-width: 0; }}
+.bd-tile-name {{
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.bd-tile-cat {{
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}}
+.bd-live-dot {{
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  display: inline-block;
+  flex-shrink: 0;
+}}
 
 /* Category filter row for Typography & Icon Packs */
 .row-head {{
@@ -1841,7 +2187,10 @@ kbd {{
   .dd-menu {{ left: 0; right: 0; max-width: 100%; }}
   .path-row {{ flex-direction: column; align-items: flex-start; gap: 6px; }}
   .path-val {{ max-width: 100%; }}
-  .preset-grid,
+  .cm-grid,
+  .rare-grid,
+  .shell-grid,
+  .bd-grid,
   .font-grid,
   .icon-grid {{ grid-template-columns: 1fr; }}
   .shield-metrics {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
@@ -1998,18 +2347,41 @@ kbd {{
     <section class="sec" id="sec-appearance">
       <div class="band">
         <div class="band-meta">
-          <h2 class="band-title">Theme palette</h2>
-          <p class="band-desc">Every palette follows a 60/30/10 split and updates GTK chrome, scrollbars, and viewport corners immediately.</p>
+          <h2 class="band-title">Theme</h2>
+          <p class="band-desc">Choose Light, Dark, or follow your operating system. Applies simultaneously to Zenko chrome and websites via prefers-color-scheme.</p>
+          <p class="band-summary" id="sumColorMode"></p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="theme color mode light dark system appearance prefers-color-scheme website dark mode">
+            <div class="row-copy">
+              <div class="row-label">Interface &amp; website theme</div>
+              <div class="row-hint" id="colorModeHint">Active palettes automatically adapt between curated Dark and Light variants.</div>
+            </div>
+            <div class="cm-grid" id="colorModeGrid" role="radiogroup" aria-label="Interface color mode"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Color palette</h2>
+          <p class="band-desc">Each unified palette includes paired Dark and Light 60/30/10 tokens and updates chrome, scrollbars, and tabs immediately.</p>
           <p class="band-summary" id="sumAppearance"></p>
         </div>
         <div class="panel">
-          <div class="row stack" data-search="theme presets obsidian vermilion cobalt forest graphite paper dark light palette">
+          <div class="row stack" data-search="theme presets obsidian vermilion cobalt forest graphite atelier rose monochrome dark light palette selector">
+            <div class="row-copy">
+              <div class="row-label">Palette family</div>
+              <div class="row-hint">One unified entry per palette — automatically renders in Light or Dark mode.</div>
+            </div>
+            <div class="rare-grid" id="presetGrid" role="radiogroup" aria-label="Color palette"></div>
+          </div>
+          <div class="row stack" data-search="live window preview chrome theme">
             <div class="row-copy">
               <div class="row-label">Live window preview</div>
-              <div class="row-hint">Reflects your active palette, top bar density, and window controls.</div>
+              <div class="row-hint">Reflects your active mode, palette, navigation layout, and window controls.</div>
             </div>
             <div id="livePreview"></div>
-            <div class="preset-grid" id="presetGrid"></div>
           </div>
           <div class="row" data-search="custom accent color hex focus active scrollbar">
             <div class="row-copy">
@@ -2078,10 +2450,17 @@ kbd {{
 
       <div class="band">
         <div class="band-meta">
-          <h2 class="band-title">Window chrome</h2>
-          <p class="band-desc">Tune the GTK header height and minimize, maximize, and close button style.</p>
+          <h2 class="band-title">Navigation &amp; window chrome</h2>
+          <p class="band-desc">Switch between the collapsible Zen left sidebar or a classic horizontal top bar, and tune window controls.</p>
         </div>
         <div class="panel">
+          <div class="row stack" data-search="shell layout navigation left sidebar top bar tabs menu zen classic horizontal vertical">
+            <div class="row-copy">
+              <div class="row-label">Navigation shell layout</div>
+              <div class="row-hint">Switches live with zero restart between the hover/collapsible left sidebar and classic top bar.</div>
+            </div>
+            <div class="shell-grid" id="shellLayoutGrid" role="radiogroup" aria-label="Navigation shell layout"></div>
+          </div>
           <div class="row" data-search="top bar chrome density minimal compact stealth header">
             <div class="row-copy">
               <div class="row-label">Top bar density</div>
@@ -2250,29 +2629,24 @@ kbd {{
               <div class="dd-menu" role="listbox" aria-label="Content alignment"></div>
             </div>
           </div>
-          <div class="row" data-search="homescreen backdrop wallpaper flat grid dots glow custom background">
+          <div class="row stack" data-search="homescreen backdrop wallpaper flat grid dots glow custom background antigravity particle rays gradient ascii pattern waves ghost fibers topography light tunnel lightfall light pillar silk side rays light rays pixel blast line waves soft aurora particles grainient grid scan pixel snow lightning prismatic burst galaxy dither hyperspeed letter glitch shape grid">
+            <input type="hidden" id="cfgHomeBackdrop" value="flat" />
             <div class="row-copy">
-              <div class="row-label">Canvas backdrop</div>
-              <div class="row-hint">Strict theme-derived patterns or your own wallpaper image.</div>
+              <div class="row-label">Canvas backdrop &amp; animated backgrounds</div>
+              <div class="row-hint">4 minimal patterns, custom background image, or 26 pure-Canvas animated atmospheres synced to your theme.</div>
             </div>
-            <div class="dd" data-dd="cfgHomeBackdrop">
-              <input type="hidden" id="cfgHomeBackdrop" value="flat" />
-              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Canvas backdrop">
-                <span class="dd-label"></span>
-                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-              </button>
-              <div class="dd-menu" role="listbox" aria-label="Canvas backdrop"></div>
-            </div>
+            <div class="bd-cats" id="bdCatTabs" role="tablist" aria-label="Filter backgrounds"></div>
+            <div class="bd-grid" id="bdGalleryGrid"></div>
           </div>
           <div class="row stack" id="homeWallRow" data-search="homescreen custom wallpaper url image upload background">
             <div class="row-copy">
-              <div class="row-label">Custom wallpaper image</div>
-              <div class="row-hint">Paste an HTTPS image URL or upload a local PNG/JPG/WebP (max 1.5 MB).</div>
+              <div class="row-label">Custom background image</div>
+              <div class="row-hint">Paste an HTTPS image URL or upload a local PNG/JPG/WebP (max 2.5 MB).</div>
             </div>
             <div class="btn-row" style="width:100%">
               <input class="text-in" id="cfgHomeWallpaperUrl" type="text" placeholder="https://... or upload an image" style="flex:1;min-width:180px" aria-label="Custom wallpaper URL" />
               <input id="homeWallFile" type="file" accept="image/png,image/jpeg,image/webp" style="display:none" />
-              <button class="btn" id="btnHomeWallUpload" type="button">Upload</button>
+              <button class="btn" id="btnHomeWallUpload" type="button">Upload image</button>
               <button class="btn" id="btnHomeWallClear" type="button">Clear</button>
             </div>
           </div>
@@ -2284,6 +2658,16 @@ kbd {{
             <div class="btn-row" style="align-items:center;gap:10px">
               <input id="cfgHomeWallpaperDim" type="range" min="0" max="90" step="5" value="55" style="width:130px;accent-color:var(--accent)" aria-label="Wallpaper scrim dim" />
               <span class="mono" id="homeDimVal" style="width:36px;text-align:right">55%</span>
+            </div>
+          </div>
+          <div class="row" id="homeBlurRow" data-search="homescreen wallpaper blur frost background image">
+            <div class="row-copy">
+              <div class="row-label">Wallpaper blur</div>
+              <div class="row-hint">Softens busy photographs behind the clock and search bar (0 to 24 px).</div>
+            </div>
+            <div class="btn-row" style="align-items:center;gap:10px">
+              <input id="cfgHomeWallpaperBlur" type="range" min="0" max="24" step="1" value="0" style="width:130px;accent-color:var(--accent)" aria-label="Wallpaper blur" />
+              <span class="mono" id="homeBlurVal" style="width:36px;text-align:right">0px</span>
             </div>
           </div>
         </div>
@@ -2732,6 +3116,7 @@ kbd {{
 </div>
 <div class="save-toast" id="saveToast" role="status" aria-live="polite"></div>
 
+<script>{home_bg_js}</script>
 <script>
 const SEC_ICON_KEY = {{
   general: 'general',
@@ -2745,8 +3130,8 @@ const SEC_ICON_KEY = {{
 
 const SECTIONS = [
   {{ id: 'general', label: 'General', title: 'General', sub: 'Search provider, session restore, viewport dimensions, and desktop registration.' }},
-  {{ id: 'appearance', label: 'Appearance', title: 'Appearance', sub: 'Theme palette, typography, vector icon packs, top bar density, and window controls.' }},
-  {{ id: 'home', label: 'Home', title: 'Homescreen', sub: 'Customize your zenko://home start page clock, greeting, search bar, pinned shortcuts, and backdrop.' }},
+  {{ id: 'appearance', label: 'Appearance', title: 'Appearance', sub: 'Light/Dark/System theme, unified color palettes, typography, icon packs, and navigation shell.' }},
+  {{ id: 'home', label: 'Home', title: 'Homescreen', sub: 'Customize your zenko://home start page clock, greeting, search bar, pinned shortcuts, wallpaper, and 26 animated backgrounds.' }},
   {{ id: 'privacy', label: 'Privacy', title: 'Privacy & Security', sub: 'Zenko Shield tracker blocking, active security posture, containers, and browsing data.' }},
   {{ id: 'vault', label: 'Passwords', title: 'Passwords & Vault', sub: 'Origin-bound ChaCha20-Poly1305 encrypted logins, generator, and Human-Only vs AI Agent access.' }},
   {{ id: 'ai', label: 'Engine', title: 'AI & Engine', sub: 'Multi-engine routing, RAM governance, hibernation timers, and agent behavior.' }},
@@ -2757,7 +3142,215 @@ let STATE = {init_json};
 let activeSec = 'general';
 let fontCatFilter = 'all';
 let iconCatFilter = 'all';
+let bdCatFilter = 'All';
 let stampTimer = null;
+let homePrevBgCtrl = null;
+let systemPrefersDark = (typeof window !== 'undefined' && window.matchMedia)
+  ? window.matchMedia('(prefers-color-scheme: dark)').matches
+  : true;
+
+function activeColorMode() {{
+  const m = String((STATE.config && STATE.config.color_mode) || '').toLowerCase();
+  if (m === 'light' || m === 'dark' || m === 'system') return m;
+  return (STATE.theme && String(STATE.theme.mode || '').toLowerCase() === 'light') ? 'light' : 'dark';
+}}
+
+function isResolvedDarkMode() {{
+  const m = activeColorMode();
+  if (m === 'light') return false;
+  if (m === 'system') return systemPrefersDark;
+  return true;
+}}
+
+function activeThemePresetId() {{
+  const presets = STATE.theme_presets || [];
+  const raw = String((STATE.config && STATE.config.theme_preset) || '').toLowerCase();
+  const normalized = raw === 'warm_paper' ? 'obsidian_vermilion' : raw;
+  if (presets.some((p) => p.id === normalized)) return normalized;
+  const th = STATE.theme || {{}};
+  const curBg = String(th.bg || '').toLowerCase();
+  const hit = presets.find((p) => p.bg.toLowerCase() === curBg || p.light_bg.toLowerCase() === curBg);
+  return hit ? hit.id : (presets[0] ? presets[0].id : 'obsidian_vermilion');
+}}
+
+function activeShellLayout() {{
+  return String((STATE.config && STATE.config.shell_layout) || 'left_sidebar').toLowerCase() === 'top_bar'
+    ? 'top_bar'
+    : 'left_sidebar';
+}}
+
+function resolvePresetTokens(preset, dark) {{
+  if (!preset) return null;
+  return dark
+    ? {{ bg: preset.bg, surface: preset.surface, border: preset.border, text: preset.text, muted: preset.muted, accent: preset.accent, mode: 'dark' }}
+    : {{ bg: preset.light_bg, surface: preset.light_surface, border: preset.light_border, text: preset.light_text, muted: preset.light_muted, accent: preset.light_accent, mode: 'light' }};
+}}
+
+const CAMPSITE_SVG_LIGHT = `<svg width="177" height="140" viewBox="0 0 177 140" fill="none" xmlns="http://www.w3.org/2000/svg"><g clip-path="url(#cm_clip_l)"><rect width="177" height="162" rx="3" fill="#FFFFFF"/><path d="M44 0H174C175.657 0 177 1.34315 177 3V151H44V0Z" fill="#FAFAFA"/><circle cx="35" cy="8" r="4" fill="#D4D4D4"/><circle cx="73" cy="40" r="4" fill="#D4D4D4"/><rect x="5" y="5" width="22" height="6" rx="1" fill="#E5E5E5"/><rect x="5" y="16" width="34" height="6" rx="1" fill="#FFFFFF" stroke="#E5E5E5"/><rect x="5" y="26" width="34" height="6" rx="1" fill="#E5E5E5"/><rect x="81" y="37" width="13" height="2" rx="1" fill="#A3A3A3"/><rect x="96" y="37" width="19" height="2" rx="1" fill="#A3A3A3"/><rect x="81" y="42" width="8" height="2" rx="1" fill="#E5E5E5"/><rect x="91" y="42" width="15" height="2" rx="1" fill="#E5E5E5"/><rect x="108" y="42" width="6" height="2" rx="1" fill="#E5E5E5"/><rect x="116" y="42" width="12" height="2" rx="1" fill="#E5E5E5"/><rect x="130" y="42" width="9" height="2" rx="1" fill="#E5E5E5"/><rect x="69" y="47" width="8" height="2" rx="1" fill="#E5E5E5"/><rect x="83" y="47" width="9" height="2" rx="1" fill="#E5E5E5"/><rect x="94" y="47" width="16" height="2" rx="1" fill="#E5E5E5"/><rect x="112" y="47" width="7" height="2" rx="1" fill="#E5E5E5"/><rect x="126" y="47" width="9" height="2" rx="1" fill="#E5E5E5"/><rect x="5" y="36" width="34" height="6" rx="1" fill="#F5F5F5"/><rect x="5" y="46" width="34" height="6" rx="1" fill="#F5F5F5"/><rect x="5" y="56" width="34" height="6" rx="1" fill="#F5F5F5"/><rect x="69" y="53" width="84" height="47" rx="4" fill="#E5E5E5"/><rect width="177" height="140" fill="url(#cm_grad_l)" fill-opacity="0.06"/></g><defs><linearGradient id="cm_grad_l" x1="88.5" y1="0" x2="88.5" y2="140" gradientUnits="userSpaceOnUse"><stop offset="0.56" stop-opacity="0"/><stop offset="1"/></linearGradient><clipPath id="cm_clip_l"><rect width="177" height="140" fill="white"/></clipPath></defs></svg>`;
+
+const CAMPSITE_SVG_DARK = `<svg width="177" height="140" viewBox="0 0 177 140" fill="none" xmlns="http://www.w3.org/2000/svg"><g clip-path="url(#cm_clip_d)"><rect width="177" height="162" rx="3" fill="#171717"/><path d="M44 0H174C175.657 0 177 1.34315 177 3V151H44V0Z" fill="#262626"/><circle cx="35" cy="8" r="4" fill="#525252"/><circle cx="73" cy="40" r="4" fill="#525252"/><rect x="5" y="5" width="22" height="6" rx="1" fill="#404040"/><rect x="5" y="16" width="34" height="6" rx="1" fill="#171717"/><rect x="5.5" y="16.5" width="33" height="5" rx="0.5" stroke="white" stroke-opacity="0.12"/><rect x="5" y="26" width="34" height="6" rx="1" fill="#404040"/><rect x="81" y="37" width="13" height="2" rx="1" fill="#A3A3A3"/><rect x="96" y="37" width="19" height="2" rx="1" fill="#A3A3A3"/><rect x="81" y="42" width="8" height="2" rx="1" fill="#525252"/><rect x="91" y="42" width="15" height="2" rx="1" fill="#525252"/><rect x="108" y="42" width="6" height="2" rx="1" fill="#525252"/><rect x="116" y="42" width="12" height="2" rx="1" fill="#525252"/><rect x="130" y="42" width="9" height="2" rx="1" fill="#525252"/><rect x="69" y="47" width="8" height="2" rx="1" fill="#525252"/><rect x="83" y="47" width="9" height="2" rx="1" fill="#525252"/><rect x="94" y="47" width="16" height="2" rx="1" fill="#525252"/><rect x="112" y="47" width="7" height="2" rx="1" fill="#525252"/><rect x="126" y="47" width="9" height="2" rx="1" fill="#525252"/><rect x="5" y="36" width="34" height="6" rx="1" fill="#262626"/><rect x="5" y="46" width="34" height="6" rx="1" fill="#262626"/><rect x="5" y="56" width="34" height="6" rx="1" fill="#262626"/><rect x="69" y="53" width="84" height="47" rx="4" fill="#404040"/><rect width="177" height="140" fill="url(#cm_grad_d)" fill-opacity="0.32"/></g><defs><linearGradient id="cm_grad_d" x1="88.5" y1="0" x2="88.5" y2="140" gradientUnits="userSpaceOnUse"><stop offset="0.56" stop-opacity="0"/><stop offset="1"/></linearGradient><clipPath id="cm_clip_d"><rect width="177" height="140" fill="white"/></clipPath></defs></svg>`;
+
+const CAMPSITE_SVG_SYSTEM = `<svg width="177" height="140" viewBox="0 0 177 140" fill="none" xmlns="http://www.w3.org/2000/svg"><g clip-path="url(#cm_clip_s)"><path d="M-12 -12H189L-12 140V-12Z" fill="#F5F5F5"/><mask id="cm_mask_d" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="-12" y="-12" width="201" height="152"><path d="M189 -12V140H-12L189 -12Z" fill="#D9D9D9"/></mask><g mask="url(#cm_mask_d)"><path d="M174 0H3C1.34315 0 0 1.34315 0 3V159C0 160.657 1.34315 162 3 162H174C175.657 162 177 160.657 177 159V3C177 1.34315 175.657 0 174 0Z" fill="#171717"/><path d="M44 0H174C175.657 0 177 1.34315 177 3V151H44V0Z" fill="#262626"/><circle cx="35" cy="8" r="4" fill="#525252"/><circle cx="73" cy="40" r="4" fill="#525252"/><rect x="5" y="5" width="22" height="6" rx="1" fill="#404040"/><rect x="5" y="16" width="34" height="6" rx="1" fill="#171717"/><rect x="5" y="26" width="34" height="6" rx="1" fill="#404040"/><rect x="81" y="37" width="13" height="2" rx="1" fill="#A3A3A3"/><rect x="96" y="37" width="19" height="2" rx="1" fill="#A3A3A3"/><rect x="81" y="42" width="8" height="2" rx="1" fill="#525252"/><rect x="91" y="42" width="15" height="2" rx="1" fill="#525252"/><rect x="116" y="42" width="12" height="2" rx="1" fill="#525252"/><rect x="69" y="47" width="8" height="2" rx="1" fill="#525252"/><rect x="94" y="47" width="16" height="2" rx="1" fill="#525252"/><rect x="5" y="36" width="34" height="6" rx="1" fill="#262626"/><rect x="5" y="46" width="34" height="6" rx="1" fill="#262626"/><rect x="5" y="56" width="34" height="6" rx="1" fill="#262626"/><rect x="69" y="53" width="84" height="47" rx="4" fill="#404040"/></g><mask id="cm_mask_l" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="-12" y="-12" width="201" height="152"><path d="M-12 -12H189L-12 140V-12Z" fill="#D9D9D9"/></mask><g mask="url(#cm_mask_l)"><path d="M0 3C0 1.34314 1.34315 0 3 0H174C175.657 0 177 1.34315 177 3V159C177 160.657 175.657 162 174 162H3C1.34315 162 0 160.657 0 159V3Z" fill="#FFFFFF"/><path d="M44 0H174C175.657 0 177 1.34315 177 3V151H44V0Z" fill="#FAFAFA"/><circle cx="35" cy="8" r="4" fill="#D4D4D4"/><circle cx="73" cy="40" r="4" fill="#D4D4D4"/><rect x="5" y="5" width="22" height="6" rx="1" fill="#E5E5E5"/><rect x="5" y="16" width="34" height="6" rx="1" fill="#FFFFFF"/><rect x="5" y="26" width="34" height="6" rx="1" fill="#E5E5E5"/><rect x="81" y="37" width="13" height="2" rx="1" fill="#A3A3A3"/><rect x="96" y="37" width="19" height="2" rx="1" fill="#A3A3A3"/><rect x="81" y="42" width="8" height="2" rx="1" fill="#E5E5E5"/><rect x="91" y="42" width="15" height="2" rx="1" fill="#E5E5E5"/><rect x="69" y="47" width="8" height="2" rx="1" fill="#E5E5E5"/><rect x="94" y="47" width="16" height="2" rx="1" fill="#E5E5E5"/><rect x="5" y="36" width="34" height="6" rx="1" fill="#F5F5F5"/><rect x="5" y="46" width="34" height="6" rx="1" fill="#F5F5F5"/><rect x="5" y="56" width="34" height="6" rx="1" fill="#F5F5F5"/><rect x="69" y="53" width="84" height="47" rx="4" fill="#E5E5E5"/></g><rect width="177" height="140" fill="url(#cm_grad_s)" fill-opacity="0.06"/></g><defs><linearGradient id="cm_grad_s" x1="88.5" y1="0" x2="88.5" y2="140" gradientUnits="userSpaceOnUse"><stop offset="0.56" stop-opacity="0"/><stop offset="1"/></linearGradient><clipPath id="cm_clip_s"><rect width="177" height="140" fill="white"/></clipPath></defs></svg>`;
+
+function renderColorModeGrid() {{
+  const grid = document.getElementById('colorModeGrid');
+  if (!grid) return;
+  const cur = activeColorMode();
+  const svgs = {{ light: CAMPSITE_SVG_LIGHT, dark: CAMPSITE_SVG_DARK, system: CAMPSITE_SVG_SYSTEM }};
+  const modes = STATE.color_modes || [
+    {{ id: 'light', label: 'Light' }},
+    {{ id: 'dark', label: 'Dark' }},
+    {{ id: 'system', label: 'System' }},
+  ];
+  grid.innerHTML = modes.map((m) => {{
+    const sel = m.id === cur;
+    return `
+      <button class="cm-card" type="button" role="radio" aria-checked="${{sel ? 'true' : 'false'}}" tabindex="${{sel ? '0' : '-1'}}" data-color-mode="${{esc(m.id)}}" data-mode="${{esc(m.id)}}">
+        <span class="cm-mock" aria-hidden="true">${{svgs[m.id] || CAMPSITE_SVG_DARK}}</span>
+        <span class="cm-pill-wrap">
+          <span class="cm-pill">${{esc(m.label)}}</span>
+          <span class="cm-bar" aria-hidden="true"></span>
+        </span>
+      </button>
+    `;
+  }}).join('');
+  const sum = document.getElementById('sumColorMode');
+  if (sum) {{
+    const resolved = isResolvedDarkMode() ? 'Dark' : 'Light';
+    sum.textContent = cur === 'system'
+      ? `System (resolved: ${{resolved}}) · Websites follow prefers-color-scheme`
+      : `${{resolved}} mode · Chrome & websites synced`;
+  }}
+}}
+
+function renderPresetGrid() {{
+  const grid = document.getElementById('presetGrid');
+  if (!grid) return;
+  const presets = STATE.theme_presets || [];
+  const activeId = activeThemePresetId();
+  const dark = isResolvedDarkMode();
+  const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+  let activeLabel = 'Custom';
+  grid.innerHTML = presets.map((p) => {{
+    const active = p.id === activeId;
+    if (active) activeLabel = p.label;
+    const c = resolvePresetTokens(p, dark);
+    return `
+      <button class="rare-card" type="button" role="radio" aria-checked="${{active ? 'true' : 'false'}}" tabindex="${{active ? '0' : '-1'}}" data-preset="${{esc(p.id)}}">
+        <div class="rare-thumb" style="background:${{esc(c.bg)}};border:1px solid ${{esc(c.border)}}" aria-hidden="true">
+          <div class="rare-side">
+            <div class="rare-sline" style="width:70%;background:${{esc(c.accent)}}"></div>
+            <div class="rare-sline" style="width:88%;background:${{esc(c.surface)}}"></div>
+            <div class="rare-sline" style="width:62%;background:${{esc(c.surface)}}"></div>
+          </div>
+          <div class="rare-canvas" style="background:${{esc(c.surface)}};border:1px solid ${{esc(c.border)}}">
+            <div class="rare-head" style="background:${{esc(c.text)}};opacity:0.86"></div>
+            <div class="rare-lines">
+              <div class="rare-line" style="width:92%;background:${{esc(c.muted)}};opacity:0.55"></div>
+              <div class="rare-line" style="width:68%;background:${{esc(c.muted)}};opacity:0.4"></div>
+            </div>
+            <div class="rare-cta" style="background:${{esc(c.accent)}}"></div>
+          </div>
+        </div>
+        <div class="rare-foot">
+          <span class="rare-name">${{esc(p.label)}}</span>
+          <span class="rare-meta">
+            <span class="sw-stack" aria-hidden="true">
+              <span class="sw-dot" style="background:${{esc(c.bg)}}"></span>
+              <span class="sw-dot" style="background:${{esc(c.surface)}}"></span>
+              <span class="sw-dot" style="background:${{esc(c.accent)}}"></span>
+            </span>
+            ${{checkSvg}}
+          </span>
+        </div>
+      </button>
+    `;
+  }}).join('');
+  const th = STATE.theme || {{}};
+  const sum = document.getElementById('sumAppearance');
+  if (sum) {{
+    sum.textContent = `${{activeLabel}} (${{dark ? 'Dark' : 'Light'}}) · ${{activeShellLayout() === 'top_bar' ? 'Top Bar' : 'Left Sidebar'}} · ${{th.accent || '#ea5829'}}`;
+  }}
+}}
+
+function renderShellLayoutGrid() {{
+  const grid = document.getElementById('shellLayoutGrid');
+  if (!grid) return;
+  const cur = activeShellLayout();
+  const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+  const items = [
+    {{
+      id: 'left_sidebar',
+      title: 'Left Sidebar',
+      sub: 'Zen-style collapsible vertical rail with hover-edge auto-reveal & full-height viewport.',
+      wire: `<div class="shell-wire"><div class="shell-rail"><div class="shell-pill acc" style="width:85%"></div><div class="shell-pill" style="width:100%"></div><div class="shell-pill" style="width:72%"></div></div><div class="shell-page"></div></div>`,
+    }},
+    {{
+      id: 'top_bar',
+      title: 'Top Bar',
+      sub: 'Classic minimal horizontal tab strip and centered address bar along the top edge.',
+      wire: `<div class="shell-wire top"><div class="shell-topstrip"><div class="shell-pill acc" style="width:24%"></div><div class="shell-pill" style="width:20%"></div><div class="shell-pill" style="width:36%;margin-left:auto"></div></div><div class="shell-page"></div></div>`,
+    }},
+  ];
+  grid.innerHTML = items.map((it) => {{
+    const sel = it.id === cur;
+    return `
+      <button class="shell-card" type="button" role="radio" aria-checked="${{sel ? 'true' : 'false'}}" tabindex="${{sel ? '0' : '-1'}}" data-shell-layout="${{it.id}}">
+        ${{it.wire}}
+        <div>
+          <div class="shell-head"><span class="shell-title">${{it.title}}</span>${{checkSvg}}</div>
+          <div class="shell-sub">${{it.sub}}</div>
+        </div>
+      </button>
+    `;
+  }}).join('');
+}}
+
+function renderBackdropGallery() {{
+  const catsEl = document.getElementById('bdCatTabs');
+  const gridEl = document.getElementById('bdGalleryGrid');
+  if (!catsEl || !gridEl) return;
+  const all = STATE.home_backdrops || [];
+  const activeId = (document.getElementById('cfgHomeBackdrop') || {{}}).value || 'flat';
+  const catNames = ['All'];
+  for (const b of all) {{
+    if (b.category && !catNames.includes(b.category)) catNames.push(b.category);
+  }}
+  catsEl.innerHTML = catNames.map((c) => `
+    <button class="bd-cat-btn${{c === bdCatFilter ? ' active' : ''}}" type="button" data-bd-cat="${{esc(c)}}">${{esc(c)}}</button>
+  `).join('');
+  const filtered = bdCatFilter === 'All' ? all : all.filter((b) => b.category === bdCatFilter);
+  const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
+  gridEl.innerHTML = filtered.map((b) => {{
+    const active = b.id === activeId;
+    return `
+      <button class="bd-tile${{active ? ' active' : ''}}" type="button" data-home-backdrop="${{esc(b.id)}}" title="${{esc(b.hint || '')}}">
+        <div class="bd-tile-info">
+          <div class="bd-tile-name">${{esc(b.label)}}</div>
+          <div class="bd-tile-cat">${{b.animated ? '<span class="bd-live-dot" aria-hidden="true"></span>' : ''}}<span>${{esc(b.category || 'Minimal')}}</span></div>
+        </div>
+        ${{checkSvg}}
+      </button>
+    `;
+  }}).join('');
+}}
+
+if (typeof window !== 'undefined' && window.matchMedia) {{
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const onSysChange = (ev) => {{
+    systemPrefersDark = !!ev.matches;
+    if (activeColorMode() === 'system') {{
+      const preset = (STATE.theme_presets || []).find((p) => p.id === activeThemePresetId());
+      const resolved = resolvePresetTokens(preset, systemPrefersDark);
+      renderColorModeGrid();
+      renderPresetGrid();
+      if (resolved) saveCurrentSettings(resolved);
+    }} else {{
+      renderColorModeGrid();
+    }}
+  }};
+  if (mq.addEventListener) mq.addEventListener('change', onSysChange);
+}}
 
 function activeFontObj() {{
   const id = (STATE.config && STATE.config.font_preset) || 'apple_sf';
@@ -2900,18 +3493,20 @@ function renderLivePreview(th) {{
   }} else if (th.window_controls === 'pill_icons') {{
     ctrls = `<span class="pv-ctrl-pill" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};display:inline-flex;align-items:center">${{minSvg}}</span><span class="pv-ctrl-pill" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};display:inline-flex;align-items:center">${{clsSvg}}</span>`;
   }}
-  host.innerHTML = `
-    <div class="preview-frame" style="background:${{bg}};border-color:${{bdr}};font-family:${{esc(pvFont)}}">
-      <div class="pv-bar" style="padding:${{padY}} 2px">
-        <span class="pv-nav" style="color:${{mut}}">
-          ${{sideSvg}}${{chevL}}${{chevR}}
-        </span>
-        <span class="pv-url" style="background:${{surf}};border:1px solid ${{bdr}};color:${{mut}}">
-          <span>zenko://home</span>${{starSvg}}
-        </span>
-        <span class="pv-ctrls">${{ctrls}}</span>
+  const isTopBar = activeShellLayout() === 'top_bar';
+  const bodyHtml = isTopBar
+    ? `<div style="display:flex;gap:6px;margin-bottom:6px">
+        <div class="pv-tab" style="background:${{surf}};border:1px solid ${{acc}};color:${{txt}};flex:0 0 84px">Settings</div>
+        <div class="pv-tab" style="color:${{mut}};border:1px solid ${{bdr}};flex:0 0 84px">Start page</div>
       </div>
-      <div class="pv-body">
+      <div class="pv-page" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};height:68px">
+        <div class="pv-page-top">
+          <span style="font-family:${{esc(pvDisp)}}">Zenko Browser</span>
+          <span class="pv-page-meta" style="color:${{mut}}">${{esc(fontObj ? fontObj.label : 'SF Pro')}}</span>
+        </div>
+        <div class="pv-accent-bar" style="background:${{acc}}"></div>
+      </div>`
+    : `<div class="pv-body">
         <div class="pv-side" style="background:${{bg}}">
           <div class="pv-tab" style="background:${{surf}};border:1px solid ${{acc}};color:${{txt}}">Settings</div>
           <div class="pv-tab" style="color:${{mut}}">Start page</div>
@@ -2923,7 +3518,19 @@ function renderLivePreview(th) {{
           </div>
           <div class="pv-accent-bar" style="background:${{acc}}"></div>
         </div>
+      </div>`;
+  host.innerHTML = `
+    <div class="preview-frame" style="background:${{bg}};border-color:${{bdr}};font-family:${{esc(pvFont)}}">
+      <div class="pv-bar" style="padding:${{padY}} 2px">
+        <span class="pv-nav" style="color:${{mut}}">
+          ${{sideSvg}}${{chevL}}${{chevR}}
+        </span>
+        <span class="pv-url" style="background:${{surf}};border:1px solid ${{bdr}};color:${{mut}}">
+          <span>zenko://home</span>${{starSvg}}
+        </span>
+        <span class="pv-ctrls">${{ctrls}}</span>
       </div>
+      ${{bodyHtml}}
     </div>
   `;
 }}
@@ -3131,34 +3738,10 @@ function hydrateControls() {{
   document.getElementById('sumGeneral').textContent =
     `${{curEng ? curEng.label : 'DuckDuckGo'}} · ${{cfg.viewport_width || 1280}} × ${{cfg.viewport_height || 840}} px · Session restore ${{cfg.restore_last_session ? 'on' : 'off'}}`;
 
+  renderColorModeGrid();
+  renderPresetGrid();
+  renderShellLayoutGrid();
   renderLivePreview(th);
-
-  const checkSvg = '<svg class="preset-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>';
-  let activePresetLabel = 'Custom';
-  const presets = STATE.theme_presets || [];
-  document.getElementById('presetGrid').innerHTML = presets.map((p, idx) => {{
-    const active = (th.bg || '').toLowerCase() === p.bg.toLowerCase() && (th.accent || '').toLowerCase() === p.accent.toLowerCase();
-    if (active) activePresetLabel = p.label;
-    const spanCls = (presets.length % 2 === 1 && idx === presets.length - 1) ? ' preset-span' : '';
-    return `
-      <button class="preset${{active ? ' active' : ''}}${{spanCls}}" data-preset="${{esc(p.id)}}" type="button">
-        <div class="preset-left">
-          <span class="sw-stack" aria-hidden="true">
-            <span class="sw-dot" style="background:${{esc(p.bg)}}"></span>
-            <span class="sw-dot" style="background:${{esc(p.surface)}}"></span>
-            <span class="sw-dot" style="background:${{esc(p.accent)}}"></span>
-          </span>
-          <div style="min-width:0">
-            <div class="preset-name">${{esc(p.label)}}</div>
-            <div class="preset-mode">${{esc(p.mode)}}</div>
-          </div>
-        </div>
-        ${{checkSvg}}
-      </button>
-    `;
-  }}).join('');
-  document.getElementById('sumAppearance').textContent =
-    `${{activePresetLabel}} · ${{th.chrome_style || 'minimal'}} bar · ${{th.accent || '#ea5829'}}`;
 
   const accentVal = /^#[0-9a-fA-F]{{6}}$/.test(th.accent || '') ? th.accent : '#ea5829';
   document.getElementById('cfgAccentColor').value = accentVal;
@@ -3184,6 +3767,7 @@ function hydrateControls() {{
     backdrop: 'flat',
     wallpaper_url: '',
     wallpaper_dim: 55,
+    wallpaper_blur: 0,
   }}, cfg.home || {{}});
   document.getElementById('cfgHomeClock').checked = hc.show_clock !== false;
   document.getElementById('cfgHomeClock24').checked = hc.clock_24h !== false;
@@ -3196,13 +3780,17 @@ function hydrateControls() {{
   renderDropdown('cfgHomeColumns', STATE.home_columns || [], String(hc.shortcut_columns || 6));
   renderDropdown('cfgHomeStyle', STATE.home_shortcut_styles || [], hc.shortcut_style || 'tiles');
   renderDropdown('cfgHomeAlign', STATE.home_alignments || [], hc.alignment || 'center');
-  renderDropdown('cfgHomeBackdrop', STATE.home_backdrops || [], hc.backdrop || 'flat');
+  document.getElementById('cfgHomeBackdrop').value = hc.backdrop || 'flat';
+  renderBackdropGallery();
   if (document.activeElement !== document.getElementById('cfgHomeWallpaperUrl')) {{
     document.getElementById('cfgHomeWallpaperUrl').value = hc.wallpaper_url || '';
   }}
   const dimVal = Math.max(0, Math.min(90, Number(hc.wallpaper_dim ?? 55)));
   document.getElementById('cfgHomeWallpaperDim').value = String(dimVal);
   document.getElementById('homeDimVal').textContent = dimVal + '%';
+  const blurVal = Math.max(0, Math.min(24, Number(hc.wallpaper_blur ?? 0)));
+  document.getElementById('cfgHomeWallpaperBlur').value = String(blurVal);
+  document.getElementById('homeBlurVal').textContent = blurVal + 'px';
   renderHomePreview(hc, th);
 
   document.getElementById('cfgTrackers').checked = Boolean(cfg.block_trackers);
@@ -3404,6 +3992,7 @@ function saveCurrentSettings(themePatch) {{
     backdrop: document.getElementById('cfgHomeBackdrop').value || 'flat',
     wallpaper_url: (document.getElementById('cfgHomeWallpaperUrl').value || '').trim(),
     wallpaper_dim: Math.max(0, Math.min(90, Number(document.getElementById('cfgHomeWallpaperDim').value) || 0)),
+    wallpaper_blur: Math.max(0, Math.min(24, Number(document.getElementById('cfgHomeWallpaperBlur').value) || 0)),
   }};
   const patch = {{
     search_engine: document.getElementById('cfgSearch').value,
@@ -3444,14 +4033,25 @@ function saveCurrentSettings(themePatch) {{
     debug_logging: document.getElementById('cfgDebug').checked,
     font_preset: (STATE.config && STATE.config.font_preset) || 'apple_sf',
     icon_pack: (STATE.config && STATE.config.icon_pack) || 'lucide_animated',
+    theme_preset: activeThemePresetId(),
+    color_mode: activeColorMode(),
+    shell_layout: activeShellLayout(),
     home: homeCfg,
     theme: nextTheme,
   }};
   STATE.theme = nextTheme;
-  STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ home: homeCfg }});
+  STATE.config = Object.assign({{}}, STATE.config || {{}}, {{
+    theme_preset: patch.theme_preset,
+    color_mode: patch.color_mode,
+    shell_layout: patch.shell_layout,
+    home: homeCfg,
+  }});
   applyLiveCssVars(nextTheme);
   applyLiveFontVars(activeFontObj());
   applyActiveIconPackDom(activeIconPackId());
+  renderColorModeGrid();
+  renderPresetGrid();
+  renderShellLayoutGrid();
   renderLivePreview(nextTheme);
   renderHomePreview(homeCfg, nextTheme);
   setStamp('Saving...');
@@ -3566,11 +4166,14 @@ function renderHomePreview(hc, th) {{
   const isCustom = hc.backdrop === 'custom';
   const wallRow = document.getElementById('homeWallRow');
   const dimRow = document.getElementById('homeDimRow');
+  const blurRow = document.getElementById('homeBlurRow');
   if (wallRow) wallRow.style.display = isCustom ? '' : 'none';
   if (dimRow) dimRow.style.display = isCustom ? '' : 'none';
+  if (blurRow) blurRow.style.display = isCustom ? '' : 'none';
+  const bdMeta = (STATE.home_backdrops || []).find((b) => b.id === hc.backdrop);
   const sum = document.getElementById('sumHome');
   if (sum) {{
-    sum.textContent = `${{hc.backdrop || 'flat'}} · ${{hc.alignment || 'center'}} · ${{hc.shortcut_style || 'tiles'}} (${{hc.shortcut_columns || 6}} cols)`;
+    sum.textContent = `${{bdMeta ? bdMeta.label : (hc.backdrop || 'flat')}} · ${{hc.alignment || 'center'}} · ${{hc.shortcut_style || 'tiles'}} (${{hc.shortcut_columns || 6}} cols)`;
   }}
   let bgDecor = '';
   if (hc.backdrop === 'grid') {{
@@ -3579,11 +4182,10 @@ function renderHomePreview(hc, th) {{
     bgDecor = `background-image:linear-gradient(${{bdr}} 1.5px,transparent 1.5px),linear-gradient(90deg,${{bdr}} 1.5px,transparent 1.5px);background-size:14px 14px;`;
   }} else if (hc.backdrop === 'glow') {{
     bgDecor = `box-shadow:inset 0 28px 46px -22px ${{acc}};`;
-  }} else if (hc.backdrop === 'custom' && hc.wallpaper_url) {{
-    const safeUrl = String(hc.wallpaper_url).replace(/["\\\r\n]/g, '');
-    bgDecor = `background-image:url("${{safeUrl}}");background-size:cover;background-position:center;`;
   }}
-  const dimOp = isCustom && hc.wallpaper_url ? (Math.max(0, Math.min(90, Number(hc.wallpaper_dim ?? 55))) / 100) : 0;
+  const safeWallUrl = (isCustom && hc.wallpaper_url) ? String(hc.wallpaper_url).replace(/["\\\r\n]/g, '') : '';
+  const blurPx = Math.max(0, Math.min(24, Number(hc.wallpaper_blur ?? 0)));
+  const dimOp = isCustom && safeWallUrl ? (Math.max(0, Math.min(90, Number(hc.wallpaper_dim ?? 55))) / 100) : 0;
   const justify = hc.alignment === 'top' ? 'flex-start' : 'center';
   const greetHtml = hc.greeting_text
     ? `<div style="font-size:10px;color:${{hc.show_clock ? mut : txt}};font-weight:500">${{esc(hc.greeting_text)}}</div>`
@@ -3609,23 +4211,79 @@ function renderHomePreview(hc, th) {{
     }}).join('');
     scHtml = `<div style="display:grid;grid-template-columns:repeat(${{count}},minmax(0,1fr));gap:6px;width:${{hc.shortcut_style === 'compact' ? '72%' : '62%'}}">${{items}}</div>`;
   }}
-  host.innerHTML = `
-    <div style="position:relative;height:148px;border-radius:12px;border:1px solid ${{bdr}};background-color:${{bg}};${{bgDecor}}overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:${{justify}};gap:9px;padding:16px 14px">
-      ${{dimOp > 0 ? `<div style="position:absolute;inset:0;background:${{bg}};opacity:${{dimOp}}"></div>` : ''}}
-      <div style="position:relative;z-index:1;width:100%;display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center">
-        ${{(greetHtml || clockHtml || dateHtml) ? `<div>${{greetHtml}}${{clockHtml}}${{dateHtml}}</div>` : ''}}
-        ${{searchHtml}}
-        ${{scHtml}}
+  if (!document.getElementById('homePrevFrame')) {{
+    host.innerHTML = `
+      <div id="homePrevFrame" style="position:relative;height:186px;border-radius:12px;border:1px solid ${{bdr}};background-color:${{bg}};overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:${{justify}};gap:9px;padding:16px 14px">
+        <div id="homePrevWall" style="position:absolute;inset:-10px;background-size:cover;background-position:center;pointer-events:none;display:none"></div>
+        <div id="homePrevScrim" style="position:absolute;inset:0;pointer-events:none;opacity:0"></div>
+        <div class="bg-rb-host" id="homePrevCanvas" aria-hidden="true"></div>
+        <div id="homePrevOverlay" style="position:relative;z-index:1;width:100%;display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center;pointer-events:none"></div>
       </div>
-    </div>
-  `;
+    `;
+  }}
+  const frameEl = document.getElementById('homePrevFrame');
+  const wallEl = document.getElementById('homePrevWall');
+  const scrimEl = document.getElementById('homePrevScrim');
+  const overEl = document.getElementById('homePrevOverlay');
+  if (frameEl) {{
+    frameEl.style.borderColor = th.border || '#26262b';
+    frameEl.style.backgroundColor = th.bg || '#0a0a0b';
+    frameEl.style.justifyContent = justify;
+    frameEl.style.backgroundImage = '';
+    frameEl.style.backgroundSize = '';
+    frameEl.style.boxShadow = '';
+    if (hc.backdrop === 'grid') {{
+      frameEl.style.backgroundImage = `linear-gradient(to right,${{th.border || '#26262b'}} 1px,transparent 1px),linear-gradient(to bottom,${{th.border || '#26262b'}} 1px,transparent 1px)`;
+      frameEl.style.backgroundSize = '18px 18px';
+    }} else if (hc.backdrop === 'dots') {{
+      frameEl.style.backgroundImage = `linear-gradient(${{th.border || '#26262b'}} 1.5px,transparent 1.5px),linear-gradient(90deg,${{th.border || '#26262b'}} 1.5px,transparent 1.5px)`;
+      frameEl.style.backgroundSize = '14px 14px';
+    }} else if (hc.backdrop === 'glow') {{
+      frameEl.style.boxShadow = `inset 0 28px 46px -22px ${{th.accent || '#ea5829'}}`;
+    }}
+  }}
+  if (wallEl) {{
+    if (safeWallUrl) {{
+      wallEl.style.display = 'block';
+      wallEl.style.backgroundImage = `url("${{safeWallUrl}}")`;
+      wallEl.style.filter = `blur(${{blurPx}}px)`;
+    }} else {{
+      wallEl.style.display = 'none';
+      wallEl.style.backgroundImage = '';
+    }}
+  }}
+  if (scrimEl) {{
+    scrimEl.style.background = th.bg || '#0a0a0b';
+    scrimEl.style.opacity = String(dimOp);
+  }}
+  if (overEl) {{
+    overEl.innerHTML = `${{(greetHtml || clockHtml || dateHtml) ? `<div>${{greetHtml}}${{clockHtml}}${{dateHtml}}</div>` : ''}}${{searchHtml}}${{scHtml}}`;
+  }}
+  const cv = document.getElementById('homePrevCanvas');
+  if (cv && window.__zenkoMountHomeBg) {{
+    if (!homePrevBgCtrl) {{
+      homePrevBgCtrl = window.__zenkoMountHomeBg(cv);
+    }}
+    const fontObj = activeFontObj();
+    homePrevBgCtrl.setPalette({{
+      bg: th.bg || '#0a0a0b',
+      surface: th.surface || '#141417',
+      border: th.border || '#26262b',
+      text: th.text || '#f5f5f6',
+      muted: th.muted || '#a1a1aa',
+      accent: th.accent || '#ea5829',
+      scheme: (String(th.mode || '').toLowerCase() === 'light') ? 'light' : 'dark',
+      font_mono: (fontObj && fontObj.mono_stack) || 'ui-monospace, monospace',
+    }});
+    homePrevBgCtrl.setMode(activeSec === 'home' ? (hc.backdrop || 'flat') : 'flat');
+  }}
 }}
 
 [
   'cfgRestore', 'cfgLazyRestore', 'cfgBfcache', 'cfgHoverPreconnect',
   'cfgWidth', 'cfgHeight', 'cfgCompactMode',
   'cfgHomeClock', 'cfgHomeClock24', 'cfgHomeDate', 'cfgHomeGreeting',
-  'cfgHomeSearch', 'cfgHomeShortcuts', 'cfgHomeWallpaperUrl', 'cfgHomeWallpaperDim',
+  'cfgHomeSearch', 'cfgHomeShortcuts', 'cfgHomeWallpaperUrl', 'cfgHomeWallpaperDim', 'cfgHomeWallpaperBlur',
   'cfgTrackers', 'cfgYoutubeShield', 'cfgCookieBanners', 'cfgStripTracking',
   'cfgDebounce', 'cfgHttpsFirst', 'cfgFarbling', 'cfgForgetful', 'cfgProxyUrl', 'cfgAllowlist',
   'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
@@ -3649,6 +4307,7 @@ document.getElementById('cfgHomeGreeting').addEventListener('input', (e) => {{
     backdrop: document.getElementById('cfgHomeBackdrop').value || 'flat',
     wallpaper_url: (document.getElementById('cfgHomeWallpaperUrl').value || '').trim(),
     wallpaper_dim: Number(document.getElementById('cfgHomeWallpaperDim').value) || 0,
+    wallpaper_blur: Number(document.getElementById('cfgHomeWallpaperBlur').value) || 0,
   }});
   renderHomePreview(curHome, STATE.theme || {{}});
   clearTimeout(homeGreetTimer);
@@ -3661,6 +4320,18 @@ document.getElementById('cfgHomeWallpaperDim').addEventListener('input', (e) => 
     backdrop: document.getElementById('cfgHomeBackdrop').value || 'flat',
     wallpaper_url: (document.getElementById('cfgHomeWallpaperUrl').value || '').trim(),
     wallpaper_dim: Number(e.target.value) || 0,
+    wallpaper_blur: Number(document.getElementById('cfgHomeWallpaperBlur').value) || 0,
+  }});
+  renderHomePreview(curHome, STATE.theme || {{}});
+}});
+
+document.getElementById('cfgHomeWallpaperBlur').addEventListener('input', (e) => {{
+  document.getElementById('homeBlurVal').textContent = e.target.value + 'px';
+  const curHome = Object.assign({{}}, (STATE.config && STATE.config.home) || {{}}, {{
+    backdrop: document.getElementById('cfgHomeBackdrop').value || 'flat',
+    wallpaper_url: (document.getElementById('cfgHomeWallpaperUrl').value || '').trim(),
+    wallpaper_dim: Number(document.getElementById('cfgHomeWallpaperDim').value) || 0,
+    wallpaper_blur: Number(e.target.value) || 0,
   }});
   renderHomePreview(curHome, STATE.theme || {{}});
 }});
@@ -3671,8 +4342,8 @@ document.getElementById('btnHomeWallUpload').addEventListener('click', () => {{
 document.getElementById('homeWallFile').addEventListener('change', (e) => {{
   const file = e.target.files && e.target.files[0];
   if (!file) return;
-  if (file.size > 1500000) {{
-    setStamp('Image must be under 1.5 MB');
+  if (file.size > 2500000) {{
+    setStamp('Image must be under 2.5 MB');
     return;
   }}
   const reader = new FileReader();
@@ -3680,7 +4351,8 @@ document.getElementById('homeWallFile').addEventListener('change', (e) => {{
     const url = String(reader.result || '');
     if (url.startsWith('data:image/')) {{
       document.getElementById('cfgHomeWallpaperUrl').value = url;
-      renderDropdown('cfgHomeBackdrop', STATE.home_backdrops || [], 'custom');
+      document.getElementById('cfgHomeBackdrop').value = 'custom';
+      renderBackdropGallery();
       saveCurrentSettings(null);
     }}
   }};
@@ -3700,10 +4372,14 @@ document.getElementById('btnHomeReset').addEventListener('click', () => {{
   renderDropdown('cfgHomeColumns', STATE.home_columns || [], '6');
   renderDropdown('cfgHomeStyle', STATE.home_shortcut_styles || [], 'tiles');
   renderDropdown('cfgHomeAlign', STATE.home_alignments || [], 'center');
-  renderDropdown('cfgHomeBackdrop', STATE.home_backdrops || [], 'flat');
+  document.getElementById('cfgHomeBackdrop').value = 'flat';
+  bdCatFilter = 'All';
+  renderBackdropGallery();
   document.getElementById('cfgHomeWallpaperUrl').value = '';
   document.getElementById('cfgHomeWallpaperDim').value = '55';
   document.getElementById('homeDimVal').textContent = '55%';
+  document.getElementById('cfgHomeWallpaperBlur').value = '0';
+  document.getElementById('homeBlurVal').textContent = '0px';
   saveCurrentSettings(null);
 }});
 
@@ -3751,6 +4427,26 @@ document.addEventListener('click', (e) => {{
       applySearchFilter();
     }}
     renderNav();
+    if (homePrevBgCtrl) {{
+      homePrevBgCtrl.setMode(activeSec === 'home' ? (document.getElementById('cfgHomeBackdrop').value || 'flat') : 'flat');
+    }}
+    return;
+  }}
+
+  const modeBtn = e.target.closest('[data-color-mode]');
+  if (modeBtn) {{
+    const nextMode = modeBtn.dataset.colorMode || 'dark';
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ color_mode: nextMode }});
+    const dark = isResolvedDarkMode();
+    const preset = (STATE.theme_presets || []).find((p) => p.id === activeThemePresetId());
+    const resolved = resolvePresetTokens(preset, dark);
+    if (resolved) {{
+      document.getElementById('cfgAccentColor').value = resolved.accent;
+      document.getElementById('cfgAccentHex').value = resolved.accent;
+      saveCurrentSettings(resolved);
+    }} else {{
+      saveCurrentSettings({{ mode: dark ? 'dark' : 'light' }});
+    }}
     return;
   }}
 
@@ -3758,16 +4454,40 @@ document.addEventListener('click', (e) => {{
   if (presetBtn) {{
     const found = (STATE.theme_presets || []).find((p) => p.id === presetBtn.dataset.preset);
     if (found) {{
-      saveCurrentSettings({{
-        bg: found.bg,
-        surface: found.surface,
-        border: found.border,
-        text: found.text,
-        muted: found.muted,
-        accent: found.accent,
-        mode: found.mode,
-      }});
+      STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ theme_preset: found.id }});
+      const resolved = resolvePresetTokens(found, isResolvedDarkMode());
+      if (resolved) {{
+        document.getElementById('cfgAccentColor').value = resolved.accent;
+        document.getElementById('cfgAccentHex').value = resolved.accent;
+        saveCurrentSettings(resolved);
+      }}
     }}
+    return;
+  }}
+
+  const shellBtn = e.target.closest('[data-shell-layout]');
+  if (shellBtn) {{
+    const nextLayout = shellBtn.dataset.shellLayout === 'top_bar' ? 'top_bar' : 'left_sidebar';
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ shell_layout: nextLayout }});
+    renderShellLayoutGrid();
+    renderLivePreview(STATE.theme || {{}});
+    saveCurrentSettings(null);
+    return;
+  }}
+
+  const bdCatBtn = e.target.closest('[data-bd-cat]');
+  if (bdCatBtn) {{
+    bdCatFilter = bdCatBtn.dataset.bdCat || 'All';
+    renderBackdropGallery();
+    return;
+  }}
+
+  const bdTile = e.target.closest('[data-home-backdrop]');
+  if (bdTile) {{
+    const nextBd = bdTile.dataset.homeBackdrop || 'flat';
+    document.getElementById('cfgHomeBackdrop').value = nextBd;
+    renderBackdropGallery();
+    saveCurrentSettings(null);
     return;
   }}
 
@@ -3897,6 +4617,23 @@ document.addEventListener('keydown', (e) => {{
     return;
   }}
 
+  const radioGroup = document.activeElement && document.activeElement.closest('[role="radiogroup"]');
+  if (radioGroup && ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) {{
+    const radios = Array.from(radioGroup.querySelectorAll('[role="radio"]'));
+    const cur = radios.indexOf(document.activeElement);
+    if (cur >= 0 && radios.length > 1) {{
+      e.preventDefault();
+      let next = cur;
+      if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = radios.length - 1;
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (cur + 1) % radios.length;
+      else next = (cur - 1 + radios.length) % radios.length;
+      radios[next].focus();
+      radios[next].click();
+      return;
+    }}
+  }}
+
   if (e.key === '/' && document.activeElement !== searchEl && !['INPUT','SELECT','TEXTAREA'].includes((document.activeElement || {{}}).tagName)) {{
     e.preventDefault();
     searchEl.focus();
@@ -3907,7 +4644,7 @@ renderNav();
 hydrateControls();
 </script>
 </body>
-</html>"#,
+</html>"##,
         app_name = ZBROWSER_APP_NAME,
         pkg_version = env!("CARGO_PKG_VERSION"),
         font_ui = font.css_stack,
@@ -3915,6 +4652,8 @@ hydrateControls();
         font_mono = font.mono_stack,
         font_tracking = font.letter_spacing,
         icon_motion_css = ZENKO_ICON_MOTION_CSS,
+        home_bg_host_css = ZENKO_HOME_BG_HOST_CSS,
+        home_bg_js = ZENKO_HOME_BACKGROUNDS_JS,
     )
 }
 
@@ -4176,6 +4915,13 @@ mod tests {
         assert!(set_html.contains("cfgYoutubeShield"));
         assert!(set_html.contains("cfgAdblockLevel"));
         assert!(set_html.contains("cfgCustomRules"));
+        assert!(set_html.contains("colorModeGrid"));
+        assert!(set_html.contains("shellLayoutGrid"));
+        assert!(set_html.contains("bdGalleryGrid"));
+        assert!(set_html.contains("cfgHomeWallpaperBlur"));
+        assert!(set_html.contains("antigravity"));
+        assert!(set_html.contains("hyperspeed"));
+        assert!(set_html.contains("shape_grid"));
         assert!(!set_html.contains("<select"));
         assert!(!set_html.contains("radial-gradient"));
         assert!(!set_html.contains("backdrop-filter"));

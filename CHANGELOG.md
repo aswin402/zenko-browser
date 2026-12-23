@@ -2,6 +2,21 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.24] - 2026-12-23
+
+### Added
+- **Light / Dark / System Theme Toggle & Global Website `prefers-color-scheme` Sync ([registry.rs](crates/zenko-browser-core/src/registry.rs), [internal_pages.rs](crates/zenko-ui/src/internal_pages.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [engine_cross.rs](crates/zenko-webkit/src/engine_cross.rs)):**
+  - Added the Campsite-style 3-card `Light` / `Dark` / `System` radio selector in `zenko://settings` → **Appearance** with miniature Light, Dark, and diagonal-split System browser preview SVGs, floating pills, animated accent underline, keyboard navigation, and live OS `prefers-color-scheme` tracking (`detect_system_prefers_dark`).
+  - Propagated active Dark/Light mode live to **all websites** via GTK3 `gtk-application-prefer-dark-theme` (`apply_gtk_prefer_dark_theme`) and `:root { color-scheme: dark|light; }` WebKit user stylesheet without page reloads (plus cross-platform `documentElement.style.colorScheme` sync on macOS/Windows).
+- **Unified Dual-Mode Theme Palette Selector ([registry.rs](crates/zenko-browser-core/src/registry.rs), [internal_pages.rs](crates/zenko-ui/src/internal_pages.rs)):**
+  - Unified `ZBROWSER_THEME_PRESETS` into 6 dual-mode 60/30/10 families (**Obsidian Vermilion**, **Midnight Cobalt**, **Forest Slate**, **Graphite Amber**, **Atelier Rose**, **Monochrome Ink**), each holding paired Dark and Light tokens resolved automatically by `resolve_theme_for_mode`.
+  - Replaced separate dark/light cards with a Rare UI-style 4:3 miniature preview card selector (one unified card per palette family that flips dynamically with Light/Dark/System mode).
+- **Switchable Shell Layout (`Left Sidebar` ↔ `Top Bar`) ([config.rs](crates/zenko-browser-core/src/config.rs), [chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [sidebar_shell.rs](crates/zenko-ui/src/sidebar_shell.rs), [engine_cross.rs](crates/zenko-webkit/src/engine_cross.rs)):**
+  - Added a live zero-restart **Navigation shell layout** switcher in **Appearance → Navigation & window chrome** letting users toggle between Zenko's collapsible hover-edge **Left Sidebar** and a classic minimal horizontal **Top Bar** (`box#zenko-topbar` on Linux GTK3 and horizontal `zenko://sidebar` mode on macOS/Windows) with shared frecency URL autocomplete, horizontal favicons tab strip, and full utility/window controls.
+- **Exact Official React Bits Animated Backgrounds (All 26) & Wallpaper Blur on `zenko://home` ([constants.rs](crates/zenko-browser-core/src/constants.rs), [config.rs](crates/zenko-browser-core/src/config.rs), [home_backgrounds.rs](crates/zenko-ui/src/home_backgrounds.rs), [start_page.rs](crates/zenko-ui/src/start_page.rs), [internal_pages.rs](crates/zenko-ui/src/internal_pages.rs)):**
+  - Bundled all **26 exact official `@react-bits/*-TS-TW` components** (`Antigravity`, `ParticleRays`, `GradientASCII`, `PatternWaves`, `GhostFibers`, `Topography`, `LightTunnel`, `Lightfall`, `LightPillar`, `Silk`, `SideRays`, `LightRays`, `PixelBlast`, `LineWaves`, `SoftAurora`, `Particles`, `Grainient`, `GridScan`, `PixelSnow`, `Lightning`, `PrismaticBurst`, `Galaxy`, `Dither`, `Hyperspeed`, `LetterGlitch`, `ShapeGrid`) verbatim as gzip-compressed browser bundles (`crates/zenko-ui/assets/backgrounds/*.js.gz`, ~312 KB total) executed by a ~2.5 KB zero-dependency micro-hook runtime (`window.__zenkoRB`) with zero Node.js, zero React runtime, and zero network requests.
+  - Wired lazy on-demand serving via `zenko://bg/<id>.js` across Linux WebKit2GTK and macOS/Windows `wry` (`0 KB` RAM for inactive backgrounds), frame-0 inline loading on `zenko://home`, live WebGL2/Canvas preview inside `zenko://settings` → **Home**, categorized 31-backdrop gallery, and custom background image upload (up to `2.5 MB`) with scrim dim (`0–90%`) and blur (`0–24 px`).
+
 ## [0.1.23] - 2026-12-23
 
 ### Added

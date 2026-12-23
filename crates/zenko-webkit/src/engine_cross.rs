@@ -98,6 +98,9 @@ pub struct CrossLaunchConfig {
     pub debug_logging: bool,
     pub font_preset: String,
     pub icon_pack: String,
+    pub theme_preset: String,
+    pub color_mode: String,
+    pub shell_layout: String,
     pub home_config: HomePageConfig,
     pub theme: BrowserThemeColors,
 }
@@ -269,6 +272,20 @@ fn build_zenko_protocol_response(
     shared: &Arc<RwLock<SharedRenderState>>,
     raw_uri: &str,
 ) -> Response<Cow<'static, [u8]>> {
+    let trimmed_raw = raw_uri.trim();
+    if let Some(bg_path) = trimmed_raw
+        .strip_prefix("zenko://bg/")
+        .or_else(|| trimmed_raw.strip_prefix("http://zenko.bg/"))
+        .or_else(|| trimmed_raw.strip_prefix("https://zenko.bg/"))
+    {
+        let clean_id = bg_path.split(['?', '#']).next().unwrap_or("");
+        let js = zenko_ui::home_backgrounds::decompress_background_js(clean_id).unwrap_or_default();
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header(CONTENT_TYPE, "application/javascript; charset=utf-8")
+            .body(Cow::Owned(js.into_bytes()))
+            .unwrap_or_else(|_| Response::new(Cow::Borrowed(b"")));
+    }
     let norm = normalize_internal_uri(raw_uri);
     let html = match shared.read() {
         Ok(st) => {
@@ -371,30 +388,38 @@ impl CrossApp {
 
     fn layout_all(&self) {
         let (win_w, win_h) = self.logical_window_size();
-        let sb_w = self.sidebar_width().min(win_w * 0.45);
-        let _ = self.sidebar_view.set_bounds(make_rect(0.0, 0.0, sb_w, win_h));
-
-        let content_x = sb_w;
-        let content_w = (win_w - sb_w).max(160.0);
+        let is_top_bar = self.cfg.shell_layout.eq_ignore_ascii_case("top_bar");
+        let (content_x, content_y, content_w, content_area_h) = match is_top_bar {
+            true => {
+                let tb_h = 80.0_f64.min(win_h * 0.3);
+                let _ = self.sidebar_view.set_bounds(make_rect(0.0, 0.0, win_w, tb_h));
+                (0.0, tb_h, win_w.max(160.0), (win_h - tb_h).max(160.0))
+            }
+            false => {
+                let sb_w = self.sidebar_width().min(win_w * 0.45);
+                let _ = self.sidebar_view.set_bounds(make_rect(0.0, 0.0, sb_w, win_h));
+                (sb_w, 0.0, (win_w - sb_w).max(160.0), win_h.max(160.0))
+            }
+        };
         let dt_h = match self.devtools_open {
-            true => (win_h * 0.40).clamp(200.0, win_h * 0.65),
+            true => (content_area_h * 0.40).clamp(200.0, content_area_h * 0.65),
             false => 0.0,
         };
-        let content_h = (win_h - dt_h).max(160.0);
+        let content_h = (content_area_h - dt_h).max(160.0);
 
         for (i, tab) in self.tabs.iter().enumerate() {
             if let Some(ref view) = tab.view {
                 let is_active = i == self.active_idx;
                 let _ = view.set_visible(is_active);
                 if is_active {
-                    let _ = view.set_bounds(make_rect(content_x, 0.0, content_w, content_h));
+                    let _ = view.set_bounds(make_rect(content_x, content_y, content_w, content_h));
                 }
             }
         }
         if let Some(ref dt) = self.devtools_view {
             let _ = dt.set_visible(self.devtools_open);
             if self.devtools_open {
-                let _ = dt.set_bounds(make_rect(content_x, content_h, content_w, dt_h));
+                let _ = dt.set_bounds(make_rect(content_x, content_y + content_h, content_w, dt_h));
             }
         }
         if let Some(ref pal) = self.palette_view {
@@ -448,6 +473,7 @@ impl CrossApp {
             "bookmarks_open": self.bookmarks_open,
             "devtools_open": self.devtools_open,
             "sidebar_pinned": self.sidebar_pinned,
+            "shell_layout": self.cfg.shell_layout,
             "human_takeover": self.human_takeover,
             "zoom_pct": zoom_pct,
             "downloads_count": self.downloads_count,
@@ -817,10 +843,14 @@ impl CrossApp {
             format!("if (window.__zenkoApplyAppearance) window.__zenkoApplyAppearance({safe});");
         let _ = self.sidebar_view.evaluate_script(&js);
         for tab in &self.tabs {
-            if tab.url.starts_with("zenko://")
-                && let Some(ref v) = tab.view
-            {
-                let _ = v.evaluate_script(&js);
+            if let Some(ref v) = tab.view {
+                if tab.url.starts_with("zenko://") {
+                    let _ = v.evaluate_script(&js);
+                } else {
+                    let _ = v.evaluate_script(&format!(
+                        "document.documentElement.style.colorScheme = '{scheme}';"
+                    ));
+                }
             }
         }
         if let Some(ref dt) = self.devtools_view {
@@ -1126,6 +1156,19 @@ impl CrossApp {
                 if let Some(s) = patch.get("icon_pack").and_then(Value::as_str) {
                     bcfg.icon_pack = s.to_string();
                     self.cfg.icon_pack = s.to_string();
+                }
+                if let Some(s) = patch.get("theme_preset").and_then(Value::as_str) {
+                    bcfg.theme_preset = s.to_string();
+                    self.cfg.theme_preset = s.to_string();
+                }
+                if let Some(s) = patch.get("color_mode").and_then(Value::as_str) {
+                    bcfg.color_mode = s.to_string();
+                    self.cfg.color_mode = s.to_string();
+                }
+                if let Some(s) = patch.get("shell_layout").and_then(Value::as_str) {
+                    bcfg.shell_layout = s.to_string();
+                    self.cfg.shell_layout = s.to_string();
+                    self.layout_all();
                 }
                 if let Some(home_val) = patch.get("home")
                     && let Ok(h) = serde_json::from_value::<HomePageConfig>(home_val.clone())

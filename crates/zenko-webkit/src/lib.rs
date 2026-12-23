@@ -476,11 +476,30 @@ pub fn run_cli(default_standalone: bool) {
         });
 
         let effective_theme = match (standalone, theme_overridden) {
-            (true, false) => zcfg.browser_theme.clone(),
+            (true, false) => {
+                if zcfg.browser.color_mode.trim().eq_ignore_ascii_case("system")
+                    && let Some(preset) =
+                        zenko_browser_core::find_theme_preset(&zcfg.browser.theme_preset)
+                {
+                    let resolved_dark =
+                        zenko_browser_core::resolve_is_dark_mode(&zcfg.browser.color_mode);
+                    zenko_browser_core::resolve_theme_for_mode(
+                        preset,
+                        resolved_dark,
+                        &zcfg.browser_theme.chrome_style,
+                        &zcfg.browser_theme.window_controls,
+                    )
+                } else {
+                    zcfg.browser_theme.clone()
+                }
+            }
             _ => theme,
         };
         let font_preset = zcfg.browser.font_preset.clone();
         let icon_pack = zcfg.browser.icon_pack.clone();
+        let theme_preset = zcfg.browser.theme_preset.clone();
+        let color_mode = zcfg.browser.color_mode.clone();
+        let shell_layout = zcfg.browser.shell_layout.clone();
         let home_config = zcfg.browser.home.sanitized();
         let adblock_level = zcfg.browser.adblock_level.clone();
         let youtube_ad_shield = zcfg.browser.youtube_ad_shield;
@@ -539,6 +558,9 @@ pub fn run_cli(default_standalone: bool) {
             debug_logging,
             font_preset,
             icon_pack,
+            theme_preset,
+            color_mode,
+            shell_layout,
             home_config,
             theme: effective_theme,
         });
@@ -716,7 +738,23 @@ pub fn run_cli(default_standalone: bool) {
             }
         });
         let effective_theme = match (standalone, theme_overridden) {
-            (true, false) => zcfg.browser_theme.clone(),
+            (true, false) => {
+                if zcfg.browser.color_mode.trim().eq_ignore_ascii_case("system")
+                    && let Some(preset) =
+                        zenko_browser_core::find_theme_preset(&zcfg.browser.theme_preset)
+                {
+                    let resolved_dark =
+                        zenko_browser_core::resolve_is_dark_mode(&zcfg.browser.color_mode);
+                    zenko_browser_core::resolve_theme_for_mode(
+                        preset,
+                        resolved_dark,
+                        &zcfg.browser_theme.chrome_style,
+                        &zcfg.browser_theme.window_controls,
+                    )
+                } else {
+                    zcfg.browser_theme.clone()
+                }
+            }
             _ => theme,
         };
         let res = engine_cross::run_cross_browser(engine_cross::CrossLaunchConfig {
@@ -760,6 +798,9 @@ pub fn run_cli(default_standalone: bool) {
             debug_logging: debug_logging_override.unwrap_or(standalone && zcfg.browser.debug_logging),
             font_preset: zcfg.browser.font_preset.clone(),
             icon_pack: zcfg.browser.icon_pack.clone(),
+            theme_preset: zcfg.browser.theme_preset.clone(),
+            color_mode: zcfg.browser.color_mode.clone(),
+            shell_layout: zcfg.browser.shell_layout.clone(),
             home_config: zcfg.browser.home.sanitized(),
             theme: effective_theme,
         });

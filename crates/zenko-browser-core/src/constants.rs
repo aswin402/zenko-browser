@@ -955,32 +955,53 @@ pub struct HomeOptionDescriptor {
     pub hint: &'static str,
 }
 
-pub const ZBROWSER_HOME_BACKDROPS: &[HomeOptionDescriptor] = &[
-    HomeOptionDescriptor {
-        id: "flat",
-        label: "Pure Flat",
-        hint: "Calm solid canvas using your active 60% ground color",
-    },
-    HomeOptionDescriptor {
-        id: "grid",
-        label: "Architect Grid",
-        hint: "Ultra-subtle hairline coordinate grid derived from theme border",
-    },
-    HomeOptionDescriptor {
-        id: "dots",
-        label: "Dot Matrix",
-        hint: "Minimal micro-dot canvas texture with zero visual noise",
-    },
-    HomeOptionDescriptor {
-        id: "glow",
-        label: "Soft Accent Glow",
-        hint: "Quiet radial wash at the top horizon using your 10% accent",
-    },
-    HomeOptionDescriptor {
-        id: "custom",
-        label: "Custom Wallpaper",
-        hint: "Background image URL or uploaded local image with readable scrim",
-    },
+/// Declarative homescreen backdrop descriptor (static, custom image, or animated canvas effect).
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct HomeBackdropDescriptor {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub category: &'static str,
+    pub animated: bool,
+    pub hint: &'static str,
+}
+
+pub const ZBROWSER_HOME_BACKDROPS: &[HomeBackdropDescriptor] = &[
+    // Minimal & Wallpaper
+    HomeBackdropDescriptor { id: "flat", label: "Pure Flat", category: "Minimal", animated: false, hint: "Calm solid canvas using your active 60% ground color" },
+    HomeBackdropDescriptor { id: "grid", label: "Architect Grid", category: "Minimal", animated: false, hint: "Ultra-subtle hairline coordinate grid derived from theme border" },
+    HomeBackdropDescriptor { id: "dots", label: "Dot Matrix", category: "Minimal", animated: false, hint: "Minimal micro-dot canvas texture with zero visual noise" },
+    HomeBackdropDescriptor { id: "glow", label: "Soft Accent Glow", category: "Minimal", animated: false, hint: "Quiet horizon glow using your active 10% accent" },
+    HomeBackdropDescriptor { id: "custom", label: "Background Image", category: "Wallpaper", animated: false, hint: "Custom image URL or uploaded local wallpaper with dim & blur" },
+    // React-Bits: Light & Rays (7)
+    HomeBackdropDescriptor { id: "light_rays", label: "Light Rays", category: "Light & Rays", animated: true, hint: "Volumetric overhead light rays sweeping gently across canvas" },
+    HomeBackdropDescriptor { id: "side_rays", label: "Side Rays", category: "Light & Rays", animated: true, hint: "Angled atmospheric light shafts radiating from the sides" },
+    HomeBackdropDescriptor { id: "lightfall", label: "Lightfall", category: "Light & Rays", animated: true, hint: "Soft cascading vertical light curtains" },
+    HomeBackdropDescriptor { id: "light_pillar", label: "Light Pillar", category: "Light & Rays", animated: true, hint: "Centered volumetric accent pillar with atmospheric shimmer" },
+    HomeBackdropDescriptor { id: "light_tunnel", label: "Light Tunnel", category: "Light & Rays", animated: true, hint: "Receding geometric rings receding into depth" },
+    HomeBackdropDescriptor { id: "prismatic_burst", label: "Prismatic Burst", category: "Light & Rays", animated: true, hint: "Radiant rotational light petals synced to theme tokens" },
+    HomeBackdropDescriptor { id: "lightning", label: "Lightning", category: "Light & Rays", animated: true, hint: "Procedural electric filament arcs with calm atmospheric glow" },
+    // React-Bits: Particles & Space (5)
+    HomeBackdropDescriptor { id: "antigravity", label: "Antigravity", category: "Particles & Space", animated: true, hint: "Weightless particles drifting organically away from cursor" },
+    HomeBackdropDescriptor { id: "particle_rays", label: "Particle Rays", category: "Particles & Space", animated: true, hint: "Radial streaks of glowing theme particles" },
+    HomeBackdropDescriptor { id: "particles", label: "Particles", category: "Particles & Space", animated: true, hint: "3D-projected floating constellation with gentle parallax" },
+    HomeBackdropDescriptor { id: "galaxy", label: "Galaxy", category: "Particles & Space", animated: true, hint: "Slowly rotating spiral starfield nebula" },
+    HomeBackdropDescriptor { id: "hyperspeed", label: "Hyperspeed", category: "Particles & Space", animated: true, hint: "Forward-rushing star and light streak perspective field" },
+    // React-Bits: Waves & Organic (6)
+    HomeBackdropDescriptor { id: "pattern_waves", label: "Pattern Waves", category: "Waves & Organic", animated: true, hint: "Layered harmonic interference wave contours" },
+    HomeBackdropDescriptor { id: "line_waves", label: "Line Waves", category: "Waves & Organic", animated: true, hint: "Fluid undulating multi-ribbon wave lines" },
+    HomeBackdropDescriptor { id: "ghost_fibers", label: "Ghost Fibers", category: "Waves & Organic", animated: true, hint: "Ethereal translucent drifting silk threads" },
+    HomeBackdropDescriptor { id: "topography", label: "Topography", category: "Waves & Organic", animated: true, hint: "Animated elevation contour map lines" },
+    HomeBackdropDescriptor { id: "silk", label: "Silk", category: "Waves & Organic", animated: true, hint: "Smooth flowing liquid silk folds" },
+    HomeBackdropDescriptor { id: "soft_aurora", label: "Soft Aurora", category: "Waves & Organic", animated: true, hint: "Organic drifting aurora borealis light ribbons" },
+    // React-Bits: Grid & Retro (8)
+    HomeBackdropDescriptor { id: "grainient", label: "Grainient", category: "Grid & Retro", animated: true, hint: "Animated multi-stop gradient with tactile film grain" },
+    HomeBackdropDescriptor { id: "grid_scan", label: "Grid Scan", category: "Grid & Retro", animated: true, hint: "Perspective coordinate grid with sweeping accent scanner" },
+    HomeBackdropDescriptor { id: "shape_grid", label: "Shape Grid", category: "Grid & Retro", animated: true, hint: "Interactive geometric grid reacting softly to pointer" },
+    HomeBackdropDescriptor { id: "pixel_blast", label: "Pixel Blast", category: "Grid & Retro", animated: true, hint: "Quantized pixel wave bursts responding to clicks & motion" },
+    HomeBackdropDescriptor { id: "pixel_snow", label: "Pixel Snow", category: "Grid & Retro", animated: true, hint: "Crisp pixel snowflakes drifting softly across the page" },
+    HomeBackdropDescriptor { id: "dither", label: "Dither", category: "Grid & Retro", animated: true, hint: "Ordered 4x4 Bayer retro-dithered harmonic wave field" },
+    HomeBackdropDescriptor { id: "gradient_ascii", label: "Gradient ASCII", category: "Grid & Retro", animated: true, hint: "Flowing ASCII luminance gradient in monospace glyphs" },
+    HomeBackdropDescriptor { id: "letter_glitch", label: "Letter Glitch", category: "Grid & Retro", animated: true, hint: "Subtle morphing monospace character matrix" },
 ];
 
 pub const ZBROWSER_HOME_SHORTCUT_STYLES: &[HomeOptionDescriptor] = &[

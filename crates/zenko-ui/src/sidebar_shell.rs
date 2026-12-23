@@ -459,6 +459,72 @@ html, body {{
   color: var(--text);
 }}
 .hidden {{ display: none !important; }}
+
+/* Classic Top Bar horizontal layout (`shell_layout == "top_bar"`) */
+body[data-layout="top_bar"] .shell {{
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-right: none;
+  border-bottom: 1px solid var(--border);
+}}
+body[data-layout="top_bar"] .top-row {{
+  order: 2;
+  padding-bottom: 0;
+  gap: 4px;
+}}
+body[data-layout="top_bar"] #tabsPane {{
+  order: 1;
+  flex: 1 1 55% !important;
+  flex-direction: row !important;
+  align-items: center;
+  min-width: 0;
+}}
+body[data-layout="top_bar"] #tabsPane .sec-head {{ display: none; }}
+body[data-layout="top_bar"] #tabsList {{
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}}
+body[data-layout="top_bar"] .tab-row {{
+  min-width: 120px;
+  max-width: 210px;
+  min-height: 28px;
+  margin: 0;
+}}
+body[data-layout="top_bar"] .quick-row {{
+  order: 3;
+  display: flex;
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}}
+body[data-layout="top_bar"] .url-pill {{
+  order: 4;
+  flex: 1 1 320px;
+  margin-bottom: 0;
+  height: 32px;
+}}
+body[data-layout="top_bar"] .util-row {{
+  order: 5;
+  display: flex;
+  padding-top: 0;
+  margin-top: 0;
+  border-top: none;
+}}
+body[data-layout="top_bar"] .settings-btn {{
+  order: 6;
+  width: 34px;
+  height: 32px;
+  margin-top: 0;
+  padding: 0;
+}}
+body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
 </style>
 </head>
 <body>
@@ -562,6 +628,7 @@ function mountStaticIcons() {{
 }}
 
 function renderState() {{
+  document.body.dataset.layout = STATE.shell_layout === 'top_bar' ? 'top_bar' : 'left_sidebar';
   const urlEl = document.getElementById('urlInput');
   if (document.activeElement !== urlEl) {{
     const u = String(STATE.active_url || '');

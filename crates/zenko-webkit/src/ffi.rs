@@ -450,6 +450,7 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void, *const c_char, c_long, *const c_char)>,
     pub gtk_label_set_text: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub gtk_label_set_ellipsize: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_label_set_max_width_chars: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_label_set_xalign: Option<unsafe extern "C" fn(*mut c_void, f32)>,
     pub gtk_notebook_set_tab_label_text: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char)>,
     pub gtk_notebook_set_scrollable: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
@@ -1156,6 +1157,7 @@ impl WebKitApi {
                 gtk_settings_set_long_property: load_opt_sym(gtk, "gtk_settings_set_long_property"),
                 gtk_label_set_text: load_opt_sym(gtk, "gtk_label_set_text"),
                 gtk_label_set_ellipsize: load_opt_sym(gtk, "gtk_label_set_ellipsize"),
+                gtk_label_set_max_width_chars: load_opt_sym(gtk, "gtk_label_set_max_width_chars"),
                 gtk_label_set_xalign: load_opt_sym(gtk, "gtk_label_set_xalign"),
                 gtk_notebook_set_tab_label_text: load_opt_sym(
                     gtk,
