@@ -15,17 +15,18 @@
 
 use crate::chrome::{
     ChromeExtraCallbacks, ChromeHandles, SidebarBookmarksCallbacks, SidebarTabCallbacks,
-    SidebarTabRenderItem, apply_chrome_icons, apply_theme_css_with_font, attach_minimal_chrome,
-    build_webkit_scrollbar_user_css, ease_in_out_cubic, ease_out_cubic, focus_url_bar,
-    hide_find_bar, hide_glance_bar, hide_palette_bar, hide_shield_bar, hide_sidebar_bm_folder_bar,
-    hide_vault_prompt, is_find_bar_visible, is_glance_bar_visible,
+    SidebarTabRenderItem, apply_chrome_icons, apply_theme_css_with_font,
+    apply_viewport_stage_geometry, attach_minimal_chrome,
+    build_webkit_scrollbar_user_css, compute_devtools_pane_size, ease_out_cubic,
+    focus_url_bar, hide_find_bar, hide_glance_bar, hide_palette_bar, hide_shield_bar,
+    hide_sidebar_bm_folder_bar, hide_vault_prompt, is_find_bar_visible, is_glance_bar_visible,
     is_palette_bar_visible, is_shield_bar_visible, is_sidebar_bm_folder_bar_visible,
     is_sidebar_visible, is_vault_bar_visible, make_clean_tab_title,
     normalize_human_url_input_with_bangs, refresh_url_autocomplete, set_compact_mode_chrome,
-    set_devtools_button_active, set_sidebar_bookmarks_mode, set_sidebar_docked,
-    set_sidebar_visible, set_widget_name,
-    show_find_bar, show_glance_bar, show_palette_bar, show_shield_bar, show_sidebar_bm_folder_bar,
-    show_vault_prompt, sync_sidebar_bookmarks_tree, sync_sidebar_tabs,
+    set_devtools_button_active, set_sidebar_bookmarks_mode,
+    set_sidebar_visible, set_widget_name, show_find_bar, show_glance_bar, show_palette_bar,
+    show_shield_bar, show_sidebar_bm_folder_bar, show_vault_prompt, sidebar_effective_width,
+    sync_sidebar_bookmarks_tree, sync_sidebar_tabs,
     update_bookmark_star_with_style, update_download_pill, update_header_progress,
     update_header_title, update_shield_badge, update_zoom_pill,
 };
@@ -96,14 +97,16 @@ use zenko_browser_core::{
     DownloadRisk, NavigationPrivacyOptions, SavedLoginMeta, StandaloneBrowserSettings,
     VaultCredentialPolicy, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_BOOKMARKS_FILENAME,
     ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
-    ZBROWSER_CONTAINERS_DIR_NAME, ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS,
-    ZBROWSER_DEVTOOLS_ANIM_OPEN_MS, ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_HISTORY_FILENAME,
+    ZBROWSER_CONTAINERS_DIR_NAME, ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_MIN_PANE_PX,
+    ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX, ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_HISTORY_FILENAME,
     ZBROWSER_HOVER_PRECONNECT_MAX_CACHE, ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER,
     ZBROWSER_INTERNAL_SCHEME, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME,
     ZBROWSER_PALETTE_FLOAT_WIDTH_PX, ZBROWSER_PALETTE_PAGE_URI, ZBROWSER_PRECONNECT_MSG_HANDLER,
-    ZBROWSER_READER_PAGE_URI, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SESSION_RESTORE_MAX_TABS,
-    ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER, ZBROWSER_SIDEBAR_CLOSE_MS,
-    ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_HIDE_MS, ZBROWSER_SIDEBAR_TRANSITION_MS,
+    ZBROWSER_READER_PAGE_URI, ZBROWSER_RESIZE_SYNC_TIMEOUT_MS, ZBROWSER_SAVED_LOGINS_FILENAME,
+    ZBROWSER_SESSION_RESTORE_MAX_TABS,
+    ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER,
+    ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_ENTER_DELAY_MS,
+    ZBROWSER_SIDEBAR_HOVER_HIDE_MS, ZBROWSER_SIDEBAR_TRANSITION_MS,
     ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI, ZBROWSER_TAB_MAX_CRASH_RELOADS,
     ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
     ZBROWSER_VAULT_MSG_HANDLER, ZBROWSER_VAULT_PROMPT_TTL_SECS, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
@@ -220,6 +223,7 @@ struct TabEntry {
     crash_count: u8,
     last_crash_url: String,
     last_crash_reason: String,
+    page_bg: Option<(f64, f64, f64)>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -260,19 +264,20 @@ struct SidebarOpacityAnim {
     timeout_id: c_uint,
     start_opacity: f64,
     target_opacity: f64,
-    opening: bool,
     start_instant: Instant,
     duration_ms: u64,
 }
 
-struct DevToolsSlideAnim {
-    tick_id: c_uint,
+struct PendingSidebarClose {
+    generation: u64,
+    offset_x: c_int,
+    target_view: *mut c_void,
     timeout_id: c_uint,
-    opening: bool,
-    start_opacity: f64,
-    target_opacity: f64,
-    start_instant: Instant,
-    duration_ms: u64,
+}
+
+struct SidebarCloseSyncCtx {
+    api: WebKitApi,
+    generation: u64,
 }
 
 struct EngineState {
@@ -315,16 +320,22 @@ struct EngineState {
     palette_last_shape: Option<PaletteShapeSpec>,
     sidebar_pinned: bool,
     sidebar_hovered: bool,
+    sidebar_hover_enter_timer: c_uint,
     sidebar_hover_hide_timer: c_uint,
     sidebar_outside_ticks: u8,
     sidebar_opacity: f64,
     sidebar_anim: Option<SidebarOpacityAnim>,
+    sidebar_close_gen: u64,
+    pending_sidebar_close: Option<PendingSidebarClose>,
+    stage_width: c_int,
+    stage_height: c_int,
+    last_stage_geom: (c_int, c_int, c_int),
+    stage_sync_idle: c_uint,
     devtools_view: *mut c_void,
     devtools_ucm: *mut c_void,
     devtools_dock_bottom: bool,
     devtools_split_ratio: f64,
-    devtools_opacity: f64,
-    devtools_anim: Option<DevToolsSlideAnim>,
+    devtools_html_key: String,
     pending_inspect_path: Option<String>,
     mute_audio: bool,
     no_focus_steal: bool,
@@ -1086,11 +1097,43 @@ fn on_sidebar_hover_enter() {
         }
         state.sidebar_hovered = true;
         state.sidebar_outside_ticks = 0;
-        if !is_sidebar_visible(&state.api, &state.chrome) {
-            state.set_sidebar_animated(true);
+        if state.sidebar_pinned || (is_sidebar_visible(&state.api, &state.chrome) && state.pending_sidebar_close.is_none()) {
+            state.cancel_sidebar_hover_enter_timer();
+            if !state.sidebar_pinned {
+                state.ensure_sidebar_hover_watchdog();
+            }
+            return;
         }
-        state.ensure_sidebar_hover_watchdog();
+        if state.pending_sidebar_close.is_some() {
+            state.set_sidebar_animated(true);
+            state.ensure_sidebar_hover_watchdog();
+            return;
+        }
+        // Firefox `sidebar.animation.expand-on-hover.delay-duration-ms` dwell debounce:
+        // prevents accidental flashes when brushing the left edge while feeling instant on intent.
+        state.schedule_sidebar_hover_enter();
     });
+}
+
+extern "C" fn on_sidebar_hover_enter_delay(_user_data: *mut c_void) -> GBoolean {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return G_SOURCE_REMOVE;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return G_SOURCE_REMOVE;
+        };
+        state.sidebar_hover_enter_timer = 0;
+        if !state.gui || state.sidebar_pinned {
+            return G_SOURCE_REMOVE;
+        }
+        if state.sidebar_hovered || state.is_pointer_holding_sidebar_open() {
+            state.sidebar_outside_ticks = 0;
+            state.set_sidebar_animated(true);
+            state.ensure_sidebar_hover_watchdog();
+        }
+        G_SOURCE_REMOVE
+    })
 }
 
 fn on_sidebar_hover_leave() {
@@ -1105,7 +1148,10 @@ fn on_sidebar_hover_leave() {
             return;
         }
         state.sidebar_hovered = false;
-        state.ensure_sidebar_hover_watchdog();
+        state.cancel_sidebar_hover_enter_timer();
+        if !state.sidebar_pinned && is_sidebar_visible(&state.api, &state.chrome) {
+            state.ensure_sidebar_hover_watchdog();
+        }
     });
 }
 
@@ -1162,34 +1208,6 @@ extern "C" fn on_sidebar_anim_timeout(_user_data: *mut c_void) -> GBoolean {
             return G_SOURCE_REMOVE;
         };
         state.step_sidebar_anim()
-    })
-}
-
-extern "C" fn on_devtools_anim_tick(
-    _widget: *mut c_void,
-    _frame_clock: *mut c_void,
-    _user_data: *mut c_void,
-) -> GBoolean {
-    ENGINE.with(|cell| {
-        let Ok(mut borrow) = cell.try_borrow_mut() else {
-            return G_SOURCE_CONTINUE;
-        };
-        let Some(state) = borrow.as_mut() else {
-            return G_SOURCE_REMOVE;
-        };
-        state.step_devtools_anim()
-    })
-}
-
-extern "C" fn on_devtools_anim_timeout(_user_data: *mut c_void) -> GBoolean {
-    ENGINE.with(|cell| {
-        let Ok(mut borrow) = cell.try_borrow_mut() else {
-            return G_SOURCE_CONTINUE;
-        };
-        let Some(state) = borrow.as_mut() else {
-            return G_SOURCE_REMOVE;
-        };
-        state.step_devtools_anim()
     })
 }
 
@@ -2520,6 +2538,14 @@ extern "C" fn on_view_load_overlay_sync(
         };
         if load_event == WEBKIT_LOAD_COMMITTED {
             if state.gui {
+                let (committed_url, _) = state.tab_url_and_title(view);
+                if !(committed_url.starts_with("http://") || committed_url.starts_with("https://"))
+                {
+                    if let Some(tab) = state.tabs.iter_mut().find(|t| t.view == view) {
+                        tab.page_bg = None;
+                    }
+                    apply_webview_background(&state.api, view, &state.theme);
+                }
                 apply_viewport_corners(state.api, view, true, &state.theme);
                 state.apply_saved_zoom_for_view(view);
                 if state.active_view() == Some(view) {
@@ -2529,7 +2555,8 @@ extern "C" fn on_view_load_overlay_sync(
             return;
         }
         let (loaded_url, loaded_title) = state.tab_url_and_title(view);
-        if (loaded_url.starts_with("http://") || loaded_url.starts_with("https://"))
+        let is_http = loaded_url.starts_with("http://") || loaded_url.starts_with("https://");
+        if is_http
             && let Some(tab) = state.tabs.iter_mut().find(|t| t.view == view)
         {
             tab.crash_count = 0;
@@ -2544,6 +2571,14 @@ extern "C" fn on_view_load_overlay_sync(
         }
         if !state.gui {
             return;
+        }
+        if is_http {
+            sample_page_bg_async(state.api, view);
+        } else {
+            if let Some(tab) = state.tabs.iter_mut().find(|t| t.view == view) {
+                tab.page_bg = None;
+            }
+            apply_webview_background(&state.api, view, &state.theme);
         }
         apply_viewport_corners(state.api, view, true, &state.theme);
         state.apply_saved_zoom_for_view(view);
@@ -2658,6 +2693,246 @@ fn apply_webview_background(api: &WebKitApi, view: *mut c_void, theme: &BrowserT
         alpha: 1.0,
     };
     unsafe { set_bg(view, &rgba) };
+}
+
+/// Asynchronously queries the page's computed opaque canvas background color and updates
+/// `webkit_web_view_set_background_color` so 1-shot side-by-side resizes (sidebar & DevTools)
+/// blend seamlessly into both light and dark webpages (matching Firefox's canvas clear color).
+fn sample_page_bg_async(api: WebKitApi, view: *mut c_void) {
+    if view.is_null() || api.webkit_web_view_set_background_color.is_none() {
+        return;
+    }
+    let body = "return (window.__zbrowser_core && window.__zbrowser_core.pageBg) ? window.__zbrowser_core.pageBg() : null;";
+    let c_body = WebKitApi::cstring(body);
+    let ctx = Box::new(api);
+    unsafe {
+        (api.webkit_web_view_call_async_javascript_function)(
+            view,
+            c_body.as_ptr(),
+            -1,
+            ptr::null_mut(),
+            ptr::null(),
+            ptr::null(),
+            ptr::null_mut(),
+            on_page_bg_sampled,
+            Box::into_raw(ctx) as *mut c_void,
+        );
+    }
+}
+
+extern "C" fn on_page_bg_sampled(
+    source_obj: *mut c_void,
+    res: *mut c_void,
+    user_data: *mut c_void,
+) {
+    let api = unsafe { *Box::from_raw(user_data as *mut WebKitApi) };
+    let mut err: *mut GError = ptr::null_mut();
+    let jsc_val = unsafe {
+        (api.webkit_web_view_call_async_javascript_function_finish)(source_obj, res, &mut err)
+    };
+    if !err.is_null() {
+        let _ = unsafe { api.take_gerror(err) };
+    }
+    let raw_json: Option<String> = if !jsc_val.is_null() {
+        let out = unsafe {
+            if (api.jsc_value_is_undefined)(jsc_val) != 0 {
+                None
+            } else {
+                let p = (api.jsc_value_to_json)(jsc_val, 0);
+                if p.is_null() {
+                    None
+                } else {
+                    let s = WebKitApi::cstr_to_string(p);
+                    (api.g_free)(p as *mut c_void);
+                    Some(s)
+                }
+            }
+        };
+        unsafe { (api.g_object_unref)(jsc_val) };
+        out
+    } else {
+        None
+    };
+    let Some(json_str) = raw_json else {
+        return;
+    };
+    let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(&json_str) else {
+        return;
+    };
+    let (Some(r), Some(g), Some(b)) = (
+        obj.get("r").and_then(Value::as_f64),
+        obj.get("g").and_then(Value::as_f64),
+        obj.get("b").and_then(Value::as_f64),
+    ) else {
+        return;
+    };
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if !state.gui {
+            return;
+        }
+        let Some(tab) = state.tabs.iter_mut().find(|t| t.view == source_obj) else {
+            return;
+        };
+        let rn = (r / 255.0).clamp(0.0, 1.0);
+        let gn = (g / 255.0).clamp(0.0, 1.0);
+        let bn = (b / 255.0).clamp(0.0, 1.0);
+        tab.page_bg = Some((rn, gn, bn));
+        if let Some(set_bg) = state.api.webkit_web_view_set_background_color {
+            let rgba = GdkRGBA {
+                red: rn,
+                green: gn,
+                blue: bn,
+                alpha: 1.0,
+            };
+            unsafe { set_bg(source_obj, &rgba) };
+        }
+    });
+}
+
+/// Pre-draw hook on every tab `WebKitWebView`: paints the page's real computed background color
+/// (`tab.page_bg`) before WebKit blits its backing store so any transient resize gutter (OS window
+/// drag, DevTools close, or fallback) never flashes a mismatched `#0a0a0b` void.
+extern "C" fn on_view_draw(view: *mut c_void, cr: *mut c_void, _user: *mut c_void) -> GBoolean {
+    if view.is_null() || cr.is_null() {
+        return 0;
+    }
+    ENGINE.with(|cell| {
+        let Ok(borrow) = cell.try_borrow() else {
+            return;
+        };
+        let Some(state) = borrow.as_ref() else {
+            return;
+        };
+        if !state.gui {
+            return;
+        }
+        if let (Some(set_rgba), Some(paint)) =
+            (state.api.cairo_set_source_rgba, state.api.cairo_paint)
+            && let Some(tab) = state.tabs.iter().find(|t| t.view == view)
+            && let Some((r, g, b)) = tab.page_bg
+        {
+            unsafe {
+                set_rgba(cr, r, g, b, 1.0);
+                paint(cr);
+            }
+        }
+    });
+    0
+}
+
+extern "C" fn on_viewport_stage_allocate(
+    _widget: *mut c_void,
+    alloc: *mut GtkAllocation,
+    _user: *mut c_void,
+) {
+    if alloc.is_null() {
+        return;
+    }
+    let (w, h) = unsafe { ((*alloc).width, (*alloc).height) };
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if !state.gui {
+            return;
+        }
+        if state.stage_width != w || state.stage_height != h {
+            state.stage_width = w;
+            state.stage_height = h;
+            state.schedule_stage_sync();
+        }
+    });
+}
+
+extern "C" fn on_stage_sync_idle(_user_data: *mut c_void) -> GBoolean {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        state.stage_sync_idle = 0;
+        if !state.gui || state.chrome.viewport_stage.is_null() {
+            return;
+        }
+        if let Some(get_alloc) = state.api.gtk_widget_get_allocation {
+            let mut alloc = GtkAllocation {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            };
+            unsafe { get_alloc(state.chrome.viewport_stage, &mut alloc) };
+            if alloc.width > 1 && alloc.height > 1 {
+                state.stage_width = alloc.width;
+                state.stage_height = alloc.height;
+            }
+        }
+        state.sync_viewport_stage_layout();
+    });
+    G_SOURCE_REMOVE
+}
+
+extern "C" fn on_sidebar_close_sync_done(
+    source_obj: *mut c_void,
+    res: *mut c_void,
+    user_data: *mut c_void,
+) {
+    let ctx = unsafe { *Box::from_raw(user_data as *mut SidebarCloseSyncCtx) };
+    let mut err: *mut GError = ptr::null_mut();
+    let val = unsafe {
+        (ctx.api.webkit_web_view_call_async_javascript_function_finish)(source_obj, res, &mut err)
+    };
+    if !err.is_null() {
+        let _ = unsafe { ctx.api.take_gerror(err) };
+    }
+    if !val.is_null() {
+        unsafe { (ctx.api.g_object_unref)(val) };
+    }
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if state
+            .pending_sidebar_close
+            .as_ref()
+            .is_some_and(|p| p.generation == ctx.generation)
+        {
+            state.finish_pending_sidebar_close();
+        }
+    });
+}
+
+extern "C" fn on_sidebar_close_sync_timeout(_user_data: *mut c_void) -> GBoolean {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return G_SOURCE_REMOVE;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return G_SOURCE_REMOVE;
+        };
+        if let Some(ref mut pending) = state.pending_sidebar_close {
+            pending.timeout_id = 0;
+        }
+        state.finish_pending_sidebar_close();
+        G_SOURCE_REMOVE
+    })
 }
 
 fn apply_transparent_webview_background(api: &WebKitApi, view: *mut c_void) {
@@ -4785,7 +5060,7 @@ fn create_container_window(
                 ptr::null(),
                 0,
             );
-            attach_minimal_chrome(
+            let handles = attach_minimal_chrome(
                 api,
                 window,
                 theme,
@@ -4801,7 +5076,19 @@ fn create_container_window(
                     on_sidebar_hover_enter,
                     on_sidebar_hover_leave,
                 },
-            )
+            );
+            if !handles.viewport_stage.is_null() {
+                let sig_alloc = WebKitApi::cstring("size-allocate");
+                (api.g_signal_connect_data)(
+                    handles.viewport_stage,
+                    sig_alloc.as_ptr(),
+                    on_viewport_stage_allocate as *const c_void,
+                    ptr::null_mut(),
+                    ptr::null(),
+                    1, // G_CONNECT_AFTER
+                );
+            }
+            handles
         } else {
             ChromeHandles::default()
         };
@@ -5283,6 +5570,14 @@ impl EngineState {
         if idx >= self.tabs.len() {
             return;
         }
+        let closing_view = self.tabs[idx].view;
+        if self
+            .pending_sidebar_close
+            .as_ref()
+            .is_some_and(|p| p.target_view == closing_view)
+        {
+            self.finish_pending_sidebar_close();
+        }
         // Brave-style Forgetful Browsing: purge cookies & web storage when last tab for domain closes.
         let (closing_url, _) = self.tab_effective_url_and_title(&self.tabs[idx]);
         if let Some(closing_host) = extract_url_host(&closing_url)
@@ -5763,9 +6058,17 @@ impl EngineState {
                     left_edge = lx;
                 }
             }
-            let mut right_edge =
-                left_edge + ZBROWSER_SIDEBAR_HOTEDGE_PX + ZBROWSER_SIDEBAR_WIDTH_PX + 12;
-            if !self.chrome.sidebar_revealer.is_null()
+            let open = is_sidebar_visible(&self.api, &self.chrome);
+            let mut right_edge = match open {
+                true => left_edge + ZBROWSER_SIDEBAR_HOTEDGE_PX + ZBROWSER_SIDEBAR_WIDTH_PX + 12,
+                false => left_edge + ZBROWSER_SIDEBAR_HOTEDGE_PX + 4,
+            };
+            let panel = match self.chrome.sidebar_event_box.is_null() {
+                true => self.chrome.sidebar,
+                false => self.chrome.sidebar_event_box,
+            };
+            if open
+                && !panel.is_null()
                 && let (Some(get_alloc), Some(xlate)) = (
                     self.api.gtk_widget_get_allocation,
                     self.api.gtk_widget_translate_coordinates,
@@ -5777,11 +6080,11 @@ impl EngineState {
                     width: 0,
                     height: 0,
                 };
-                get_alloc(self.chrome.sidebar_revealer, &mut ralloc);
+                get_alloc(panel, &mut ralloc);
                 let mut rx: c_int = 0;
                 let mut ry: c_int = 0;
                 if xlate(
-                    self.chrome.sidebar_revealer,
+                    panel,
                     self.window,
                     ralloc.width,
                     0,
@@ -5797,11 +6100,34 @@ impl EngineState {
         }
     }
 
+    fn cancel_sidebar_hover_enter_timer(&mut self) {
+        if self.sidebar_hover_enter_timer != 0 {
+            unsafe { (self.api.g_source_remove)(self.sidebar_hover_enter_timer) };
+            self.sidebar_hover_enter_timer = 0;
+        }
+    }
+
+    fn schedule_sidebar_hover_enter(&mut self) {
+        if !self.gui || self.sidebar_pinned || self.sidebar_hover_enter_timer != 0 {
+            return;
+        }
+        let sid = unsafe {
+            (self.api.g_timeout_add_full)(
+                G_PRIORITY_DEFAULT,
+                ZBROWSER_SIDEBAR_HOVER_ENTER_DELAY_MS,
+                on_sidebar_hover_enter_delay,
+                ptr::null_mut(),
+                None,
+            )
+        };
+        self.sidebar_hover_enter_timer = sid;
+    }
+
     fn ensure_sidebar_hover_watchdog(&mut self) {
         if !self.gui || self.sidebar_pinned || self.sidebar_hover_hide_timer != 0 {
             return;
         }
-        let poll_ms = (ZBROWSER_SIDEBAR_HOVER_HIDE_MS / 2).max(140);
+        let poll_ms = (ZBROWSER_SIDEBAR_HOVER_HIDE_MS / 2).max(120);
         let sid = unsafe {
             (self.api.g_timeout_add_full)(
                 G_PRIORITY_DEFAULT,
@@ -5821,13 +6147,38 @@ impl EngineState {
         self.ensure_sidebar_hover_watchdog();
     }
 
+    fn queue_viewport_redraw(&self) {
+        let Some(qdraw) = self.api.gtk_widget_queue_draw else {
+            return;
+        };
+        unsafe {
+            if let Some(av) = self.active_view() {
+                qdraw(av);
+            }
+            if !self.notebook.is_null() {
+                qdraw(self.notebook);
+            }
+            if !self.chrome.viewport_paned.is_null() {
+                qdraw(self.chrome.viewport_paned);
+            }
+        }
+    }
+
+    fn sidebar_fade_widget(&self) -> *mut c_void {
+        match self.chrome.sidebar_event_box.is_null() {
+            true => self.chrome.sidebar,
+            false => self.chrome.sidebar_event_box,
+        }
+    }
+
     fn cancel_sidebar_anim(&mut self) {
         if let Some(anim) = self.sidebar_anim.take() {
+            let fade_widget = self.sidebar_fade_widget();
             if anim.tick_id != 0
-                && !self.chrome.sidebar_revealer.is_null()
+                && !fade_widget.is_null()
                 && let Some(rm_tick) = self.api.gtk_widget_remove_tick_callback
             {
-                unsafe { rm_tick(self.chrome.sidebar_revealer, anim.tick_id) };
+                unsafe { rm_tick(fade_widget, anim.tick_id) };
             }
             if anim.timeout_id != 0 {
                 unsafe { (self.api.g_source_remove)(anim.timeout_id) };
@@ -5835,45 +6186,232 @@ impl EngineState {
         }
     }
 
+    fn cancel_stage_sync_idle(&mut self) {
+        if self.stage_sync_idle != 0 {
+            unsafe { (self.api.g_source_remove)(self.stage_sync_idle) };
+            self.stage_sync_idle = 0;
+        }
+    }
+
+    fn schedule_stage_sync(&mut self) {
+        if !self.gui || self.chrome.viewport_stage.is_null() || self.stage_sync_idle != 0 {
+            return;
+        }
+        self.stage_sync_idle = unsafe { (self.api.g_idle_add)(on_stage_sync_idle, ptr::null_mut()) };
+    }
+
+    fn sync_viewport_stage_layout(&mut self) {
+        if !self.gui {
+            return;
+        }
+        let sw = self.stage_width;
+        let sh = self.stage_height;
+        let (x, w) = match (
+            &self.pending_sidebar_close,
+            is_sidebar_visible(&self.api, &self.chrome),
+        ) {
+            (Some(pending), _) => (pending.offset_x.max(0), sw),
+            (None, true) => {
+                let inset = sidebar_effective_width(&self.api, &self.chrome);
+                (inset, (sw - inset).max(160))
+            }
+            (None, false) => (0, sw),
+        };
+        if sw <= 0 || sh <= 0 {
+            if self.chrome.viewport_stage.is_null() {
+                apply_viewport_stage_geometry(&self.api, &self.chrome, x, 0, 0);
+            }
+            return;
+        }
+        let geom = (x, w, sh);
+        if geom != self.last_stage_geom {
+            self.last_stage_geom = geom;
+            apply_viewport_stage_geometry(&self.api, &self.chrome, x, w, sh);
+        }
+    }
+
+    fn cancel_pending_sidebar_close(&mut self) {
+        if let Some(pending) = self.pending_sidebar_close.take()
+            && pending.timeout_id != 0
+        {
+            unsafe { (self.api.g_source_remove)(pending.timeout_id) };
+        }
+    }
+
+    fn finish_pending_sidebar_close(&mut self) {
+        let had = self.pending_sidebar_close.is_some();
+        self.cancel_pending_sidebar_close();
+        if !had {
+            return;
+        }
+        set_sidebar_visible(&self.api, &self.chrome, false);
+        self.sync_viewport_stage_layout();
+        self.sidebar_opacity = 0.0;
+        let fade_widget = self.sidebar_fade_widget();
+        if !fade_widget.is_null()
+            && let Some(set_op) = self.api.gtk_widget_set_opacity
+        {
+            unsafe { set_op(fade_widget, 0.0) };
+        }
+        self.queue_viewport_redraw();
+    }
+
+    /// Firefox-style synchronized side-by-side sidebar show/hide:
+    /// - Open: shrinks `content_box` cleanly side-by-side in ONE atomic pass (stale wider WebKit
+    ///   buffer clips cleanly with zero gap) + crisp `140 ms` internal entrance fade-in.
+    /// - Close: expands `content_box` to full stage width inside the clipping `GtkLayout` while
+    ///   keeping its left edge anchored at `+offset_x` beside the still-visible sidebar until
+    ///   WebKit commits the full-width frame (`rAF` + `180 ms` hard deadline), then shifts to
+    ///   `x = 0` and hides the sidebar on one vsync — ZERO right-side void, ZERO scrollbar jump,
+    ///   ZERO extra resize IPC, and 100% responsive page resizing.
     fn set_sidebar_animated(&mut self, visible: bool) {
         if !self.gui {
             return;
         }
-        set_sidebar_visible(&self.api, &self.chrome, visible);
+        self.cancel_sidebar_hover_enter_timer();
+        let was_visible = is_sidebar_visible(&self.api, &self.chrome);
+        let was_closing = self.pending_sidebar_close.is_some();
         self.cancel_sidebar_anim();
-        let target_opacity = match visible {
-            true => 1.0,
-            false => 0.0,
-        };
-        let fade_widget = match self.chrome.sidebar_event_box.is_null() {
-            true => self.chrome.sidebar,
-            false => self.chrome.sidebar_event_box,
-        };
-        if fade_widget.is_null() {
-            self.sidebar_opacity = target_opacity;
+        let fade_widget = self.sidebar_fade_widget();
+
+        if !visible {
+            if was_closing {
+                return;
+            }
+            if !was_visible {
+                self.sync_viewport_stage_layout();
+                self.sidebar_opacity = 0.0;
+                return;
+            }
+            let offset_x = match self.last_stage_geom.0 > 0 {
+                true => self.last_stage_geom.0,
+                false => sidebar_effective_width(&self.api, &self.chrome),
+            };
+            if let Some(av) = self.active_view()
+                && !av.is_null()
+                && !self.chrome.viewport_stage.is_null()
+                && offset_x > 0
+                && self.stage_width > offset_x
+            {
+                let mut cur_w: c_int = 0;
+                if let Some(get_alloc) = self.api.gtk_widget_get_allocation {
+                    let mut valloc = GtkAllocation {
+                        x: 0,
+                        y: 0,
+                        width: 0,
+                        height: 0,
+                    };
+                    unsafe { get_alloc(av, &mut valloc) };
+                    cur_w = valloc.width;
+                }
+                let target_w = (cur_w + offset_x - 8).max(offset_x);
+                self.sidebar_close_gen = self.sidebar_close_gen.wrapping_add(1);
+                let generation = self.sidebar_close_gen;
+                let timeout_id = unsafe {
+                    (self.api.g_timeout_add_full)(
+                        G_PRIORITY_DEFAULT,
+                        ZBROWSER_RESIZE_SYNC_TIMEOUT_MS,
+                        on_sidebar_close_sync_timeout,
+                        ptr::null_mut(),
+                        None,
+                    )
+                };
+                self.pending_sidebar_close = Some(PendingSidebarClose {
+                    generation,
+                    offset_x,
+                    target_view: av,
+                    timeout_id,
+                });
+                self.sync_viewport_stage_layout();
+                let body = format!(
+                    "return await new Promise((resolve) => {{ const targetW = {target_w}; let tries = 0; function check() {{ if (window.innerWidth >= targetW || ++tries >= 12) {{ requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(() => resolve(window.innerWidth)), 24)); }} else {{ requestAnimationFrame(check); }} }} requestAnimationFrame(check); }});"
+                );
+                let c_body = WebKitApi::cstring(&body);
+                let ctx = Box::new(SidebarCloseSyncCtx {
+                    api: self.api,
+                    generation,
+                });
+                unsafe {
+                    (self.api.webkit_web_view_call_async_javascript_function)(
+                        av,
+                        c_body.as_ptr(),
+                        -1,
+                        ptr::null_mut(),
+                        ptr::null(),
+                        ptr::null(),
+                        ptr::null_mut(),
+                        on_sidebar_close_sync_done,
+                        Box::into_raw(ctx) as *mut c_void,
+                    );
+                }
+                return;
+            }
+            set_sidebar_visible(&self.api, &self.chrome, false);
+            self.sync_viewport_stage_layout();
+            self.queue_viewport_redraw();
+            self.sidebar_opacity = 0.0;
+            if !fade_widget.is_null()
+                && let Some(set_op) = self.api.gtk_widget_set_opacity
+            {
+                unsafe { set_op(fade_widget, 0.0) };
+            }
             return;
         }
-        let Some(set_op) = self.api.gtk_widget_set_opacity else {
-            self.sidebar_opacity = target_opacity;
-            return;
-        };
-        if (self.sidebar_opacity - target_opacity).abs() < 0.01 {
-            self.sidebar_opacity = target_opacity;
-            unsafe { set_op(fade_widget, target_opacity) };
+
+        self.cancel_pending_sidebar_close();
+
+        if let Some(av) = self.active_view() {
+            let (u, _) = self.tab_url_and_title(av);
+            if u.starts_with("http://") || u.starts_with("https://") {
+                sample_page_bg_async(self.api, av);
+            }
+        }
+
+        if was_closing {
+            self.sync_viewport_stage_layout();
+            self.sidebar_opacity = 1.0;
+            if !fade_widget.is_null()
+                && let Some(set_op) = self.api.gtk_widget_set_opacity
+            {
+                unsafe { set_op(fade_widget, 1.0) };
+            }
+            self.queue_viewport_redraw();
             return;
         }
-        let duration_ms = match visible {
-            true => u64::from(ZBROWSER_SIDEBAR_TRANSITION_MS),
-            false => ZBROWSER_SIDEBAR_CLOSE_MS,
+
+        if was_visible && self.sidebar_opacity >= 0.99 {
+            self.sync_viewport_stage_layout();
+            return;
+        }
+
+        let start_opacity = match was_visible {
+            true => self.sidebar_opacity.clamp(0.25, 0.98),
+            false => 0.25,
         };
+        self.sidebar_opacity = start_opacity;
+        if !fade_widget.is_null()
+            && let Some(set_op) = self.api.gtk_widget_set_opacity
+        {
+            unsafe { set_op(fade_widget, start_opacity) };
+        }
+        if !was_visible {
+            set_sidebar_visible(&self.api, &self.chrome, true);
+            self.sync_viewport_stage_layout();
+            self.queue_viewport_redraw();
+        } else {
+            self.sync_viewport_stage_layout();
+        }
+        if fade_widget.is_null() || self.api.gtk_widget_set_opacity.is_none() {
+            self.sidebar_opacity = 1.0;
+            return;
+        }
+
         let mut tick_id: c_uint = 0;
         let mut timeout_id: c_uint = 0;
-        if !self.chrome.sidebar_revealer.is_null()
-            && let Some(add_tick) = self.api.gtk_widget_add_tick_callback
-        {
+        if let Some(add_tick) = self.api.gtk_widget_add_tick_callback {
             tick_id = unsafe {
                 add_tick(
-                    self.chrome.sidebar_revealer,
+                    fade_widget,
                     on_sidebar_anim_tick,
                     ptr::null_mut(),
                     None,
@@ -5894,11 +6432,10 @@ impl EngineState {
         self.sidebar_anim = Some(SidebarOpacityAnim {
             tick_id,
             timeout_id,
-            start_opacity: self.sidebar_opacity,
-            target_opacity,
-            opening: visible,
+            start_opacity,
+            target_opacity: 1.0,
             start_instant: Instant::now(),
-            duration_ms,
+            duration_ms: u64::from(ZBROWSER_SIDEBAR_TRANSITION_MS),
         });
     }
 
@@ -5908,17 +6445,11 @@ impl EngineState {
         };
         let elapsed_ms = anim.start_instant.elapsed().as_secs_f64() * 1000.0;
         let raw_t = (elapsed_ms / (anim.duration_ms.max(1) as f64)).clamp(0.0, 1.0);
-        let eased = match anim.opening {
-            true => ease_out_cubic(raw_t),
-            false => ease_in_out_cubic(raw_t),
-        };
+        let eased = ease_out_cubic(raw_t);
         let op = (anim.start_opacity + (anim.target_opacity - anim.start_opacity) * eased)
             .clamp(0.0, 1.0);
         self.sidebar_opacity = op;
-        let fade_widget = match self.chrome.sidebar_event_box.is_null() {
-            true => self.chrome.sidebar,
-            false => self.chrome.sidebar_event_box,
-        };
+        let fade_widget = self.sidebar_fade_widget();
         if !fade_widget.is_null()
             && let Some(set_op) = self.api.gtk_widget_set_opacity
         {
@@ -5935,22 +6466,26 @@ impl EngineState {
         if !self.gui {
             return;
         }
+        self.cancel_sidebar_hover_enter_timer();
         self.sidebar_outside_ticks = 0;
-        self.set_sidebar_animated(true);
+        if !self.sidebar_pinned {
+            self.set_sidebar_animated(true);
+            self.ensure_sidebar_hover_watchdog();
+        }
         focus_url_bar(&self.api, &self.chrome);
-        self.ensure_sidebar_hover_watchdog();
     }
 
+    /// Toggles Firefox-style pinned side-by-side sidebar (`Ctrl+B` / Pin button `◧`).
+    /// Both pinned and hover states use the exact same 1-shot side-by-side layout split.
     fn toggle_sidebar_pin(&mut self) {
         if !self.gui {
             return;
         }
+        self.cancel_sidebar_hover_enter_timer();
         self.cancel_sidebar_hover_hide_timer();
         self.sidebar_pinned = !self.sidebar_pinned;
-        // Apply the single atomic docked margin offset first: when unpinning, the webpage reflows
-        // back to full width invisibly underneath the opaque floating drawer as it glides away.
-        set_sidebar_docked(&self.api, &self.chrome, self.sidebar_pinned);
-        self.set_sidebar_animated(self.sidebar_pinned);
+        let pinned = self.sidebar_pinned;
+        self.set_sidebar_animated(pinned);
         apply_chrome_icons(
             &self.api,
             &self.chrome,
@@ -5958,7 +6493,7 @@ impl EngineState {
             &self.icon_pack,
             self.active_bookmarked,
             self.sidebar_bookmarks_open,
-            self.sidebar_pinned,
+            pinned,
         );
         set_devtools_button_active(
             &self.api,
@@ -7444,24 +7979,14 @@ impl EngineState {
         true
     }
 
-    fn cancel_devtools_anim(&mut self) {
-        if let Some(anim) = self.devtools_anim.take() {
-            if anim.tick_id != 0
-                && !self.chrome.viewport_paned.is_null()
-                && let Some(rm_tick) = self.api.gtk_widget_remove_tick_callback
-            {
-                unsafe { rm_tick(self.chrome.viewport_paned, anim.tick_id) };
-            }
-            if anim.timeout_id != 0 {
-                unsafe { (self.api.g_source_remove)(anim.timeout_id) };
-            }
-        }
-    }
-
     fn destroy_devtools_view(&mut self) {
-        self.cancel_devtools_anim();
         self.devtools_open = false;
-        self.devtools_opacity = 0.0;
+        self.devtools_html_key.clear();
+        if !self.chrome.devtools_pane_box.is_null()
+            && let Some(hide_fn) = self.api.gtk_widget_hide
+        {
+            unsafe { hide_fn(self.chrome.devtools_pane_box) };
+        }
         unsafe {
             if !self.devtools_view.is_null() {
                 (self.api.gtk_widget_destroy)(self.devtools_view);
@@ -7487,21 +8012,15 @@ impl EngineState {
             unsafe { get_alloc(self.chrome.viewport_paned, &mut alloc) };
         }
         match self.devtools_dock_bottom {
-            true => match alloc.height > 120 {
+            true => match alloc.height > ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX {
                 true => f64::from(alloc.height),
                 false => f64::from(self.viewport_height.max(420)),
             },
-            false => match alloc.width > 200 {
+            false => match alloc.width > ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX + 80 {
                 true => f64::from(alloc.width),
                 false => f64::from(self.viewport_width.max(600)),
             },
         }
-    }
-
-    fn devtools_target_pos(&self, span: f64) -> f64 {
-        let ratio = self.devtools_split_ratio.clamp(0.22, 0.84);
-        let max_pos = (span - 130.0).max(160.0);
-        (span * ratio).round().clamp(160.0, max_pos)
     }
 
     fn apply_devtools_paned_layout(&self) {
@@ -7517,57 +8036,25 @@ impl EngineState {
         }
         if let Some(set_pos) = self.api.gtk_paned_set_position {
             let span = self.devtools_paned_span();
-            let pos = self.devtools_target_pos(span) as c_int;
-            unsafe { set_pos(self.chrome.viewport_paned, pos.max(160)) };
+            let pane_sz = compute_devtools_pane_size(span, self.devtools_split_ratio);
+            let pos = (span.round() as c_int - pane_sz).max(ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX);
+            unsafe { set_pos(self.chrome.viewport_paned, pos) };
         }
     }
 
-    fn step_devtools_anim(&mut self) -> GBoolean {
-        let Some(anim) = self.devtools_anim.as_ref() else {
-            return G_SOURCE_REMOVE;
-        };
-        let elapsed_ms = anim.start_instant.elapsed().as_secs_f64() * 1000.0;
-        let raw_t = (elapsed_ms / (anim.duration_ms.max(1) as f64)).clamp(0.0, 1.0);
-        let eased = match anim.opening {
-            true => ease_out_cubic(raw_t),
-            false => ease_in_out_cubic(raw_t),
-        };
-        let op = (anim.start_opacity + (anim.target_opacity - anim.start_opacity) * eased)
-            .clamp(0.0, 1.0);
-        let opening = anim.opening;
-
-        // Animate ONLY GPU opacity on DevTools while keeping `viewport_paned` at its single atomic
-        // split position — eliminates the 14-frame WebKitWebView resize storm on open/close.
-        self.devtools_opacity = op;
-        if !self.chrome.devtools_pane_box.is_null()
-            && let Some(set_op) = self.api.gtk_widget_set_opacity
-        {
-            unsafe { set_op(self.chrome.devtools_pane_box, op) };
-        }
-
-        if raw_t >= 1.0 {
-            self.devtools_anim = None;
-            if opening {
-                if !self.chrome.devtools_pane_box.is_null()
-                    && let Some(set_op) = self.api.gtk_widget_set_opacity
-                {
-                    unsafe { set_op(self.chrome.devtools_pane_box, 1.0) };
-                }
-                self.devtools_opacity = 1.0;
-            } else {
-                if !self.chrome.devtools_pane_box.is_null() {
-                    if let Some(hide_fn) = self.api.gtk_widget_hide {
-                        unsafe { hide_fn(self.chrome.devtools_pane_box) };
-                    }
-                    if let Some(set_op) = self.api.gtk_widget_set_opacity {
-                        unsafe { set_op(self.chrome.devtools_pane_box, 1.0) };
-                    }
-                }
-                self.devtools_opacity = 0.0;
-            }
-            return G_SOURCE_REMOVE;
-        }
-        G_SOURCE_CONTINUE
+    fn devtools_render_key(&self) -> String {
+        format!(
+            "{}|{}|{}|{}|{}|{}|{}|{}|{}",
+            self.theme.bg,
+            self.theme.surface,
+            self.theme.border,
+            self.theme.text,
+            self.theme.muted,
+            self.theme.accent,
+            self.font_preset,
+            self.icon_pack,
+            self.devtools_dock_bottom
+        )
     }
 
     fn refresh_devtools_snapshot(&self) {
@@ -7582,18 +8069,6 @@ impl EngineState {
     }
 
     fn flip_devtools_dock(&mut self) {
-        self.cancel_devtools_anim();
-        if !self.devtools_view.is_null()
-            && let Some(set_req) = self.api.gtk_widget_set_size_request
-        {
-            unsafe { set_req(self.devtools_view, 140, 110) };
-        }
-        if !self.chrome.devtools_pane_box.is_null()
-            && let Some(set_op) = self.api.gtk_widget_set_opacity
-        {
-            unsafe { set_op(self.chrome.devtools_pane_box, 1.0) };
-        }
-        self.devtools_opacity = 1.0;
         self.devtools_dock_bottom = !self.devtools_dock_bottom;
         self.devtools_split_ratio = match self.devtools_dock_bottom {
             true => 0.58,
@@ -7614,28 +8089,36 @@ impl EngineState {
             let c_html = WebKitApi::cstring(&html);
             let c_base = WebKitApi::cstring(ZBROWSER_DEVTOOLS_PAGE_URI);
             unsafe { load_html(self.devtools_view, c_html.as_ptr(), c_base.as_ptr()) };
+            self.devtools_html_key = self.devtools_render_key();
         }
+        self.queue_viewport_redraw();
     }
 
+    /// Firefox `devtools/client/framework/toolbox.js` + GNOME Epiphany model:
+    /// instant single-shot native `GtkPaned` split (zero multi-frame resize jitter, zero
+    /// slide-then-teleport jump, native Wayland drag-resizing) with warm WebView reuse and a
+    /// crisp 140ms internal CSS fade-in.
     fn toggle_devtools(&mut self, desired: Option<bool>) -> bool {
         let next = desired.unwrap_or(!self.devtools_open);
         if !self.gui || self.chrome.devtools_pane_box.is_null() {
             return self.devtools_open;
         }
 
-        let span = self.devtools_paned_span();
         if next {
-            let was_visible = self
-                .api
-                .gtk_widget_get_visible
-                .map(|f| unsafe { f(self.chrome.devtools_pane_box) != 0 })
-                .unwrap_or(false);
-
-            self.cancel_devtools_anim();
+            if let Some(av) = self.active_view() {
+                let (u, _) = self.tab_url_and_title(av);
+                if u.starts_with("http://") || u.starts_with("https://") {
+                    sample_page_bg_async(self.api, av);
+                }
+            }
             if !self.ensure_devtools_view() {
                 return self.devtools_open;
             }
-            if let Some(load_html) = self.api.webkit_web_view_load_html {
+            let render_key = self.devtools_render_key();
+            let needs_html = self.devtools_html_key != render_key;
+            if needs_html
+                && let Some(load_html) = self.api.webkit_web_view_load_html
+            {
                 let html = render_devtools_page_html(
                     &self.theme,
                     &self.font_preset,
@@ -7646,34 +8129,14 @@ impl EngineState {
                 let c_html = WebKitApi::cstring(&html);
                 let c_base = WebKitApi::cstring(ZBROWSER_DEVTOOLS_PAGE_URI);
                 unsafe { load_html(self.devtools_view, c_html.as_ptr(), c_base.as_ptr()) };
+                self.devtools_html_key = render_key;
             }
-            if let Some(set_ori) = self.api.gtk_orientable_set_orientation {
-                let ori = match self.devtools_dock_bottom {
-                    true => GTK_ORIENTATION_VERTICAL,
-                    false => GTK_ORIENTATION_HORIZONTAL,
-                };
-                unsafe { set_ori(self.chrome.viewport_paned, ori) };
-            }
-            let target_pos = self.devtools_target_pos(span);
-            let start_opacity = match was_visible {
-                true => self.devtools_opacity.clamp(0.0, 1.0),
-                false => 0.0,
-            };
 
+            self.apply_devtools_paned_layout();
             unsafe {
-                if let Some(set_req) = self.api.gtk_widget_set_size_request {
-                    set_req(self.devtools_view, 140, 110);
-                }
                 (self.api.gtk_widget_show)(self.chrome.devtools_pane_box);
                 (self.api.gtk_widget_show)(self.devtools_view);
-                if let Some(set_pos) = self.api.gtk_paned_set_position {
-                    set_pos(self.chrome.viewport_paned, target_pos.round() as c_int);
-                }
-                if let Some(set_op) = self.api.gtk_widget_set_opacity {
-                    set_op(self.chrome.devtools_pane_box, start_opacity);
-                }
             }
-            self.devtools_opacity = start_opacity;
             self.devtools_open = true;
             set_devtools_button_active(
                 &self.api,
@@ -7682,39 +8145,15 @@ impl EngineState {
                 &self.icon_pack,
                 true,
             );
-
-            let mut tick_id: c_uint = 0;
-            let mut timeout_id: c_uint = 0;
-            if let Some(add_tick) = self.api.gtk_widget_add_tick_callback {
-                tick_id = unsafe {
-                    add_tick(
-                        self.chrome.viewport_paned,
-                        on_devtools_anim_tick,
-                        ptr::null_mut(),
-                        None,
-                    )
-                };
+            if !needs_html {
+                push_js_to_devtools_view(
+                    self.api,
+                    self.devtools_view,
+                    "document.documentElement.classList.remove('dt-reenter'); void document.documentElement.offsetWidth; document.documentElement.classList.add('dt-reenter');",
+                );
+                self.refresh_devtools_snapshot();
             }
-            if tick_id == 0 {
-                timeout_id = unsafe {
-                    (self.api.g_timeout_add_full)(
-                        G_PRIORITY_DEFAULT,
-                        ZBROWSER_ANIM_FRAME_MS,
-                        on_devtools_anim_timeout,
-                        ptr::null_mut(),
-                        None,
-                    )
-                };
-            }
-            self.devtools_anim = Some(DevToolsSlideAnim {
-                tick_id,
-                timeout_id,
-                opening: true,
-                start_opacity,
-                target_opacity: 1.0,
-                start_instant: Instant::now(),
-                duration_ms: ZBROWSER_DEVTOOLS_ANIM_OPEN_MS,
-            });
+            self.queue_viewport_redraw();
         } else {
             if let Some(av) = self.active_view() {
                 let clear_js = format!(
@@ -7723,25 +8162,18 @@ impl EngineState {
                 );
                 push_js_to_devtools_view(self.api, av, &clear_js);
             }
-            let was_visible = self
-                .api
-                .gtk_widget_get_visible
-                .map(|f| unsafe { f(self.chrome.devtools_pane_box) != 0 })
-                .unwrap_or(false);
-            let cur_pos = self
-                .api
-                .gtk_paned_get_position
-                .map(|f| f64::from(unsafe { f(self.chrome.viewport_paned) }))
-                .unwrap_or_else(|| self.devtools_target_pos(span));
             if self.devtools_open
-                && self.devtools_anim.is_none()
-                && cur_pos > 120.0
-                && cur_pos < span - 80.0
+                && !self.chrome.viewport_paned.is_null()
+                && let Some(get_pos) = self.api.gtk_paned_get_position
             {
-                self.devtools_split_ratio = (cur_pos / span).clamp(0.22, 0.84);
+                let span = self.devtools_paned_span();
+                let cur_pos = f64::from(unsafe { get_pos(self.chrome.viewport_paned) });
+                if cur_pos > f64::from(ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX)
+                    && cur_pos < span - f64::from(ZBROWSER_DEVTOOLS_MIN_PANE_PX)
+                {
+                    self.devtools_split_ratio = (cur_pos / span).clamp(0.22, 0.84);
+                }
             }
-            let start_opacity = self.devtools_opacity.clamp(0.0, 1.0);
-            self.cancel_devtools_anim();
             self.devtools_open = false;
             set_devtools_button_active(
                 &self.api,
@@ -7750,48 +8182,10 @@ impl EngineState {
                 &self.icon_pack,
                 false,
             );
-            if !was_visible {
-                return false;
+            if let Some(hide_fn) = self.api.gtk_widget_hide {
+                unsafe { hide_fn(self.chrome.devtools_pane_box) };
             }
-            if !self.devtools_view.is_null() {
-                push_js_to_devtools_view(
-                    self.api,
-                    self.devtools_view,
-                    "document.documentElement.classList.add('dt-closing');",
-                );
-            }
-            let mut tick_id: c_uint = 0;
-            let mut timeout_id: c_uint = 0;
-            if let Some(add_tick) = self.api.gtk_widget_add_tick_callback {
-                tick_id = unsafe {
-                    add_tick(
-                        self.chrome.viewport_paned,
-                        on_devtools_anim_tick,
-                        ptr::null_mut(),
-                        None,
-                    )
-                };
-            }
-            if tick_id == 0 {
-                timeout_id = unsafe {
-                    (self.api.g_timeout_add_full)(
-                        G_PRIORITY_DEFAULT,
-                        ZBROWSER_ANIM_FRAME_MS,
-                        on_devtools_anim_timeout,
-                        ptr::null_mut(),
-                        None,
-                    )
-                };
-            }
-            self.devtools_anim = Some(DevToolsSlideAnim {
-                tick_id,
-                timeout_id,
-                opening: false,
-                start_opacity,
-                target_opacity: 0.0,
-                start_instant: Instant::now(),
-                duration_ms: ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS,
-            });
+            self.queue_viewport_redraw();
         }
         self.devtools_open
     }
@@ -7836,9 +8230,11 @@ impl EngineState {
             return false;
         }
 
+        self.cancel_sidebar_hover_enter_timer();
         self.cancel_sidebar_hover_hide_timer();
         self.cancel_sidebar_anim();
-        self.cancel_devtools_anim();
+        self.cancel_pending_sidebar_close();
+        self.cancel_stage_sync_idle();
         if !self.palette_view.is_null() {
             self.destroy_palette_view();
         }
@@ -7925,6 +8321,9 @@ impl EngineState {
             self.window_destroy_hid = new_destroy_hid;
             self.chrome = new_chrome;
             self.gui = target_gui;
+            self.stage_width = 0;
+            self.stage_height = 0;
+            self.last_stage_geom = (0, 0, 0);
             if self.gui {
                 self.refresh_autocomplete();
             }
@@ -7936,17 +8335,14 @@ impl EngineState {
                     true => 1.0,
                     false => 0.0,
                 };
-                let fade_widget = match self.chrome.sidebar_event_box.is_null() {
-                    true => self.chrome.sidebar,
-                    false => self.chrome.sidebar_event_box,
-                };
+                let fade_widget = self.sidebar_fade_widget();
                 if !fade_widget.is_null()
                     && let Some(set_op) = self.api.gtk_widget_set_opacity
                 {
                     set_op(fade_widget, self.sidebar_opacity);
                 }
-                set_sidebar_docked(&self.api, &self.chrome, self.sidebar_pinned);
                 set_sidebar_visible(&self.api, &self.chrome, self.sidebar_pinned);
+                self.schedule_stage_sync();
                 set_sidebar_bookmarks_mode(&self.api, &self.chrome, self.sidebar_bookmarks_open);
                 self.sync_sidebar_bookmarks_tree_ui();
                 if self.compact_mode {
@@ -8192,6 +8588,15 @@ impl EngineState {
                 ptr::null(),
                 0,
             );
+            let sig_draw = WebKitApi::cstring("draw");
+            (self.api.g_signal_connect_data)(
+                view,
+                sig_draw.as_ptr(),
+                on_view_draw as *const c_void,
+                ptr::null_mut(),
+                ptr::null(),
+                0,
+            );
         }
         view
     }
@@ -8377,6 +8782,7 @@ impl EngineState {
             crash_count: 0,
             last_crash_url: String::new(),
             last_crash_reason: String::new(),
+            page_bg: None,
         });
         self.active_idx = page_idx.min(self.tabs.len().saturating_sub(1));
         self.sync_tab_bar_visibility();
@@ -8423,6 +8829,7 @@ impl EngineState {
                 crash_count: 0,
                 last_crash_url: String::new(),
                 last_crash_reason: String::new(),
+                page_bg: None,
             });
             return self.tabs.len().saturating_sub(1);
         }
@@ -10602,16 +11009,22 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         palette_last_shape: None,
         sidebar_pinned: false,
         sidebar_hovered: false,
+        sidebar_hover_enter_timer: 0,
         sidebar_hover_hide_timer: 0,
         sidebar_outside_ticks: 0,
         sidebar_opacity: 0.0,
         sidebar_anim: None,
+        sidebar_close_gen: 0,
+        pending_sidebar_close: None,
+        stage_width: 0,
+        stage_height: 0,
+        last_stage_geom: (0, 0, 0),
+        stage_sync_idle: 0,
         devtools_view: ptr::null_mut(),
         devtools_ucm: ptr::null_mut(),
         devtools_dock_bottom: true,
         devtools_split_ratio: 0.58,
-        devtools_opacity: 0.0,
-        devtools_anim: None,
+        devtools_html_key: String::new(),
         pending_inspect_path: None,
         mute_audio: cfg.mute_audio,
         no_focus_steal: cfg.no_focus_steal,
@@ -10753,7 +11166,11 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         )
     };
     ENGINE.with(|cell| {
-        *cell.borrow_mut() = Some(state);
+        let mut slot = cell.borrow_mut();
+        *slot = Some(state);
+        if let Some(st) = slot.as_mut() {
+            st.schedule_stage_sync();
+        }
     });
     if !start_filter_store.is_null() {
         if load_trackers {
@@ -10836,9 +11253,11 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
 
     ENGINE.with(|cell| {
         if let Some(mut st) = cell.borrow_mut().take() {
+            st.cancel_sidebar_hover_enter_timer();
             st.cancel_sidebar_hover_hide_timer();
             st.cancel_sidebar_anim();
-            st.cancel_devtools_anim();
+            st.cancel_pending_sidebar_close();
+            st.cancel_stage_sync_idle();
             st.cancel_palette_close_timer();
             if st.idle_hibernate_timer != 0 {
                 unsafe { (st.api.g_source_remove)(st.idle_hibernate_timer) };

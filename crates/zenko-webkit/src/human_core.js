@@ -319,10 +319,53 @@
     }, { passive: true });
   } catch (_) {}
 
+  // Zero-regex computed canvas background sampler used by GTK/WebKit side-by-side
+  // resizes so newly exposed edges match the page's actual background (like Firefox)
+  // instead of flashing a mismatched dark/light clear color during reflow.
+  function parseCssRgb(raw) {
+    if (!raw || typeof raw !== 'string') return null;
+    const open = raw.indexOf('(');
+    const close = raw.indexOf(')', open + 1);
+    if (open < 0 || close < 0) return null;
+    const parts = raw.slice(open + 1, close).split(',');
+    if (parts.length < 3) return null;
+    const r = parseInt(parts[0], 10);
+    const g = parseInt(parts[1], 10);
+    const b = parseInt(parts[2], 10);
+    const a = parts.length >= 4 ? parseFloat(parts[3]) : 1;
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b) || !Number.isFinite(a)) {
+      return null;
+    }
+    if (a <= 0.1) return null;
+    return {
+      r: Math.max(0, Math.min(255, r)),
+      g: Math.max(0, Math.min(255, g)),
+      b: Math.max(0, Math.min(255, b)),
+    };
+  }
+
+  function samplePageBg() {
+    try {
+      const candidates = [
+        document.body,
+        document.documentElement,
+        document.body && document.body.firstElementChild,
+      ];
+      for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i];
+        if (!el) continue;
+        const parsed = parseCssRgb(getComputedStyle(el).backgroundColor);
+        if (parsed) return parsed;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   window.__zbrowser_core = {
     setViewportCorners,
     setTabMuted,
     trimMediaAndCaches,
     autofillCredentials,
+    pageBg: samplePageBg,
   };
 })();

@@ -2,6 +2,15 @@
 
 All notable changes to **Zenko Browser** are documented in this file.
 
+## [0.1.17] - 2026-12-23
+
+### Fixed
+- **Firefox-Style Side-by-Side Sidebar Resizing with Zero Right-Side Void ([chrome.rs](crates/zenko-webkit/src/chrome.rs), [engine.rs](crates/zenko-webkit/src/engine.rs), [ffi.rs](crates/zenko-webkit/src/ffi.rs), [constants.rs](crates/zenko-browser-core/src/constants.rs)):**
+  - Switched both hover-opened (`45 ms` dwell) and pinned (`Ctrl+B` / Pin button) left sidebar modes to genuine side-by-side responsive page resizing in a single atomic layout pass (`1` resize IPC instead of a 12-frame `GtkRevealer` storm) with a crisp `140 ms` internal entrance fade.
+  - Added a clipping `GtkLayout` viewport stage (`zenko-viewport-stage`) with a synchronized expand commit barrier (`rAF` + `24 ms` compositor flush, `ZBROWSER_RESIZE_SYNC_TIMEOUT_MS = 240 ms` deadline) so closing the sidebar expands WebKit to full width while keeping the narrower view anchored flush right beside the sidebar until the full-width frame commits — eliminating the right-side blank void and jumping scrollbar on heavy sites like YouTube.
+- **Page-Matched Canvas Clear Color (`samplePageBg`) ([human_core.js](crates/zenko-webkit/src/human_core.js), [engine.rs](crates/zenko-webkit/src/engine.rs)):** Added a zero-regex `window.__zbrowser_core.pageBg()` sampler and pre-draw `on_view_draw` canvas fill + `webkit_web_view_set_background_color` sync so transient resize edges (sidebar fallback, DevTools close, OS window drag) match the page's actual background instead of flashing `#0a0a0b`.
+- **Consistent Native `GtkPaned` DevTools / Inspect Element ([devtools.rs](crates/zenko-webkit/src/devtools.rs), [engine.rs](crates/zenko-webkit/src/engine.rs)):** Matched DevTools open/close to the exact same 1-shot side-by-side split (`1` resize each way), Wayland-safe native `GtkPaned` drag-resizing (6 px subtle 1 px hairline), warm `devtools_view` reuse (`0 ms` instant reopen), and `140 ms` `.dt-shell` entrance fade.
+
 ## [0.1.16] - 2026-12-22
 
 ### Fixed

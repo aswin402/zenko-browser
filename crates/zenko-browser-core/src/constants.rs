@@ -756,15 +756,21 @@ pub const ZBROWSER_READER_PAGE_URI: &str = "zenko://reader";
 pub const ZBROWSER_DEVTOOLS_PAGE_URI: &str = "zenko://devtools";
 pub const ZBROWSER_PALETTE_PAGE_URI: &str = "zenko://palette";
 pub const ZBROWSER_SIDEBAR_HOTEDGE_PX: i32 = 8;
-pub const ZBROWSER_SIDEBAR_HOVER_HIDE_MS: u32 = 280;
+pub const ZBROWSER_SIDEBAR_HOVER_ENTER_DELAY_MS: u32 = 45;
+pub const ZBROWSER_SIDEBAR_HOVER_HIDE_MS: u32 = 260;
 pub const ZBROWSER_TOP_DRAG_STRIP_PX: i32 = 8;
-pub const ZBROWSER_SIDEBAR_TRANSITION_MS: u32 = 200;
-pub const ZBROWSER_SIDEBAR_CLOSE_MS: u64 = 175;
+pub const ZBROWSER_SIDEBAR_TRANSITION_MS: u32 = 140;
+pub const ZBROWSER_SIDEBAR_CLOSE_MS: u64 = 140;
+/// Maximum deadline (ms) for synchronized side-by-side expand commit before revealing unconditionally
+/// (matches Firefox WebRender's compositor resize sync deadline so hung pages never stall closing).
+pub const ZBROWSER_RESIZE_SYNC_TIMEOUT_MS: u32 = 240;
 pub const ZBROWSER_PALETTE_TRANSITION_MS: u32 = 180;
 pub const ZBROWSER_PALETTE_FLOAT_WIDTH_PX: i32 = 524;
 pub const ZBROWSER_PALETTE_FLOAT_TOP_PX: i32 = 34;
-pub const ZBROWSER_DEVTOOLS_ANIM_OPEN_MS: u64 = 180;
-pub const ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS: u64 = 150;
+pub const ZBROWSER_DEVTOOLS_ANIM_OPEN_MS: u64 = 140;
+pub const ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS: u64 = 120;
+pub const ZBROWSER_DEVTOOLS_MIN_PANE_PX: i32 = 140;
+pub const ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX: i32 = 160;
 pub const ZBROWSER_ANIM_FRAME_MS: u32 = 16;
 pub const ZBROWSER_FAVICON_SIZE_PX: i32 = 16;
 pub const ZBROWSER_WORKSPACES_FILENAME: &str = "browser_workspaces.json";
