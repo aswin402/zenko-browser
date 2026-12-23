@@ -501,6 +501,7 @@ pub fn run_cli(default_standalone: bool) {
         let memory_saver_mode = zcfg.browser.memory_saver_mode.clone();
         let bfcache_enabled = zcfg.browser.bfcache_enabled;
         let hover_preconnect = zcfg.browser.hover_preconnect;
+        let proxy_url = zcfg.browser.proxy_url.clone();
 
         apply_desktop_webkit_env_defaults(gui);
 
@@ -538,6 +539,7 @@ pub fn run_cli(default_standalone: bool) {
             memory_saver_mode,
             bfcache_enabled,
             hover_preconnect,
+            proxy_url,
             debug_logging,
             font_preset,
             icon_pack,

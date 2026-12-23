@@ -1265,6 +1265,14 @@ impl BrowserBackend for WebKitBackend {
         self.rpc.call("devtools", json!({"op": op}), 6).await
     }
 
+    async fn pick_color_native(&mut self, x: f64, y: f64) -> Result<Option<Value>> {
+        let res = self
+            .rpc
+            .call("pick_color", json!({ "x": x, "y": y }), 8)
+            .await?;
+        Ok(Some(res))
+    }
+
     async fn update_theme(&mut self, theme: &BrowserThemeColors) -> Result<()> {
         let payload = serde_json::to_value(theme)?;
         let _ = self.rpc.call("set_theme", payload, 5).await;

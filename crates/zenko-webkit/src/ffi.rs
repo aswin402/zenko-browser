@@ -66,6 +66,9 @@ pub const WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER: c_int = 2;
 pub const WEBKIT_AUTOPLAY_ALLOW: c_int = 0;
 pub const WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND: c_int = 1;
 pub const WEBKIT_AUTOPLAY_DENY: c_int = 2;
+pub const WEBKIT_NETWORK_PROXY_MODE_DEFAULT: c_int = 0;
+pub const WEBKIT_NETWORK_PROXY_MODE_NO_PROXY: c_int = 1;
+pub const WEBKIT_NETWORK_PROXY_MODE_CUSTOM: c_int = 2;
 pub const WEBKIT_LOAD_COMMITTED: c_int = 2;
 pub const WEBKIT_LOAD_FINISHED: c_int = 3;
 pub const WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES: c_int = 0;
@@ -506,6 +509,8 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(c_int, c_int, c_int) -> *mut c_void>,
     pub cairo_image_surface_get_width: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
     pub cairo_image_surface_get_height: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    pub cairo_image_surface_get_stride: Option<unsafe extern "C" fn(*mut c_void) -> c_int>,
+    pub cairo_image_surface_get_data: Option<unsafe extern "C" fn(*mut c_void) -> *const u8>,
     pub cairo_pdf_surface_create_for_stream:
         Option<unsafe extern "C" fn(CairoWriteFunc, *mut c_void, f64, f64) -> *mut c_void>,
     pub cairo_create: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
@@ -561,6 +566,11 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub webkit_website_data_manager_set_tls_errors_policy:
         Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub webkit_website_data_manager_set_network_proxy_settings:
+        Option<unsafe extern "C" fn(*mut c_void, c_int, *mut c_void)>,
+    pub webkit_network_proxy_settings_new:
+        Option<unsafe extern "C" fn(*const c_char, *const *const c_char) -> *mut c_void>,
+    pub webkit_network_proxy_settings_free: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_cookie_manager_get_cookies: Option<
         unsafe extern "C" fn(
             *mut c_void,
@@ -760,6 +770,10 @@ pub struct WebKitApi {
     pub webkit_context_menu_item_new_from_gaction: Option<
         unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_void) -> *mut c_void,
     >,
+    pub webkit_hit_test_result_context_is_image:
+        Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
+    pub webkit_hit_test_result_get_image_uri:
+        Option<unsafe extern "C" fn(*mut c_void) -> *const c_char>,
     pub webkit_script_dialog_ref: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub webkit_script_dialog_unref: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_script_dialog_close: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -771,6 +785,8 @@ pub struct WebKitApi {
     pub webkit_uri_request_get_uri: Option<unsafe extern "C" fn(*mut c_void) -> *const c_char>,
     pub webkit_download_set_destination: Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub webkit_download_get_received_data_length: Option<unsafe extern "C" fn(*mut c_void) -> u64>,
+    pub webkit_web_view_download_uri:
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void>,
     pub webkit_web_view_get_type: unsafe extern "C" fn() -> GType,
     pub webkit_web_view_load_uri: unsafe extern "C" fn(*mut c_void, *const c_char),
     pub webkit_web_view_load_html:
@@ -1203,6 +1219,11 @@ impl WebKitApi {
                     cairo,
                     "cairo_image_surface_get_height",
                 ),
+                cairo_image_surface_get_stride: load_opt_sym(
+                    cairo,
+                    "cairo_image_surface_get_stride",
+                ),
+                cairo_image_surface_get_data: load_opt_sym(cairo, "cairo_image_surface_get_data"),
                 cairo_pdf_surface_create_for_stream: load_opt_sym(
                     cairo,
                     "cairo_pdf_surface_create_for_stream",
@@ -1267,6 +1288,18 @@ impl WebKitApi {
                 webkit_website_data_manager_set_tls_errors_policy: load_opt_sym(
                     wk,
                     "webkit_website_data_manager_set_tls_errors_policy",
+                ),
+                webkit_website_data_manager_set_network_proxy_settings: load_opt_sym(
+                    wk,
+                    "webkit_website_data_manager_set_network_proxy_settings",
+                ),
+                webkit_network_proxy_settings_new: load_opt_sym(
+                    wk,
+                    "webkit_network_proxy_settings_new",
+                ),
+                webkit_network_proxy_settings_free: load_opt_sym(
+                    wk,
+                    "webkit_network_proxy_settings_free",
                 ),
                 webkit_cookie_manager_get_cookies: load_opt_sym(
                     wk,
@@ -1544,6 +1577,14 @@ impl WebKitApi {
                     wk,
                     "webkit_context_menu_item_new_from_gaction",
                 ),
+                webkit_hit_test_result_context_is_image: load_opt_sym(
+                    wk,
+                    "webkit_hit_test_result_context_is_image",
+                ),
+                webkit_hit_test_result_get_image_uri: load_opt_sym(
+                    wk,
+                    "webkit_hit_test_result_get_image_uri",
+                ),
                 webkit_script_dialog_ref: load_opt_sym(wk, "webkit_script_dialog_ref"),
                 webkit_script_dialog_unref: load_opt_sym(wk, "webkit_script_dialog_unref"),
                 webkit_script_dialog_close: load_opt_sym(wk, "webkit_script_dialog_close"),
@@ -1573,6 +1614,7 @@ impl WebKitApi {
                     wk,
                     "webkit_download_get_received_data_length",
                 ),
+                webkit_web_view_download_uri: load_opt_sym(wk, "webkit_web_view_download_uri"),
                 webkit_web_view_get_type: load_sym(wk, "webkit_web_view_get_type")?,
                 webkit_web_view_load_uri: load_sym(wk, "webkit_web_view_load_uri")?,
                 webkit_web_view_load_html: load_opt_sym(wk, "webkit_web_view_load_html"),

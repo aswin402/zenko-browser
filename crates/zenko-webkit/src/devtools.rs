@@ -822,6 +822,119 @@ button, input {{ font-family: inherit; }}
 .tbl tr:hover td {{ background: var(--surface); }}
 .st-bad {{ color: var(--accent); font-weight: 600; }}
 .empty {{ color: var(--muted); padding: 18px 8px; font-size: 12px; }}
+
+/* Web Studio tabs (Tech, SEO, Palette, Assets) — strict 60/30/10 */
+.st-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 8px;
+}}
+.st-card {{
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}}
+.st-card:hover {{ border-color: var(--border); }}
+.st-card-hd {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}}
+.st-title {{ font-size: 12.5px; font-weight: 600; color: var(--text); }}
+.st-sub {{ font-size: 10.5px; color: var(--muted); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+.st-badge {{
+  font-size: 9.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  color: var(--muted);
+  font-family: var(--font-mono);
+}}
+.st-badge.acc {{ border-color: var(--accent); color: var(--accent); }}
+.seo-head {{
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  margin-bottom: 10px;
+}}
+.seo-score {{
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  display: grid;
+  place-items: center;
+  font: 700 15px var(--font-mono);
+  color: var(--text);
+  flex-shrink: 0;
+}}
+.sw-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 8px;
+}}
+.sw-card {{
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}}
+.sw-chip {{
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}}
+.sw-meta {{ min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }}
+.sw-actions {{ display: flex; gap: 4px; margin-top: 3px; flex-wrap: wrap; }}
+.asset-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+  gap: 8px;
+}}
+.asset-card {{
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}}
+.asset-card.sel {{ border-color: var(--accent); }}
+.asset-chk {{
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  z-index: 2;
+}}
+.asset-thumb {{
+  height: 86px;
+  background: var(--bg);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-bottom: 1px solid var(--rule);
+}}
+.asset-thumb img {{ max-width: 100%; max-height: 100%; object-fit: contain; }}
+.asset-body {{ padding: 7px 8px; display: flex; flex-direction: column; gap: 4px; }}
 </style>
 </head>
 <body>
@@ -829,11 +942,17 @@ button, input {{ font-family: inherit; }}
   <header class="dt-bar">
     <div class="dt-left">
       <button class="ibtn" id="btnPick" title="Pick element on page">{ico_pick}</button>
+      <button class="pill" id="btnHoverInspect" title="Hover Inspector, Spacing & Font Finder (Ctrl+Shift+X)">Hover</button>
+      <button class="pill" id="btnEyedrop" title="True Pixel Eyedropper (Ctrl+Shift+P)">Pick Color</button>
       <nav class="dt-tabs" role="tablist">
         <button class="dt-tab active" data-tab="elements">Elements</button>
         <button class="dt-tab" data-tab="console">Console <span class="dt-cnt" id="cntConsole">0</span></button>
         <button class="dt-tab" data-tab="network">Network <span class="dt-cnt" id="cntNet">0</span></button>
         <button class="dt-tab" data-tab="storage">Storage</button>
+        <button class="dt-tab" data-tab="tech">Tech <span class="dt-cnt" id="cntTech">0</span></button>
+        <button class="dt-tab" data-tab="seo">SEO</button>
+        <button class="dt-tab" data-tab="palette">Palette</button>
+        <button class="dt-tab" data-tab="assets">Assets <span class="dt-cnt" id="cntAssets">0</span></button>
       </nav>
     </div>
     <div class="dt-right">
@@ -908,6 +1027,65 @@ button, input {{ font-family: inherit; }}
         </table>
       </div>
     </section>
+
+    <section class="pane" id="pane-tech">
+      <div class="sub-bar">
+        <span class="st-sub" id="techSummary">Zero-regex Rust website technology detector</span>
+        <span style="flex:1"></span>
+        <button class="pill" id="btnScanTech">Rescan</button>
+      </div>
+      <div class="scroll" id="techHost">
+        <div class="empty">Open this tab on any website to detect frameworks, CSS libraries, CDNs, CMS, and services.</div>
+      </div>
+    </section>
+
+    <section class="pane" id="pane-seo">
+      <div class="sub-bar">
+        <span class="st-sub" id="seoSummary">Meta, Open Graph, headings, schema &amp; alt audit</span>
+        <span style="flex:1"></span>
+        <button class="pill" id="btnScanSeo">Rescan</button>
+      </div>
+      <div class="scroll" id="seoHost">
+        <div class="empty">Open this tab to run an instant SEO &amp; metadata audit.</div>
+      </div>
+    </section>
+
+    <section class="pane" id="pane-palette">
+      <div class="sub-bar">
+        <span class="st-sub" id="palSummary">Page palette, CSS variables &amp; OKLCH eyedropper history</span>
+        <span style="flex:1"></span>
+        <button class="pill active" id="btnPalPick">Pick Pixel (Ctrl+Shift+P)</button>
+        <button class="pill" id="btnScanPal">Rescan</button>
+      </div>
+      <div class="scroll" id="palHost">
+        <div class="empty">Open this tab to extract page colors and CSS variables in HEX, RGB, HSL, and OKLCH.</div>
+      </div>
+    </section>
+
+    <section class="pane" id="pane-assets">
+      <div class="sub-bar" style="flex-wrap:wrap;height:auto;min-height:34px;padding:4px 10px;gap:5px">
+        <button class="pill active" data-asset-f="all">All</button>
+        <button class="pill" data-asset-f="png">PNG</button>
+        <button class="pill" data-asset-f="jpg">JPG</button>
+        <button class="pill" data-asset-f="webp">WebP</button>
+        <button class="pill" data-asset-f="svg">SVG</button>
+        <button class="pill" data-asset-f="avif">AVIF</button>
+        <button class="pill" data-asset-f="gif">GIF</button>
+        <span class="st-sub" style="margin-left:4px">Min:</span>
+        <button class="pill active" data-asset-min="0">Any</button>
+        <button class="pill" data-asset-min="64">&ge;64px</button>
+        <button class="pill" data-asset-min="256">&ge;256px</button>
+        <span style="flex:1"></span>
+        <button class="pill" id="btnAssetsSelAll">Select All</button>
+        <button class="pill active" id="btnAssetsSubfolder" title="Save bulk downloads into a per-site subfolder inside Downloads">Subfolder: On</button>
+        <button class="pill active" id="btnAssetsBulk" style="border-color:var(--accent);color:var(--accent)">Download All</button>
+        <span class="st-sub" id="assetsSummary">0 assets</span>
+        <button class="pill" id="btnScanAssets">Rescan</button>
+      </div>
+      <div class="scroll" id="assetsHost">
+        <div class="empty">Open this tab to list and download images, backgrounds, and inline SVGs.</div>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -923,6 +1101,24 @@ button, input {{ font-family: inherit; }}
   var EVAL_LOGS = [];
   var REPL_HIST = [];
   var REPL_IDX = -1;
+  var STUDIO_TECH = null;
+  var STUDIO_SEO = null;
+  var STUDIO_PALETTE = null;
+  var STUDIO_ASSETS = null;
+  var PICKED_COLORS = [];
+  var ASSET_FILTER = 'all';
+  var ASSET_MIN_W = 0;
+  var ASSET_SELECTED = Object.create(null);
+  var ASSET_SUBFOLDER = true;
+
+  function copyClip(val, btn) {{
+    send({{ op: 'devtools_copy_text', text: String(val || '') }});
+    if (btn) {{
+      var orig = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(function() {{ btn.textContent = orig; }}, 900);
+    }}
+  }}
 
   function send(msg) {{
     try {{
@@ -949,6 +1145,282 @@ button, input {{ font-family: inherit; }}
     document.querySelectorAll('.pane').forEach(function(p) {{
       p.classList.toggle('active', p.id === 'pane-' + id);
     }});
+    if (id === 'tech' || id === 'seo' || id === 'palette' || id === 'assets') {{
+      send({{ op: 'devtools_studio_scan', kind: id }});
+    }}
+  }}
+
+  function renderTech() {{
+    var host = document.getElementById('techHost');
+    var sum = document.getElementById('techSummary');
+    var badge = document.getElementById('cntTech');
+    if (!STUDIO_TECH) {{
+      host.textContent = '';
+      var em = document.createElement('div'); em.className = 'empty'; em.textContent = 'Scanning website technologies...';
+      host.appendChild(em); return;
+    }}
+    var items = STUDIO_TECH.technologies || [];
+    badge.textContent = String(items.length);
+    sum.textContent = items.length + ' detected on ' + (STUDIO_TECH.url || 'active page');
+    host.textContent = '';
+    if (!items.length) {{
+      var em2 = document.createElement('div'); em2.className = 'empty'; em2.textContent = 'No known frameworks or services matched on this page.';
+      host.appendChild(em2); return;
+    }}
+    var grid = document.createElement('div'); grid.className = 'st-grid';
+    items.forEach(function(t) {{
+      var card = document.createElement('div'); card.className = 'st-card';
+      var hd = document.createElement('div'); hd.className = 'st-card-hd';
+      var nm = document.createElement('span'); nm.className = 'st-title'; nm.textContent = t.name;
+      var bg = document.createElement('span'); bg.className = 'st-badge' + (t.confidence === 'high' ? ' acc' : ''); bg.textContent = t.category;
+      hd.appendChild(nm); hd.appendChild(bg);
+      var ev = document.createElement('span'); ev.className = 'st-sub'; ev.textContent = t.evidence || t.confidence; ev.title = t.evidence || '';
+      card.appendChild(hd); card.appendChild(ev);
+      grid.appendChild(card);
+    }});
+    host.appendChild(grid);
+  }}
+
+  function renderSeo() {{
+    var host = document.getElementById('seoHost');
+    var sum = document.getElementById('seoSummary');
+    if (!STUDIO_SEO) {{
+      host.textContent = '';
+      var em = document.createElement('div'); em.className = 'empty'; em.textContent = 'Auditing SEO & metadata...';
+      host.appendChild(em); return;
+    }}
+    var s = STUDIO_SEO;
+    sum.textContent = 'Score ' + s.score + '/100 · ' + s.word_count + ' words · ' + s.images_total + ' imgs · ' + (s.links_internal + s.links_external) + ' links';
+    host.textContent = '';
+
+    var hd = document.createElement('div'); hd.className = 'seo-head';
+    var sc = document.createElement('div'); sc.className = 'seo-score'; sc.textContent = String(s.score);
+    var meta = document.createElement('div'); meta.style.minWidth = '0'; meta.style.flex = '1';
+    var tt = document.createElement('div'); tt.className = 'st-title'; tt.textContent = s.title || '(Missing <title>)';
+    var ds = document.createElement('div'); ds.className = 'st-sub'; ds.style.whiteSpace = 'normal'; ds.textContent = s.description || '(Missing meta description)';
+    var ln = document.createElement('div'); ln.className = 'st-sub'; ln.textContent = 'Title ' + s.title_len + ' chars · Desc ' + s.description_len + ' chars · H1: ' + s.h1_count + ' · Lang: ' + (s.lang || '—');
+    meta.appendChild(tt); meta.appendChild(ds); meta.appendChild(ln);
+    hd.appendChild(sc); hd.appendChild(meta);
+    host.appendChild(hd);
+
+    var issues = s.issues || [];
+    if (issues.length) {{
+      var ih = document.createElement('div'); ih.className = 'sec-h'; ih.textContent = 'Audit findings (' + issues.length + ')';
+      host.appendChild(ih);
+      issues.forEach(function(it) {{
+        var row = document.createElement('div'); row.className = 'log-row ' + (it.severity === 'error' ? 'error' : 'warn');
+        row.textContent = '[' + String(it.severity || 'info').toUpperCase() + '] ' + it.message;
+        host.appendChild(row);
+      }});
+    }}
+
+    var mh = document.createElement('div'); mh.className = 'sec-h'; mh.textContent = 'Core tags & links';
+    host.appendChild(mh);
+    [
+      ['Canonical', s.canonical || '—'],
+      ['Robots', s.robots || 'index, follow (default)'],
+      ['Viewport', s.viewport || '—'],
+      ['JSON-LD', (s.json_ld_types || []).join(', ') || 'None'],
+      ['Images', s.images_total + ' total (' + s.images_missing_alt + ' missing alt)'],
+      ['Links', s.links_internal + ' internal · ' + s.links_external + ' external · ' + s.links_nofollow + ' nofollow']
+    ].forEach(function(pair) {{
+      var r = document.createElement('div'); r.className = 'prop-row';
+      var k = document.createElement('span'); k.className = 'prop-k'; k.textContent = pair[0];
+      var v = document.createElement('span'); v.className = 'prop-v'; v.textContent = pair[1]; v.title = pair[1];
+      r.appendChild(k); r.appendChild(v); host.appendChild(r);
+    }});
+
+    var ogEntries = Object.keys(s.og || {{}}).concat(Object.keys(s.twitter || {{}}));
+    if (ogEntries.length) {{
+      var oh = document.createElement('div'); oh.className = 'sec-h'; oh.textContent = 'Open Graph & Twitter Cards';
+      host.appendChild(oh);
+      Object.keys(s.og || {{}}).forEach(function(k) {{
+        var r = document.createElement('div'); r.className = 'prop-row';
+        var pk = document.createElement('span'); pk.className = 'prop-k'; pk.textContent = k;
+        var pv = document.createElement('span'); pv.className = 'prop-v'; pv.textContent = s.og[k]; pv.title = s.og[k];
+        r.appendChild(pk); r.appendChild(pv); host.appendChild(r);
+      }});
+      Object.keys(s.twitter || {{}}).forEach(function(k) {{
+        var r = document.createElement('div'); r.className = 'prop-row';
+        var pk = document.createElement('span'); pk.className = 'prop-k'; pk.textContent = k;
+        var pv = document.createElement('span'); pv.className = 'prop-v'; pv.textContent = s.twitter[k]; pv.title = s.twitter[k];
+        r.appendChild(pk); r.appendChild(pv); host.appendChild(r);
+      }});
+    }}
+
+    var hs = s.headings || [];
+    if (hs.length) {{
+      var hh = document.createElement('div'); hh.className = 'sec-h'; hh.textContent = 'Heading outline (' + hs.length + ')';
+      host.appendChild(hh);
+      hs.forEach(function(h) {{
+        var r = document.createElement('div'); r.className = 'prop-row'; r.style.paddingLeft = ((h.level - 1) * 12) + 'px';
+        var pk = document.createElement('span'); pk.className = 'st-badge' + (h.level === 1 ? ' acc' : ''); pk.textContent = 'H' + h.level;
+        var pv = document.createElement('span'); pv.className = 'prop-v'; pv.textContent = h.text; pv.title = h.text;
+        r.appendChild(pk); r.appendChild(pv); host.appendChild(r);
+      }});
+    }}
+  }}
+
+  function appendSwatchCard(grid, col, labelText) {{
+    var card = document.createElement('div'); card.className = 'sw-card';
+    var chip = document.createElement('div'); chip.className = 'sw-chip'; chip.style.background = col.hex;
+    var meta = document.createElement('div'); meta.className = 'sw-meta';
+    var t1 = document.createElement('div'); t1.className = 'st-title'; t1.style.fontFamily = 'var(--font-mono)'; t1.textContent = col.hex;
+    var t2 = document.createElement('div'); t2.className = 'st-sub'; t2.textContent = labelText || col.oklch || ''; t2.title = col.oklch || '';
+    var acts = document.createElement('div'); acts.className = 'sw-actions';
+    [['HEX', col.hex], ['RGB', col.rgb], ['HSL', col.hsl], ['OKLCH', col.oklch]].forEach(function(pair) {{
+      if (!pair[1]) return;
+      var b = document.createElement('button'); b.className = 'pill'; b.style.height = '19px'; b.style.fontSize = '10px'; b.textContent = pair[0];
+      b.addEventListener('click', function() {{ copyClip(pair[1], b); }});
+      acts.appendChild(b);
+    }});
+    meta.appendChild(t1); meta.appendChild(t2); meta.appendChild(acts);
+    card.appendChild(chip); card.appendChild(meta); grid.appendChild(card);
+  }}
+
+  function renderPalette() {{
+    var host = document.getElementById('palHost');
+    var sum = document.getElementById('palSummary');
+    host.textContent = '';
+    if (PICKED_COLORS.length) {{
+      var ph = document.createElement('div'); ph.className = 'sec-h'; ph.textContent = 'Picked Pixels (' + PICKED_COLORS.length + ')';
+      host.appendChild(ph);
+      var pgrid = document.createElement('div'); pgrid.className = 'sw-grid';
+      PICKED_COLORS.forEach(function(c) {{ appendSwatchCard(pgrid, c, c.oklch); }});
+      host.appendChild(pgrid);
+    }}
+    if (!STUDIO_PALETTE) {{
+      if (!PICKED_COLORS.length) {{
+        var em = document.createElement('div'); em.className = 'empty'; em.textContent = 'Extracting page palette...';
+        host.appendChild(em);
+      }}
+      return;
+    }}
+    var cols = STUDIO_PALETTE.colors || [];
+    var vars = STUDIO_PALETTE.css_vars || [];
+    sum.textContent = STUDIO_PALETTE.total_unique_colors + ' unique colors · ' + vars.length + ' CSS color vars';
+    if (cols.length) {{
+      var ch = document.createElement('div'); ch.className = 'sec-h'; ch.textContent = 'Dominant Page Colors (' + cols.length + ')';
+      host.appendChild(ch);
+      var grid = document.createElement('div'); grid.className = 'sw-grid';
+      cols.forEach(function(c) {{ appendSwatchCard(grid, c, (c.roles || []).join(', ') + ' · ' + c.oklch); }});
+      host.appendChild(grid);
+    }}
+    if (vars.length) {{
+      var vh = document.createElement('div'); vh.className = 'sec-h'; vh.textContent = 'CSS Custom Properties (' + vars.length + ')';
+      host.appendChild(vh);
+      vars.forEach(function(v) {{
+        var r = document.createElement('div'); r.className = 'prop-row';
+        var pk = document.createElement('span'); pk.className = 'prop-k'; pk.textContent = v.name;
+        var pv = document.createElement('span'); pv.className = 'prop-v'; pv.style.display = 'flex'; pv.style.gap = '4px'; pv.style.alignItems = 'center'; pv.style.justifyContent = 'flex-end';
+        var txt = document.createElement('span'); txt.textContent = v.hex + ' · ' + v.oklch;
+        pv.appendChild(txt);
+        [['Var', 'var(' + v.name + ')'], ['HEX', v.hex], ['OKLCH', v.oklch]].forEach(function(pair) {{
+          if (!pair[1]) return;
+          var cb = document.createElement('button'); cb.className = 'pill'; cb.style.height = '18px'; cb.style.fontSize = '9.5px'; cb.textContent = pair[0];
+          cb.addEventListener('click', function() {{ copyClip(pair[1], cb); }});
+          pv.appendChild(cb);
+        }});
+        r.appendChild(pk); r.appendChild(pv); host.appendChild(r);
+      }});
+    }}
+  }}
+
+  function assetKey(a, idx) {{
+    return a.url || ('inline:' + idx + ':' + a.suggested_filename);
+  }}
+
+  function filteredAssets() {{
+    var all = (STUDIO_ASSETS && STUDIO_ASSETS.assets) || [];
+    return all.filter(function(a) {{
+      if (ASSET_FILTER !== 'all' && a.format !== ASSET_FILTER) return false;
+      if (ASSET_MIN_W > 0 && a.format !== 'svg' && Number(a.width || 0) < ASSET_MIN_W) return false;
+      return true;
+    }});
+  }}
+
+  function updateAssetBulkLabel(shown) {{
+    var selCount = 0;
+    shown.forEach(function(a, i) {{ if (ASSET_SELECTED[assetKey(a, i)]) selCount += 1; }});
+    var btn = document.getElementById('btnAssetsBulk');
+    var btnSel = document.getElementById('btnAssetsSelAll');
+    if (btn) {{
+      btn.textContent = selCount > 0 ? ('Download Selected (' + selCount + ')') : ('Download All (' + shown.length + ')');
+      btn.disabled = shown.length === 0;
+    }}
+    if (btnSel) {{
+      btnSel.textContent = (selCount > 0 && selCount === shown.length) ? 'Clear Selection' : 'Select All';
+    }}
+  }}
+
+  function renderAssets() {{
+    var host = document.getElementById('assetsHost');
+    var sum = document.getElementById('assetsSummary');
+    var badge = document.getElementById('cntAssets');
+    if (!STUDIO_ASSETS) {{
+      host.textContent = '';
+      var em = document.createElement('div'); em.className = 'empty'; em.textContent = 'Scanning page images and SVGs...';
+      host.appendChild(em); return;
+    }}
+    var all = STUDIO_ASSETS.assets || [];
+    badge.textContent = String(all.length);
+    var shown = filteredAssets();
+    sum.textContent = shown.length + ' / ' + all.length + ' assets';
+    updateAssetBulkLabel(shown);
+    host.textContent = '';
+    if (!shown.length) {{
+      var em2 = document.createElement('div'); em2.className = 'empty'; em2.textContent = 'No matching assets on this page.';
+      host.appendChild(em2); return;
+    }}
+    var grid = document.createElement('div'); grid.className = 'asset-grid';
+    shown.forEach(function(a, idx) {{
+      var key = assetKey(a, idx);
+      var card = document.createElement('div'); card.className = 'asset-card' + (ASSET_SELECTED[key] ? ' sel' : '');
+      var chk = document.createElement('input'); chk.type = 'checkbox'; chk.className = 'asset-chk'; chk.checked = !!ASSET_SELECTED[key];
+      chk.addEventListener('change', function() {{
+        if (chk.checked) ASSET_SELECTED[key] = true; else delete ASSET_SELECTED[key];
+        card.classList.toggle('sel', chk.checked);
+        updateAssetBulkLabel(shown);
+      }});
+      card.appendChild(chk);
+
+      var th = document.createElement('div'); th.className = 'asset-thumb';
+      var img = document.createElement('img'); img.loading = 'lazy'; img.alt = a.alt || a.suggested_filename;
+      if (a.inline_svg) {{
+        try {{
+          img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(a.inline_svg)));
+        }} catch(_) {{}}
+      }} else {{
+        img.src = a.url;
+      }}
+      th.appendChild(img);
+      var bd = document.createElement('div'); bd.className = 'asset-body';
+      var nm = document.createElement('div'); nm.className = 'st-sub'; nm.style.color = 'var(--text)'; nm.textContent = a.suggested_filename; nm.title = a.url || a.suggested_filename;
+      var dim = document.createElement('div'); dim.className = 'st-sub'; dim.textContent = a.format.toUpperCase() + (a.width ? (' · ' + a.width + '×' + a.height) : '');
+      var row = document.createElement('div'); row.className = 'sw-actions';
+      var bSave = document.createElement('button'); bSave.className = 'pill active'; bSave.textContent = 'Download';
+      bSave.addEventListener('click', function() {{
+        send({{ op: 'devtools_save_asset', url: a.url, filename: a.suggested_filename, inline_svg: a.inline_svg || null }});
+        bSave.textContent = 'Saved';
+        setTimeout(function() {{ bSave.textContent = 'Download'; }}, 1200);
+      }});
+      row.appendChild(bSave);
+      if (a.inline_svg) {{
+        var bSvg = document.createElement('button'); bSvg.className = 'pill'; bSvg.textContent = 'Copy SVG';
+        bSvg.addEventListener('click', function() {{ copyClip(a.inline_svg, bSvg); }});
+        row.appendChild(bSvg);
+      }} else if (a.url && (a.url.indexOf('http://') === 0 || a.url.indexOf('https://') === 0)) {{
+        var bCopy = document.createElement('button'); bCopy.className = 'pill'; bCopy.textContent = 'URL';
+        bCopy.addEventListener('click', function() {{ copyClip(a.url, bCopy); }});
+        row.appendChild(bCopy);
+        var bOpen = document.createElement('button'); bOpen.className = 'pill'; bOpen.textContent = 'Open';
+        bOpen.addEventListener('click', function() {{ send({{ op: 'devtools_open_url', url: a.url }}); }});
+        row.appendChild(bOpen);
+      }}
+      bd.appendChild(nm); bd.appendChild(dim); bd.appendChild(row);
+      card.appendChild(th); card.appendChild(bd); grid.appendChild(card);
+    }});
+    host.appendChild(grid);
   }}
 
   function renderDom() {{
@@ -1222,6 +1694,35 @@ button, input {{ font-family: inherit; }}
     renderConsole();
   }};
 
+  window.__zenkoDevtoolsSelectTab = function(tab) {{
+    if (tab) switchTab(tab);
+  }};
+
+  window.__zenkoDevtoolsStudio = function(kind, payload, picked) {{
+    if (Array.isArray(picked)) PICKED_COLORS = picked;
+    if (kind === 'tech') {{ STUDIO_TECH = payload; renderTech(); }}
+    else if (kind === 'seo') {{ STUDIO_SEO = payload; renderSeo(); }}
+    else if (kind === 'palette') {{ STUDIO_PALETTE = payload; renderPalette(); }}
+    else if (kind === 'assets') {{ STUDIO_ASSETS = payload; ASSET_SELECTED = Object.create(null); renderAssets(); }}
+    else if (kind === 'picked') {{ renderPalette(); }}
+  }};
+
+  window.__zenkoDevtoolsToolState = function(st) {{
+    if (!st) return;
+    var bh = document.getElementById('btnHoverInspect');
+    var be = document.getElementById('btnEyedrop');
+    var bp = document.getElementById('btnPalPick');
+    if (bh && typeof st.hover === 'boolean') bh.classList.toggle('active', st.hover);
+    if (be && typeof st.eyedropper === 'boolean') {{
+      be.classList.toggle('active', st.eyedropper);
+      be.textContent = st.eyedropper ? 'Stop Picker' : 'Pick Color';
+    }}
+    if (bp && typeof st.eyedropper === 'boolean') {{
+      bp.classList.toggle('active', st.eyedropper);
+      bp.textContent = st.eyedropper ? 'Stop Picker (Esc)' : 'Pick Pixel (Ctrl+Shift+P)';
+    }}
+  }};
+
   window.__zenkoApplyAppearance = function(ap) {{
     if (!ap) return;
     var r = document.documentElement.style;
@@ -1269,6 +1770,71 @@ button, input {{ font-family: inherit; }}
     document.getElementById('btnPick').classList.add('on');
     switchTab('elements');
     send({{ op: 'devtools_pick_start' }});
+  }});
+  document.getElementById('btnHoverInspect').addEventListener('click', function() {{
+    send({{ op: 'devtools_hover_inspector' }});
+  }});
+  document.getElementById('btnEyedrop').addEventListener('click', function() {{
+    send({{ op: 'devtools_eyedropper' }});
+  }});
+  document.getElementById('btnPalPick').addEventListener('click', function() {{
+    send({{ op: 'devtools_eyedropper' }});
+  }});
+  document.getElementById('btnScanTech').addEventListener('click', function() {{ send({{ op: 'devtools_studio_scan', kind: 'tech' }}); }});
+  document.getElementById('btnScanSeo').addEventListener('click', function() {{ send({{ op: 'devtools_studio_scan', kind: 'seo' }}); }});
+  document.getElementById('btnScanPal').addEventListener('click', function() {{ send({{ op: 'devtools_studio_scan', kind: 'palette' }}); }});
+  document.getElementById('btnScanAssets').addEventListener('click', function() {{ send({{ op: 'devtools_studio_scan', kind: 'assets' }}); }});
+  document.querySelectorAll('[data-asset-f]').forEach(function(b) {{
+    b.addEventListener('click', function() {{
+      ASSET_FILTER = b.dataset.assetF;
+      document.querySelectorAll('[data-asset-f]').forEach(function(x) {{ x.classList.toggle('active', x === b); }});
+      renderAssets();
+    }});
+  }});
+  document.querySelectorAll('[data-asset-min]').forEach(function(b) {{
+    b.addEventListener('click', function() {{
+      ASSET_MIN_W = Number(b.dataset.assetMin || 0);
+      document.querySelectorAll('[data-asset-min]').forEach(function(x) {{ x.classList.toggle('active', x === b); }});
+      renderAssets();
+    }});
+  }});
+  document.getElementById('btnAssetsSelAll').addEventListener('click', function() {{
+    var shown = filteredAssets();
+    var allSel = shown.length > 0 && shown.every(function(a, i) {{ return !!ASSET_SELECTED[assetKey(a, i)]; }});
+    if (allSel) {{
+      ASSET_SELECTED = Object.create(null);
+    }} else {{
+      shown.forEach(function(a, i) {{ ASSET_SELECTED[assetKey(a, i)] = true; }});
+    }}
+    renderAssets();
+  }});
+  document.getElementById('btnAssetsSubfolder').addEventListener('click', function() {{
+    ASSET_SUBFOLDER = !ASSET_SUBFOLDER;
+    var b = document.getElementById('btnAssetsSubfolder');
+    b.classList.toggle('active', ASSET_SUBFOLDER);
+    b.textContent = ASSET_SUBFOLDER ? 'Subfolder: On' : 'Subfolder: Off';
+  }});
+  document.getElementById('btnAssetsBulk').addEventListener('click', function() {{
+    var shown = filteredAssets();
+    var picked = shown.filter(function(a, i) {{ return !!ASSET_SELECTED[assetKey(a, i)]; }});
+    var targets = picked.length ? picked : shown;
+    if (!targets.length) return;
+    send({{
+      op: 'devtools_bulk_save_assets',
+      subfolder: ASSET_SUBFOLDER,
+      page_url: (STUDIO_ASSETS && STUDIO_ASSETS.url) || '',
+      items: targets.map(function(a) {{
+        return {{
+          url: a.url || '',
+          filename: a.suggested_filename || 'asset.bin',
+          inline_svg: a.inline_svg || null
+        }};
+      }})
+    }});
+    var b = document.getElementById('btnAssetsBulk');
+    var prev = b.textContent;
+    b.textContent = 'Downloading ' + targets.length + '...';
+    setTimeout(function() {{ b.textContent = prev; }}, 1800);
   }});
   document.getElementById('btnRefresh').addEventListener('click', function() {{ send({{ op: 'devtools_refresh' }}); }});
   document.getElementById('btnDock').addEventListener('click', function() {{ send({{ op: 'devtools_dock_flip' }}); }});

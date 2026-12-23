@@ -15,6 +15,7 @@ pub mod security;
 pub mod system_health;
 pub mod types;
 pub mod vault;
+pub mod web_studio;
 pub mod workspaces;
 
 pub use adblock::*;
@@ -33,6 +34,7 @@ pub use security::*;
 pub use system_health::*;
 pub use types::*;
 pub use vault::{BrowserSecretStore, BrowserVault, VaultHealthStatus, write_owner_only_atomic};
+pub use web_studio::*;
 pub use workspaces::*;
 
 /// Generates a time-sortable lowercase ULID string.

@@ -27,7 +27,8 @@ use zenko_browser_core::{
     ZBROWSER_DEVTOOLS_MIN_PANE_PX, ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX, ZBROWSER_FAVICON_SIZE_PX,
     ZBROWSER_PALETTE_FLOAT_TOP_PX, ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
     ZBROWSER_SCROLLBAR_THUMB_MAX_PX, ZBROWSER_SCROLLBAR_THUMB_MIN_PX, ZBROWSER_SCROLLBAR_WIDTH_PX,
-    ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_WIDTH_PX,
+    ZBROWSER_SCREENSHOT_MODES, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SIDEBAR_HOTEDGE_PX,
+    ZBROWSER_SIDEBAR_WIDTH_PX,
     ZBROWSER_START_PAGE_URI, ZBROWSER_TOP_DRAG_STRIP_PX, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
     find_browser_search_engine, find_container_preset, find_font_preset, resolve_bang_template,
 };
@@ -1878,6 +1879,26 @@ popover.background {{
     border-radius: 10px;
     padding: 4px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}}
+button#zenko-popover-item {{
+    background-color: transparent;
+    background-image: none;
+    color: {text};
+    border: none;
+    border-radius: 7px;
+    padding: 6px 10px;
+    min-height: 24px;
+    font-family: {gtk_font};
+    font-size: 12px;
+    box-shadow: none;
+}}
+button#zenko-popover-item:hover {{
+    background-color: {bg};
+    color: {text};
+}}
+button#zenko-popover-item label {{
+    color: inherit;
+    text-shadow: none;
 }}
 menu menuitem,
 .menu menuitem,
@@ -4897,10 +4918,14 @@ pub fn attach_minimal_chrome(
         let sc_lbl = WebKitApi::cstring("◎");
         let screenshot_btn = btn_new(sc_lbl.as_ptr());
         set_widget_name(api, screenshot_btn, "zenko-sidebar-util-btn");
-        set_tooltip(api, screenshot_btn, "Capture Screenshot to File & Clipboard (Ctrl+Shift+S)");
+        set_tooltip(
+            api,
+            screenshot_btn,
+            "Screenshot Menu — Visible Page or Full Page Auto-Scroll (Ctrl+Shift+S / Ctrl+Shift+A)",
+        );
         let sc_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
-            action: "screenshot_visible",
+            action: "screenshot_menu",
         });
         (api.g_signal_connect_data)(
             screenshot_btn,
@@ -5549,6 +5574,114 @@ pub fn attach_minimal_chrome(
         };
         apply_chrome_icons(api, &handles, theme, icon_pack_id, false, false, false);
         handles
+    }
+}
+
+struct PopoverActionCtx {
+    api: WebKitApi,
+    popover: *mut c_void,
+    on_action: fn(&'static str),
+    action: &'static str,
+}
+
+extern "C" fn on_popover_item_clicked(_btn: *mut c_void, user_data: *mut c_void) {
+    if user_data.is_null() {
+        return;
+    }
+    let ctx = unsafe { &*(user_data as *const PopoverActionCtx) };
+    if let Some(popdown) = ctx.api.gtk_popover_popdown
+        && !ctx.popover.is_null()
+    {
+        unsafe { popdown(ctx.popover) };
+    }
+    (ctx.on_action)(ctx.action);
+}
+
+extern "C" fn drop_popover_action_ctx(user_data: *mut c_void, _closure: *mut c_void) {
+    if !user_data.is_null() {
+        let _ = unsafe { Box::from_raw(user_data as *mut PopoverActionCtx) };
+    }
+}
+
+extern "C" fn on_popover_closed(popover: *mut c_void, user_data: *mut c_void) {
+    if !popover.is_null() && !user_data.is_null() {
+        let api = unsafe { Box::from_raw(user_data as *mut WebKitApi) };
+        unsafe { (api.gtk_widget_destroy)(popover) };
+    }
+}
+
+/// Opens a sleek 60/30/10 native GTK3 Screenshot Popover above the sidebar camera button
+/// offering Visible Page, Full Page (Auto-Scroll Reveal), and Full Page (Fast Snapshot).
+pub fn show_screenshot_popover(
+    api: &WebKitApi,
+    anchor: *mut c_void,
+    on_action: fn(&'static str),
+) {
+    let (Some(pop_new), Some(pop_popup), Some(box_new), Some(box_pack), Some(btn_new)) = (
+        api.gtk_popover_new,
+        api.gtk_popover_popup,
+        api.gtk_box_new,
+        api.gtk_box_pack_start,
+        api.gtk_button_new_with_label,
+    ) else {
+        on_action("screenshot_visible");
+        return;
+    };
+    if anchor.is_null() {
+        on_action("screenshot_visible");
+        return;
+    }
+    unsafe {
+        let pop = pop_new(anchor);
+        if pop.is_null() {
+            on_action("screenshot_visible");
+            return;
+        }
+        if let Some(set_pos) = api.gtk_popover_set_position {
+            set_pos(pop, 2); // GTK_POS_TOP
+        }
+        let vbox = box_new(GTK_ORIENTATION_VERTICAL, 2);
+        let sig_clicked = WebKitApi::cstring("clicked");
+        for mode in ZBROWSER_SCREENSHOT_MODES {
+            let text = match mode.shortcut.is_empty() {
+                true => mode.label.to_string(),
+                false => format!("{}   ({})", mode.label, mode.shortcut),
+            };
+            let c_lbl = WebKitApi::cstring(&text);
+            let btn = btn_new(c_lbl.as_ptr());
+            set_widget_name(api, btn, "zenko-popover-item");
+            set_tooltip(api, btn, mode.subtitle);
+            if let Some(set_ha) = api.gtk_widget_set_halign {
+                set_ha(btn, GTK_ALIGN_START);
+            }
+            let ctx = Box::new(PopoverActionCtx {
+                api: *api,
+                popover: pop,
+                on_action,
+                action: mode.action,
+            });
+            (api.g_signal_connect_data)(
+                btn,
+                sig_clicked.as_ptr(),
+                on_popover_item_clicked as *const c_void,
+                Box::into_raw(ctx) as *mut c_void,
+                drop_popover_action_ctx as *const c_void,
+                0,
+            );
+            box_pack(vbox, btn, 0, 0, 0);
+        }
+        (api.gtk_container_add)(pop, vbox);
+        (api.gtk_widget_show_all)(vbox);
+        let sig_closed = WebKitApi::cstring("closed");
+        (api.g_signal_connect_data)(
+            pop,
+            sig_closed.as_ptr(),
+            on_popover_closed as *const c_void,
+            Box::into_raw(Box::new(*api)) as *mut c_void,
+            ptr::null(),
+            0,
+        );
+        pop_popup(pop);
     }
 }
 

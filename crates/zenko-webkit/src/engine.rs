@@ -26,7 +26,8 @@ use crate::chrome::{
     normalize_human_url_input_with_bangs, refresh_url_autocomplete, set_compact_mode_chrome,
     set_devtools_button_active, set_sidebar_bookmarks_mode,
     set_sidebar_visible, set_widget_name, show_find_bar, show_glance_bar, show_palette_bar,
-    show_shield_bar, show_sidebar_bm_folder_bar, show_vault_prompt, sidebar_effective_width,
+    show_screenshot_popover, show_shield_bar, show_sidebar_bm_folder_bar, show_vault_prompt,
+    sidebar_effective_width,
     sync_sidebar_bookmarks_tree, sync_sidebar_tabs,
     update_bookmark_star_with_style, update_download_pill, update_header_progress,
     update_header_title, update_shield_badge, update_zoom_pill,
@@ -59,7 +60,8 @@ use crate::ffi::{
     WEBKIT_HARDWARE_ACCELERATION_POLICY_ALWAYS, WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER,
     WEBKIT_HARDWARE_ACCELERATION_POLICY_ON_DEMAND,
     WEBKIT_LOAD_COMMITTED, WEBKIT_LOAD_FINISHED, WEBKIT_NAVIGATION_TYPE_LINK_CLICKED,
-    WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION, WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION,
+    WEBKIT_NETWORK_PROXY_MODE_CUSTOM, WEBKIT_NETWORK_PROXY_MODE_DEFAULT,
+    WEBKIT_NETWORK_PROXY_MODE_NO_PROXY, WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION, WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION,
     WEBKIT_SCRIPT_DIALOG_ALERT, WEBKIT_SCRIPT_DIALOG_BEFORE_UNLOAD_CONFIRM,
     WEBKIT_SCRIPT_DIALOG_CONFIRM, WEBKIT_SCRIPT_DIALOG_PROMPT, WEBKIT_SNAPSHOT_OPTIONS_NONE,
     WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT, WEBKIT_SNAPSHOT_REGION_VISIBLE,
@@ -96,9 +98,11 @@ use std::sync::OnceLock;
 use std::time::Instant;
 use zenko_browser_core::{
     AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY,
-    BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserThemeColors, BrowserVault, CustomBang,
-    DownloadRisk, EffectiveMemoryBudget, NavigationPrivacyOptions, SavedLoginMeta,
-    StandaloneBrowserSettings, VaultCredentialPolicy, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID,
+    BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserThemeColors, BrowserVault,
+    ColorBreakdown, CustomBang, DownloadRisk, EffectiveMemoryBudget, NavigationPrivacyOptions,
+    NetworkProxySpec, RgbColor, SavedLoginMeta, StandaloneBrowserSettings, VaultCredentialPolicy,
+    WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS,
+    WEB_STUDIO_TECH_PROBE_JS, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID,
     ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
     ZBROWSER_BOOKMARKS_FILENAME,
     ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
@@ -108,7 +112,8 @@ use zenko_browser_core::{
     ZBROWSER_HOVER_PRECONNECT_MAX_CACHE, ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER,
     ZBROWSER_INTERNAL_SCHEME, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME,
     ZBROWSER_PALETTE_FLOAT_WIDTH_PX, ZBROWSER_PALETTE_PAGE_URI, ZBROWSER_PRECONNECT_MSG_HANDLER,
-    ZBROWSER_READER_PAGE_URI, ZBROWSER_RESIZE_SYNC_TIMEOUT_MS, ZBROWSER_SAVED_LOGINS_FILENAME,
+    ZBROWSER_READER_PAGE_URI, ZBROWSER_RESIZE_SYNC_TIMEOUT_MS, ZBROWSER_REVERSE_IMAGE_ENGINES,
+    ZBROWSER_SAVED_LOGINS_FILENAME,
     ZBROWSER_SESSION_RESTORE_MAX_TABS,
     ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER, ZBROWSER_SIDEBAR_CLOSE_MS,
     ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_ENTER_DELAY_MS,
@@ -116,6 +121,7 @@ use zenko_browser_core::{
     ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI, ZBROWSER_TAB_MAX_CRASH_RELOADS,
     ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
     ZBROWSER_VAULT_MSG_HANDLER, ZBROWSER_VAULT_PROMPT_TTL_SECS, ZBROWSER_VIEWPORT_CORNER_RADIUS_PX,
+    ZBROWSER_WEB_STUDIO_MAX_ASSETS, ZBROWSER_WEB_STUDIO_PICKED_HISTORY_MAX,
     ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB, ZBROWSER_WEBKIT_DEFAULT_DPI,
     ZBROWSER_WEBKIT_DEFAULT_USER_AGENT, ZBROWSER_WEBKIT_DISABLE_GPU_ENV,
     ZBROWSER_WEBKIT_DPI_PANGO_SCALE, ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV,
@@ -123,16 +129,21 @@ use zenko_browser_core::{
     ZBROWSER_WEBKIT_NAV_SETTLE_MS, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
     ZBROWSER_WEBKIT_RAM_LIMIT_MB, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
     ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV,
-    ZBROWSER_WEBKIT_SANDBOX_ENV, ZoomMemoryStore,
+    ZBROWSER_WEBKIT_SANDBOX_ENV, FULLPAGE_AUTOSCROLL_RESTORE_JS, ZoomMemoryStore,
+    analyze_page_assets, analyze_page_palette, analyze_seo_signals, analyze_typography_probe,
+    build_eyedropper_promise_js, build_fullpage_autoscroll_prep_js,
+    build_hover_inspector_toggle_js, build_picked_color_popover_js,
+    build_reverse_image_search_url, build_typography_probe_js,
     canonical_origin, classify_download_filename, compute_effective_memory_budget,
-    create_bookmark_category, current_utc_rfc3339,
-    delete_bookmark_category, delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut,
-    detect_idn_spoof, extract_url_host, find_container_preset, find_memory_saver_preset,
+    create_bookmark_category, current_utc_rfc3339, delete_bookmark_category,
+    delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut, detect_idn_spoof,
+    detect_tech_stack, extract_url_host, find_container_preset, find_memory_saver_preset,
     generate_default_strong_password, generate_session_farble_seed, is_credential_origin_match,
     is_domain_in_list, is_local_or_private_host, load_bookmark_categories, load_bookmarks_store,
     load_custom_bangs, load_pinned_shortcuts, load_vault_credential_policy, load_zoom_memory,
-    parse_hex_rgb, record_history_visit_with_timestamp, remove_vault_credential_policy,
-    rename_bookmark_category, sample_system_health, sanitize_credential_meta_url,
+    parse_hex_rgb, parse_network_proxy_spec, record_history_visit_with_timestamp,
+    remove_vault_credential_policy, rename_bookmark_category, sample_system_health,
+    sanitize_asset_filename, sanitize_bulk_folder_name, sanitize_credential_meta_url,
     sanitize_navigation_url,
     save_custom_adblock_rules, save_standalone_browser_settings, save_vault_credential_policy,
     save_zoom_memory, step_zoom_level, strip_tracking_params, update_bookmark_item,
@@ -197,10 +208,30 @@ pub struct SidecarLaunchConfig {
     pub memory_saver_mode: String,
     pub bfcache_enabled: bool,
     pub hover_preconnect: bool,
+    pub proxy_url: String,
     pub debug_logging: bool,
     pub font_preset: String,
     pub icon_pack: String,
     pub theme: BrowserThemeColors,
+}
+
+struct EyedropperPixelBuffer {
+    width: usize,
+    height: usize,
+    rgb: Vec<u8>,
+}
+
+impl EyedropperPixelBuffer {
+    fn sample(&self, x: f64, y: f64) -> Option<RgbColor> {
+        if self.width == 0 || self.height == 0 {
+            return None;
+        }
+        let px = (x.round() as isize).clamp(0, (self.width - 1) as isize) as usize;
+        let py = (y.round() as isize).clamp(0, (self.height - 1) as isize) as usize;
+        let idx = (py * self.width + px) * 3;
+        let slice = self.rgb.get(idx..idx + 3)?;
+        Some(RgbColor::new(slice[0], slice[1], slice[2]))
+    }
 }
 
 struct ContainerRuntime {
@@ -383,6 +414,13 @@ struct EngineState {
     last_dt_spacer_geom: (c_int, c_int),
     devtools_closed_at: Option<Instant>,
     pending_inspect_path: Option<String>,
+    pending_devtools_tab: Option<String>,
+    picked_colors: Vec<ColorBreakdown>,
+    eyedropper_snapshot: Option<EyedropperPixelBuffer>,
+    hover_inspector_active: bool,
+    eyedropper_active: bool,
+    pending_bulk_downloads: HashMap<String, PathBuf>,
+    proxy_url: String,
     mute_audio: bool,
     no_focus_steal: bool,
     viewport_width: i32,
@@ -883,6 +921,30 @@ fn on_chrome_nav_action(action: &'static str) {
                 state.toggle_devtools(None);
                 return;
             }
+            "hover_inspector" => {
+                state.toggle_hover_inspector();
+                return;
+            }
+            "pixel_eyedropper" => {
+                state.toggle_pixel_eyedropper();
+                return;
+            }
+            "studio_tech" => {
+                state.open_devtools_on_tab("tech");
+                return;
+            }
+            "studio_seo" => {
+                state.open_devtools_on_tab("seo");
+                return;
+            }
+            "studio_palette" => {
+                state.open_devtools_on_tab("palette");
+                return;
+            }
+            "studio_assets" => {
+                state.open_devtools_on_tab("assets");
+                return;
+            }
             "takeover_sync" => {
                 apply_chrome_icons(
                     &state.api,
@@ -1096,12 +1158,24 @@ fn on_chrome_nav_action(action: &'static str) {
                 }
                 return;
             }
+            "screenshot_menu" => {
+                show_screenshot_popover(
+                    &state.api,
+                    state.chrome.screenshot_btn,
+                    on_chrome_nav_action,
+                );
+                return;
+            }
             "screenshot_visible" => {
-                state.capture_desktop_screenshot(false);
+                state.capture_desktop_screenshot(false, false);
                 return;
             }
             "screenshot_full" => {
-                state.capture_desktop_screenshot(true);
+                state.capture_desktop_screenshot(true, true);
+                return;
+            }
+            "screenshot_full_instant" => {
+                state.capture_desktop_screenshot(true, false);
                 return;
             }
             "glance_close" => {
@@ -2210,7 +2284,10 @@ extern "C" fn on_window_key_press(
         (true, false, true, 0x006f | 0x004f) => Some("open_bookmarks"),
         (true, false, true, 0x0063 | 0x0043) => Some("copy_clean_link"),
         (true, false, true, 0x0073 | 0x0053) => Some("screenshot_visible"),
+        (true, false, true, 0x0061 | 0x0041) => Some("screenshot_full"),
         (true, false, true, 0x0065 | 0x0045) => Some("shield_popover"),
+        (true, false, true, 0x0078 | 0x0058) => Some("hover_inspector"),
+        (true, false, true, 0x0070 | 0x0050) => Some("pixel_eyedropper"),
         (true, false, false, 0x006d | 0x004d) => Some("mute_tab"),
         (true, true, false, 0x0063 | 0x0043) => Some("compact_toggle"),
         (true, false, false, 0x002c) => Some("open_settings"),
@@ -2337,7 +2414,11 @@ extern "C" fn on_window_key_press(
                 handled = true;
             }
             "screenshot_visible" => {
-                state.capture_desktop_screenshot(false);
+                state.capture_desktop_screenshot(false, false);
+                handled = true;
+            }
+            "screenshot_full" => {
+                state.capture_desktop_screenshot(true, true);
                 handled = true;
             }
             "shield_popover" => {
@@ -2346,6 +2427,14 @@ extern "C" fn on_window_key_press(
                 } else {
                     state.open_shield_bar();
                 }
+                handled = true;
+            }
+            "hover_inspector" => {
+                state.toggle_hover_inspector();
+                handled = true;
+            }
+            "pixel_eyedropper" => {
+                state.toggle_pixel_eyedropper();
                 handled = true;
             }
             "mute_tab" => {
@@ -3528,9 +3617,25 @@ extern "C" fn on_download_started(_ctx: *mut c_void, download: *mut c_void, _use
             },
             _ => String::new(),
         };
-        let filename = sanitize_download_filename(&url, seq);
-        let _ = std::fs::create_dir_all(&state.downloads_dir);
-        let dest_path = state.downloads_dir.join(&filename);
+        let (filename, dest_path) = match state.pending_bulk_downloads.remove(&url) {
+            Some(custom_path) => {
+                if let Some(parent) = custom_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let fname = custom_path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .map(String::from)
+                    .unwrap_or_else(|| sanitize_download_filename(&url, seq));
+                (fname, custom_path)
+            }
+            None => {
+                let fname = sanitize_download_filename(&url, seq);
+                let _ = std::fs::create_dir_all(&state.downloads_dir);
+                let dp = state.downloads_dir.join(&fname);
+                (fname, dp)
+            }
+        };
         let dest_uri = format!("file://{}", dest_path.display());
         if let Some(set_dest) = state.api.webkit_download_set_destination {
             let c_uri = WebKitApi::cstring(&dest_uri);
@@ -3738,6 +3843,17 @@ fn push_js_to_devtools_view(api: WebKitApi, dt_view: *mut c_void, body: &str) {
     }
 }
 
+enum RpcStudioKind {
+    Tech,
+    Seo,
+    Palette,
+    Assets {
+        format_filter: Option<String>,
+        min_width: u32,
+    },
+    Typography,
+}
+
 enum DevToolsProbeKind {
     Snapshot,
     InspectNode,
@@ -3746,6 +3862,59 @@ enum DevToolsProbeKind {
     ConsoleEval(String),
     RefreshAfterMutate,
     InspectAfterStyle(String),
+    StudioScan(String),
+    HoverToggle,
+    EyedropperPick,
+    FullPageScrollPrep {
+        req_id: Option<u64>,
+        downloads_dir: Option<PathBuf>,
+    },
+    RpcStudio {
+        req_id: u64,
+        kind: RpcStudioKind,
+    },
+}
+
+struct ContextImageActionCtx {
+    image_url: String,
+    engine_id: Option<&'static str>,
+}
+
+extern "C" fn on_context_menu_image_action(
+    _action: *mut c_void,
+    _param: *mut c_void,
+    user_data: *mut c_void,
+) {
+    if user_data.is_null() {
+        return;
+    }
+    let ctx = unsafe { &*(user_data as *const ContextImageActionCtx) };
+    let img_url = ctx.image_url.clone();
+    let engine_id = ctx.engine_id;
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        match engine_id {
+            Some(eid) => {
+                if let Some(search_url) = build_reverse_image_search_url(eid, &img_url) {
+                    state.create_tab(Some(&search_url), false);
+                }
+            }
+            None => {
+                state.trigger_uri_download(&img_url);
+            }
+        }
+    });
+}
+
+extern "C" fn drop_context_image_action_ctx(data: *mut c_void, _closure: *mut c_void) {
+    if !data.is_null() {
+        let _ = unsafe { Box::from_raw(data as *mut ContextImageActionCtx) };
+    }
 }
 
 struct InspectPointCtx {
@@ -3788,13 +3957,14 @@ extern "C" fn drop_inspect_point_ctx(data: *mut c_void, _closure: *mut c_void) {
     }
 }
 
-/// Unified right-click context menu hook: strips WebKit's legacy unthemed Inspector action and
-/// appends our themed Zenko DevTools "Inspect Element" action targeted at the clicked coordinates.
+/// Unified right-click context menu hook: strips WebKit's legacy unthemed Inspector action,
+/// appends native Image Reverse Search / Save Image actions when clicking an image, and appends
+/// our themed Zenko DevTools "Inspect Element" action targeted at the clicked coordinates.
 extern "C" fn on_view_context_menu(
     _view: *mut c_void,
     context_menu: *mut c_void,
     event_ptr: *mut c_void,
-    _hit_test: *mut c_void,
+    hit_test: *mut c_void,
     _user_data: *mut c_void,
 ) -> GBoolean {
     if context_menu.is_null() {
@@ -3891,6 +4061,60 @@ extern "C" fn on_view_context_menu(
                 menu_append(context_menu, item);
             }
             (state.api.g_object_unref)(gact);
+
+            // Native Reverse Image Search (replaces Search by Image) + Save Image to Downloads
+            if !hit_test.is_null()
+                && let (Some(is_img), Some(get_img_uri)) = (
+                    state.api.webkit_hit_test_result_context_is_image,
+                    state.api.webkit_hit_test_result_get_image_uri,
+                )
+                && is_img(hit_test) != 0
+            {
+                let raw_uri = WebKitApi::cstr_to_string(get_img_uri(hit_test));
+                if raw_uri.starts_with("http://") || raw_uri.starts_with("https://") {
+                    if let Some(sep_new) = state.api.webkit_context_menu_item_new_separator {
+                        let sep = sep_new();
+                        if !sep.is_null() {
+                            menu_append(context_menu, sep);
+                        }
+                    }
+                    let append_img_action = |act_id: &str,
+                                             label: &str,
+                                             engine_id: Option<&'static str>| {
+                        let c_id = WebKitApi::cstring(act_id);
+                        let ga = action_new(c_id.as_ptr(), ptr::null());
+                        if ga.is_null() {
+                            return;
+                        }
+                        let ic = Box::new(ContextImageActionCtx {
+                            image_url: raw_uri.clone(),
+                            engine_id,
+                        });
+                        (state.api.g_signal_connect_data)(
+                            ga,
+                            sig_act.as_ptr(),
+                            on_context_menu_image_action as *const c_void,
+                            Box::into_raw(ic) as *mut c_void,
+                            drop_context_image_action_ctx as *const c_void,
+                            0,
+                        );
+                        let c_lbl = WebKitApi::cstring(label);
+                        let mi = item_from_gaction(ga, c_lbl.as_ptr(), ptr::null_mut());
+                        if !mi.is_null() {
+                            menu_append(context_menu, mi);
+                        }
+                        (state.api.g_object_unref)(ga);
+                    };
+                    append_img_action("zenko-save-image", "Save Image to Downloads", None);
+                    for eng in ZBROWSER_REVERSE_IMAGE_ENGINES {
+                        append_img_action(
+                            &format!("zenko-rev-img-{}", eng.id),
+                            &format!("Search Image with {}", eng.label),
+                            Some(eng.id),
+                        );
+                    }
+                }
+            }
         }
     });
     0
@@ -3970,20 +4194,168 @@ extern "C" fn on_devtools_probe_done(
         let Some(state) = borrow.as_mut() else {
             return;
         };
-        if matches!(ctx.kind, DevToolsProbeKind::ResolvePointAndInspect) {
-            let path = raw_json
-                .as_deref()
-                .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                .and_then(|v| v.as_str().map(String::from))
-                .filter(|p| !p.is_empty())
-                .unwrap_or_else(|| "r".to_string());
-            state.pending_inspect_path = Some(path);
-            if state.devtools_open {
-                state.refresh_devtools_snapshot();
-            } else {
-                state.toggle_devtools(Some(true));
+        match ctx.kind {
+            DevToolsProbeKind::ResolvePointAndInspect => {
+                let path = raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .and_then(|v| v.as_str().map(String::from))
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| "r".to_string());
+                state.pending_inspect_path = Some(path);
+                if state.devtools_open {
+                    state.refresh_devtools_snapshot();
+                } else {
+                    state.toggle_devtools(Some(true));
+                }
+                return;
             }
-            return;
+            DevToolsProbeKind::HoverToggle => {
+                let active = raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .and_then(|v| v.get("active").and_then(Value::as_bool))
+                    .unwrap_or(false);
+                state.hover_inspector_active = active;
+                state.sync_devtools_tool_state();
+                return;
+            }
+            DevToolsProbeKind::FullPageScrollPrep {
+                req_id,
+                downloads_dir,
+            } => {
+                let Some(view) = state.active_view() else {
+                    if let Some(id) = req_id {
+                        send_response(RpcResponse::err(id, "no active WebKit view"));
+                    }
+                    return;
+                };
+                match (req_id, downloads_dir) {
+                    (Some(id), _) => {
+                        let ctx = Box::new(SnapshotContext {
+                            api: state.api,
+                            req_id: id,
+                            format: SnapshotOutput::Png,
+                            width: state.viewport_width,
+                            height: state.viewport_height,
+                            restore_autoscroll: true,
+                        });
+                        unsafe {
+                            (state.api.webkit_web_view_get_snapshot)(
+                                view,
+                                WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT,
+                                WEBKIT_SNAPSHOT_OPTIONS_NONE,
+                                ptr::null_mut(),
+                                on_snapshot_finished,
+                                Box::into_raw(ctx) as *mut c_void,
+                            );
+                        }
+                    }
+                    (None, Some(dl_dir)) => {
+                        let ctx = Box::new(DesktopScreenshotCtx {
+                            api: state.api,
+                            downloads_dir: dl_dir,
+                            full_page: true,
+                            restore_autoscroll: true,
+                        });
+                        unsafe {
+                            (state.api.webkit_web_view_get_snapshot)(
+                                view,
+                                WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT,
+                                WEBKIT_SNAPSHOT_OPTIONS_NONE,
+                                ptr::null_mut(),
+                                on_desktop_screenshot_done,
+                                Box::into_raw(ctx) as *mut c_void,
+                            );
+                        }
+                    }
+                    (None, None) => {}
+                }
+                return;
+            }
+            DevToolsProbeKind::EyedropperPick => {
+                state.eyedropper_active = false;
+                state.sync_devtools_tool_state();
+                let buf = state.eyedropper_snapshot.take();
+                let parsed: Option<Value> = raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok());
+                if let (Some(buf), Some(v)) = (buf, parsed)
+                    && v.get("ok").and_then(Value::as_bool) == Some(true)
+                    && let (Some(x), Some(y)) = (
+                        v.get("x").and_then(Value::as_f64),
+                        v.get("y").and_then(Value::as_f64),
+                    )
+                {
+                    let dpr = v.get("dpr").and_then(Value::as_f64).unwrap_or(1.0).clamp(0.5, 4.0);
+                    let rgb = buf.sample(x * dpr, y * dpr).or_else(|| buf.sample(x, y));
+                    if let Some(rgb) = rgb {
+                        let bd = rgb.breakdown();
+                        let _ = copy_text_to_clipboard(&state.api, &bd.hex);
+                        let msg = format!("✓ Picked {} · {} (Copied)", bd.hex, bd.oklch);
+                        update_download_pill(&state.api, &state.chrome, Some(&msg));
+                        if let Some(av) = state.active_view() {
+                            let card_js = build_picked_color_popover_js(
+                                &bd,
+                                x,
+                                y,
+                                &state.theme.bg,
+                                &state.theme.surface,
+                                &state.theme.border,
+                                &state.theme.text,
+                                &state.theme.muted,
+                                &state.theme.accent,
+                            );
+                            push_js_to_devtools_view(state.api, av, &card_js);
+                        }
+                        state.picked_colors.retain(|c| c.hex != bd.hex);
+                        state.picked_colors.insert(0, bd);
+                        state.picked_colors.truncate(ZBROWSER_WEB_STUDIO_PICKED_HISTORY_MAX);
+                        if state.devtools_open && !state.devtools_view.is_null() {
+                            let picked_js = safe_json_for_script(&json!(state.picked_colors));
+                            let js = format!(
+                                "window.__zenkoDevtoolsStudio && window.__zenkoDevtoolsStudio('picked', null, {picked_js});"
+                            );
+                            push_js_to_devtools_view(state.api, state.devtools_view, &js);
+                        }
+                    }
+                }
+                return;
+            }
+            DevToolsProbeKind::RpcStudio { req_id, kind } => {
+                if let Some(em) = err_msg {
+                    send_response(RpcResponse::err(req_id, em));
+                    return;
+                }
+                let raw_val: Value = raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_else(|| json!({}));
+                let out = match kind {
+                    RpcStudioKind::Tech => {
+                        serde_json::to_value(detect_tech_stack(&raw_val)).unwrap_or(Value::Null)
+                    }
+                    RpcStudioKind::Seo => {
+                        serde_json::to_value(analyze_seo_signals(&raw_val)).unwrap_or(Value::Null)
+                    }
+                    RpcStudioKind::Palette => {
+                        serde_json::to_value(analyze_page_palette(&raw_val)).unwrap_or(Value::Null)
+                    }
+                    RpcStudioKind::Assets {
+                        format_filter,
+                        min_width,
+                    } => serde_json::to_value(analyze_page_assets(
+                        &raw_val,
+                        format_filter.as_deref(),
+                        min_width,
+                    ))
+                    .unwrap_or(Value::Null),
+                    RpcStudioKind::Typography => analyze_typography_probe(&raw_val),
+                };
+                send_response(RpcResponse::ok(req_id, out));
+                return;
+            }
+            _ => {}
         }
         if !state.devtools_open || state.devtools_view.is_null() {
             return;
@@ -4007,7 +4379,11 @@ extern "C" fn on_devtools_probe_done(
                     run_devtools_probe_async(state.api, av, &body, DevToolsProbeKind::InspectNode);
                 }
             }
-            DevToolsProbeKind::ResolvePointAndInspect => {}
+            DevToolsProbeKind::ResolvePointAndInspect
+            | DevToolsProbeKind::HoverToggle
+            | DevToolsProbeKind::FullPageScrollPrep { .. }
+            | DevToolsProbeKind::EyedropperPick
+            | DevToolsProbeKind::RpcStudio { .. } => {}
             DevToolsProbeKind::InspectNode => {
                 let det_val: Value = raw_json
                     .as_deref()
@@ -4077,6 +4453,29 @@ extern "C" fn on_devtools_probe_done(
                     run_devtools_probe_async(state.api, av, &body, DevToolsProbeKind::InspectNode);
                 }
             }
+            DevToolsProbeKind::StudioScan(kind) => {
+                let raw_val: Value = raw_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_else(|| json!({}));
+                let analyzed = match kind.as_str() {
+                    "tech" => serde_json::to_value(detect_tech_stack(&raw_val)).unwrap_or(Value::Null),
+                    "seo" => serde_json::to_value(analyze_seo_signals(&raw_val)).unwrap_or(Value::Null),
+                    "palette" => {
+                        serde_json::to_value(analyze_page_palette(&raw_val)).unwrap_or(Value::Null)
+                    }
+                    "assets" => serde_json::to_value(analyze_page_assets(&raw_val, None, 0))
+                        .unwrap_or(Value::Null),
+                    _ => raw_val,
+                };
+                let k_js = safe_json_for_script(&json!(kind));
+                let p_js = safe_json_for_script(&analyzed);
+                let picked_js = safe_json_for_script(&json!(state.picked_colors));
+                let js = format!(
+                    "window.__zenkoDevtoolsStudio && window.__zenkoDevtoolsStudio({k_js}, {p_js}, {picked_js});"
+                );
+                push_js_to_devtools_view(state.api, state.devtools_view, &js);
+            }
         }
     });
 }
@@ -4125,7 +4524,57 @@ extern "C" fn on_devtools_script_message(
         let op = obj.get("op").and_then(Value::as_str).unwrap_or("").trim();
 
         match op {
-            "devtools_refresh" => state.refresh_devtools_snapshot(),
+            "devtools_refresh" => {
+                state.refresh_devtools_snapshot();
+                if let Some(tab) = state.pending_devtools_tab.take() {
+                    let t_js = safe_json_for_script(&json!(tab));
+                    let js = format!(
+                        "window.__zenkoDevtoolsSelectTab && window.__zenkoDevtoolsSelectTab({t_js});"
+                    );
+                    push_js_to_devtools_view(state.api, state.devtools_view, &js);
+                }
+            }
+            "devtools_studio_scan" => {
+                let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("").trim();
+                state.run_devtools_studio_scan(kind);
+            }
+            "devtools_hover_inspector" => {
+                state.toggle_hover_inspector();
+            }
+            "devtools_eyedropper" => {
+                state.toggle_pixel_eyedropper();
+            }
+            "devtools_copy_text" => {
+                let text = obj.get("text").and_then(Value::as_str).unwrap_or("");
+                if !text.is_empty() && copy_text_to_clipboard(&state.api, text) {
+                    update_download_pill(&state.api, &state.chrome, Some("✓ Copied to clipboard"));
+                }
+            }
+            "devtools_save_asset" => {
+                let url = obj.get("url").and_then(Value::as_str).unwrap_or("");
+                let filename = obj.get("filename").and_then(Value::as_str).unwrap_or("");
+                let inline_svg = obj.get("inline_svg").and_then(Value::as_str);
+                state.save_studio_asset(url, filename, inline_svg);
+            }
+            "devtools_bulk_save_assets" => {
+                let subfolder = obj
+                    .get("subfolder")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let page_url = obj.get("page_url").and_then(Value::as_str).unwrap_or("");
+                let items = obj
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let _ = state.bulk_save_studio_assets(&items, subfolder, page_url);
+            }
+            "devtools_open_url" => {
+                let url = obj.get("url").and_then(Value::as_str).unwrap_or("");
+                if url.starts_with("http://") || url.starts_with("https://") {
+                    state.create_tab(Some(url), false);
+                }
+            }
             "devtools_inspect_node" => {
                 let path = obj.get("path").and_then(Value::as_str).unwrap_or("r");
                 if let Some(av) = state.active_view() {
@@ -4719,6 +5168,18 @@ extern "C" fn on_internal_script_message(
                         .collect();
                     bcfg.forgetful_domains = parsed_fd.clone();
                     state.forgetful_domains = parsed_fd;
+                }
+                if let Some(raw_proxy) = patch.get("proxy_url").and_then(Value::as_str) {
+                    if let Ok(spec) = parse_network_proxy_spec(raw_proxy) {
+                        let normalized = match spec {
+                            NetworkProxySpec::SystemDefault => String::new(),
+                            NetworkProxySpec::DirectNoProxy => "direct".to_string(),
+                            NetworkProxySpec::Custom(ref u) => u.clone(),
+                        };
+                        bcfg.proxy_url = normalized.clone();
+                        state.proxy_url = normalized;
+                        state.apply_network_proxy_all();
+                    }
                 }
                 if let Some(al) = patch.get("adblock_allowlist").and_then(Value::as_array) {
                     let parsed_al: Vec<String> = al
@@ -5421,6 +5882,7 @@ impl EngineState {
                 loaded.browser.no_focus_steal = self.no_focus_steal;
                 loaded.browser.font_preset = self.font_preset.clone();
                 loaded.browser.icon_pack = self.icon_pack.clone();
+                loaded.browser.proxy_url = self.proxy_url.clone();
                 (
                     render_settings_page_html_with_shield(
                         &self.data_dir,
@@ -7886,6 +8348,7 @@ impl EngineState {
             "web_process_memory_pressure": self.api.webkit_web_context_get_type.is_some(),
             "autoplay_policy": autoplay_policy,
             "canvas_2d_accel": (self.gui && !self.disable_gpu) || self.webgl,
+            "proxy_configured": !self.proxy_url.is_empty(),
             "system_memory_pressure": health.pressure.as_str(),
             "mem_available_mb": health.mem.map(|m| m.available_mb()),
             "psi_some_avg10": health.psi.map(|p| (p.some_avg10 * 100.0).round() / 100.0),
@@ -7955,6 +8418,7 @@ impl EngineState {
             if wdm.is_null() {
                 return None;
             }
+            apply_network_proxy_to_wdm(&self.api, wdm, &self.proxy_url);
             if self.remember_sessions
                 && let Some(set_itp) = self.api.webkit_website_data_manager_set_itp_enabled
             {
@@ -8226,10 +8690,31 @@ impl EngineState {
         }
     }
 
-    fn capture_desktop_screenshot(&self, full_page: bool) {
+    fn capture_desktop_screenshot(&self, full_page: bool, auto_scroll: bool) {
         let Some(view) = self.active_view() else {
             return;
         };
+        if full_page && auto_scroll {
+            update_download_pill(
+                &self.api,
+                &self.chrome,
+                Some("↓ Scrolling page to reveal animations..."),
+            );
+            let body = format!(
+                "return await {};",
+                build_fullpage_autoscroll_prep_js(0, 0, 0)
+            );
+            run_devtools_probe_async(
+                self.api,
+                view,
+                &body,
+                DevToolsProbeKind::FullPageScrollPrep {
+                    req_id: None,
+                    downloads_dir: Some(self.downloads_dir.clone()),
+                },
+            );
+            return;
+        }
         let region = match full_page {
             true => WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT,
             false => WEBKIT_SNAPSHOT_REGION_VISIBLE,
@@ -8238,6 +8723,7 @@ impl EngineState {
             api: self.api,
             downloads_dir: self.downloads_dir.clone(),
             full_page,
+            restore_autoscroll: false,
         });
         unsafe {
             (self.api.webkit_web_view_get_snapshot)(
@@ -8820,6 +9306,237 @@ impl EngineState {
         };
         let body = format!("return ({ZENKO_DEVTOOLS_SNAPSHOT_JS});");
         run_devtools_probe_async(self.api, av, &body, DevToolsProbeKind::Snapshot);
+    }
+
+    fn open_devtools_on_tab(&mut self, tab: &str) {
+        if !self.gui {
+            return;
+        }
+        if !self.devtools_open {
+            self.pending_devtools_tab = Some(tab.to_string());
+            self.toggle_devtools(Some(true));
+        } else if !self.devtools_view.is_null() {
+            let t_js = safe_json_for_script(&json!(tab));
+            let js = format!(
+                "window.__zenkoDevtoolsSelectTab && window.__zenkoDevtoolsSelectTab({t_js});"
+            );
+            push_js_to_devtools_view(self.api, self.devtools_view, &js);
+        }
+    }
+
+    fn run_devtools_studio_scan(&self, kind: &str) {
+        let Some(av) = self.active_view() else {
+            return;
+        };
+        let probe = match kind {
+            "tech" => WEB_STUDIO_TECH_PROBE_JS,
+            "seo" => WEB_STUDIO_SEO_PROBE_JS,
+            "palette" => WEB_STUDIO_PALETTE_PROBE_JS,
+            "assets" => WEB_STUDIO_ASSETS_PROBE_JS,
+            _ => return,
+        };
+        let body = format!("return ({probe});");
+        run_devtools_probe_async(
+            self.api,
+            av,
+            &body,
+            DevToolsProbeKind::StudioScan(kind.to_string()),
+        );
+    }
+
+    fn sync_devtools_tool_state(&self) {
+        if self.devtools_open && !self.devtools_view.is_null() {
+            let st = safe_json_for_script(&json!({
+                "hover": self.hover_inspector_active,
+                "eyedropper": self.eyedropper_active,
+            }));
+            let js = format!(
+                "window.__zenkoDevtoolsToolState && window.__zenkoDevtoolsToolState({st});"
+            );
+            push_js_to_devtools_view(self.api, self.devtools_view, &js);
+        }
+    }
+
+    fn toggle_hover_inspector(&mut self) {
+        let Some(av) = self.active_view() else {
+            return;
+        };
+        let body = format!(
+            "return ({});",
+            build_hover_inspector_toggle_js(
+                &self.theme.bg,
+                &self.theme.surface,
+                &self.theme.border,
+                &self.theme.text,
+                &self.theme.muted,
+                &self.theme.accent,
+            )
+        );
+        run_devtools_probe_async(self.api, av, &body, DevToolsProbeKind::HoverToggle);
+    }
+
+    fn toggle_pixel_eyedropper(&mut self) {
+        let Some(av) = self.active_view() else {
+            return;
+        };
+        if self.eyedropper_active {
+            self.eyedropper_active = false;
+            self.eyedropper_snapshot = None;
+            self.sync_devtools_tool_state();
+            push_js_to_devtools_view(
+                self.api,
+                av,
+                "var h=document.getElementById('__zstudio_eyedrop_host');if(h&&typeof h.__zstudioEyedropCancel==='function'){h.__zstudioEyedropCancel();}else if(h&&h.parentNode){h.parentNode.removeChild(h);}",
+            );
+            update_download_pill(&self.api, &self.chrome, Some("Color picker turned off"));
+            return;
+        }
+        self.eyedropper_active = true;
+        self.eyedropper_snapshot = None;
+        self.sync_devtools_tool_state();
+        let ctx = Box::new(SnapshotContext {
+            api: self.api,
+            req_id: 0,
+            format: SnapshotOutput::EyedropperBuffer,
+            width: self.viewport_width,
+            height: self.viewport_height,
+            restore_autoscroll: false,
+        });
+        unsafe {
+            (self.api.webkit_web_view_get_snapshot)(
+                av,
+                WEBKIT_SNAPSHOT_REGION_VISIBLE,
+                WEBKIT_SNAPSHOT_OPTIONS_NONE,
+                ptr::null_mut(),
+                on_snapshot_finished,
+                Box::into_raw(ctx) as *mut c_void,
+            );
+        }
+    }
+
+    fn bulk_save_studio_assets(
+        &mut self,
+        items: &[Value],
+        use_subfolder: bool,
+        page_url: &str,
+    ) -> Value {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let target_dir = match use_subfolder {
+            true => self
+                .downloads_dir
+                .join(sanitize_bulk_folder_name(page_url, ts)),
+            false => self.downloads_dir.clone(),
+        };
+        let _ = std::fs::create_dir_all(&target_dir);
+
+        let mut used_names: HashSet<String> = HashSet::new();
+        let mut saved_inline = 0usize;
+        let mut queued_downloads = 0usize;
+
+        for (idx, item) in items.iter().take(ZBROWSER_WEB_STUDIO_MAX_ASSETS).enumerate() {
+            let url = item.get("url").and_then(Value::as_str).unwrap_or("").trim();
+            let raw_name = item
+                .get("filename")
+                .and_then(Value::as_str)
+                .unwrap_or("asset.bin");
+            let inline_svg = item
+                .get("inline_svg")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let ext_hint = raw_name.rsplit_once('.').map_or("bin", |(_, e)| e);
+            let base_name = match inline_svg.is_some() {
+                true => sanitize_asset_filename(raw_name, "svg", idx),
+                false => sanitize_asset_filename(
+                    match url.is_empty() {
+                        true => raw_name,
+                        false => url,
+                    },
+                    ext_hint,
+                    idx,
+                ),
+            };
+            let mut unique_name = base_name.clone();
+            let mut n = 2usize;
+            while !used_names.insert(unique_name.to_ascii_lowercase()) {
+                let (stem, ext) = base_name
+                    .rsplit_once('.')
+                    .unwrap_or((base_name.as_str(), "bin"));
+                unique_name = format!("{stem}-{n}.{ext}");
+                n += 1;
+            }
+            let dest_path = target_dir.join(&unique_name);
+
+            if let Some(svg) = inline_svg {
+                if write_owner_only_atomic(&dest_path, svg.as_bytes()).is_ok() {
+                    saved_inline += 1;
+                }
+            } else if url.starts_with("http://") || url.starts_with("https://") {
+                self.pending_bulk_downloads
+                    .insert(url.to_string(), dest_path);
+                self.trigger_uri_download(url);
+                queued_downloads += 1;
+            }
+        }
+        let total = saved_inline + queued_downloads;
+        let folder_short = target_dir
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Downloads");
+        let msg = format!("↓ Saving {total} assets → {folder_short}");
+        if self.gui {
+            update_download_pill(&self.api, &self.chrome, Some(&msg));
+        }
+        json!({
+            "ok": true,
+            "dir": target_dir.display().to_string(),
+            "saved_inline": saved_inline,
+            "queued_downloads": queued_downloads,
+            "total": total,
+        })
+    }
+
+    fn trigger_uri_download(&self, url: &str) {
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return;
+        }
+        let Some(av) = self.active_view() else {
+            return;
+        };
+        if let Some(dl_fn) = self.api.webkit_web_view_download_uri {
+            let c_url = WebKitApi::cstring(url);
+            unsafe {
+                let dl = dl_fn(av, c_url.as_ptr());
+                if !dl.is_null() {
+                    (self.api.g_object_unref)(dl);
+                }
+            }
+        }
+    }
+
+    fn save_studio_asset(&self, url: &str, filename: &str, inline_svg: Option<&str>) {
+        if let Some(svg) = inline_svg {
+            let safe_name = sanitize_asset_filename(filename, "svg", 0);
+            let _ = std::fs::create_dir_all(&self.downloads_dir);
+            let target = self.downloads_dir.join(&safe_name);
+            if write_owner_only_atomic(&target, svg.as_bytes()).is_ok() {
+                let msg = format!("✓ Saved {safe_name}");
+                update_download_pill(&self.api, &self.chrome, Some(&msg));
+            }
+            return;
+        }
+        self.trigger_uri_download(url);
+    }
+
+    fn apply_network_proxy_all(&self) {
+        unsafe {
+            apply_network_proxy_to_wdm(&self.api, self.website_data_manager, &self.proxy_url);
+            for crt in self.containers.values() {
+                apply_network_proxy_to_wdm(&self.api, crt.wdm, &self.proxy_url);
+            }
+        }
     }
 
     fn flip_devtools_dock(&mut self) {
@@ -9596,6 +10313,7 @@ impl EngineState {
                     );
                     if !ectx.is_null() {
                         let _ = harden_webkit_context(&self.api, dm, ectx, &self.downloads_dir);
+                        apply_network_proxy_to_wdm(&self.api, dm, &self.proxy_url);
                         let _ = register_zenko_uri_scheme(&self.api, ectx);
                     }
                     (self.api.g_object_unref)(dm);
@@ -10374,6 +11092,95 @@ fn eval_async_js_inner(
 enum SnapshotOutput {
     Png,
     Pdf,
+    PickColorRpc { x: f64, y: f64 },
+    EyedropperBuffer,
+}
+
+unsafe fn read_cairo_surface_rgb_buffer(
+    api: &WebKitApi,
+    surface: *mut c_void,
+) -> Option<EyedropperPixelBuffer> {
+    let (Some(get_w), Some(get_h), Some(get_stride), Some(get_data)) = (
+        api.cairo_image_surface_get_width,
+        api.cairo_image_surface_get_height,
+        api.cairo_image_surface_get_stride,
+        api.cairo_image_surface_get_data,
+    ) else {
+        return None;
+    };
+    unsafe {
+        if let Some(flush) = api.cairo_surface_flush {
+            flush(surface);
+        }
+        let w = get_w(surface);
+        let h = get_h(surface);
+        let stride = get_stride(surface);
+        let data = get_data(surface);
+        if w <= 0 || h <= 0 || stride < w * 4 || data.is_null() {
+            return None;
+        }
+        let wu = w as usize;
+        let hu = h as usize;
+        let su = stride as usize;
+        let total = su.checked_mul(hu)?;
+        let bytes = std::slice::from_raw_parts(data, total);
+        let mut rgb = Vec::with_capacity(wu.checked_mul(hu)?.checked_mul(3)?);
+        for row in 0..hu {
+            let row_off = row * su;
+            for col in 0..wu {
+                let off = row_off + col * 4;
+                let word = u32::from_ne_bytes([
+                    bytes[off],
+                    bytes[off + 1],
+                    bytes[off + 2],
+                    bytes[off + 3],
+                ]);
+                rgb.push(((word >> 16) & 0xff) as u8);
+                rgb.push(((word >> 8) & 0xff) as u8);
+                rgb.push((word & 0xff) as u8);
+            }
+        }
+        Some(EyedropperPixelBuffer {
+            width: wu,
+            height: hu,
+            rgb,
+        })
+    }
+}
+
+unsafe fn apply_network_proxy_to_wdm(api: &WebKitApi, wdm: *mut c_void, raw_proxy: &str) {
+    if wdm.is_null() {
+        return;
+    }
+    let Some(set_proxy) = api.webkit_website_data_manager_set_network_proxy_settings else {
+        return;
+    };
+    let Ok(spec) = parse_network_proxy_spec(raw_proxy) else {
+        return;
+    };
+    unsafe {
+        match spec {
+            NetworkProxySpec::SystemDefault => {
+                set_proxy(wdm, WEBKIT_NETWORK_PROXY_MODE_DEFAULT, ptr::null_mut());
+            }
+            NetworkProxySpec::DirectNoProxy => {
+                set_proxy(wdm, WEBKIT_NETWORK_PROXY_MODE_NO_PROXY, ptr::null_mut());
+            }
+            NetworkProxySpec::Custom(uri) => {
+                if let (Some(new_ps), Some(free_ps)) = (
+                    api.webkit_network_proxy_settings_new,
+                    api.webkit_network_proxy_settings_free,
+                ) {
+                    let c_uri = WebKitApi::cstring(&uri);
+                    let ps = new_ps(c_uri.as_ptr(), ptr::null());
+                    if !ps.is_null() {
+                        set_proxy(wdm, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, ps);
+                        free_ps(ps);
+                    }
+                }
+            }
+        }
+    }
 }
 
 struct SnapshotContext {
@@ -10382,6 +11189,7 @@ struct SnapshotContext {
     format: SnapshotOutput,
     width: i32,
     height: i32,
+    restore_autoscroll: bool,
 }
 
 fn fallback_widget_surface(api: &WebKitApi, view: *mut c_void, width: i32, height: i32) -> *mut c_void {
@@ -10439,10 +11247,24 @@ extern "C" fn on_snapshot_finished(
         true => fallback_widget_surface(&ctx.api, source_obj, ctx.width, ctx.height),
     };
     if surface.is_null() {
-        send_response(RpcResponse::err(
-            ctx.req_id,
-            err_msg.unwrap_or_else(|| "WebKit snapshot returned null Cairo surface".into()),
-        ));
+        if ctx.restore_autoscroll {
+            push_js_to_devtools_view(ctx.api, source_obj, FULLPAGE_AUTOSCROLL_RESTORE_JS);
+        }
+        if !matches!(ctx.format, SnapshotOutput::EyedropperBuffer) {
+            send_response(RpcResponse::err(
+                ctx.req_id,
+                err_msg.unwrap_or_else(|| "WebKit snapshot returned null Cairo surface".into()),
+            ));
+        } else {
+            ENGINE.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut()
+                    && let Some(st) = b.as_mut()
+                {
+                    st.eyedropper_active = false;
+                    st.sync_devtools_tool_state();
+                }
+            });
+        }
         return;
     }
     match ctx.format {
@@ -10456,6 +11278,9 @@ extern "C" fn on_snapshot_finished(
                 )
             };
             unsafe { (ctx.api.cairo_surface_destroy)(surface) };
+            if ctx.restore_autoscroll {
+                push_js_to_devtools_view(ctx.api, source_obj, FULLPAGE_AUTOSCROLL_RESTORE_JS);
+            }
             if status != CAIRO_STATUS_SUCCESS {
                 send_response(RpcResponse::err(
                     ctx.req_id,
@@ -10520,6 +11345,113 @@ extern "C" fn on_snapshot_finished(
                     send_response(RpcResponse::ok(ctx.req_id, json!({ "pdf_base64": b64 })));
                 }
                 Err(e) => send_response(RpcResponse::err(ctx.req_id, e)),
+            }
+        }
+        SnapshotOutput::PickColorRpc { x, y } => {
+            let buf = unsafe { read_cairo_surface_rgb_buffer(&ctx.api, surface) };
+            unsafe { (ctx.api.cairo_surface_destroy)(surface) };
+            match buf.and_then(|b| {
+                let sx = match usize::try_from(ctx.width).ok().filter(|&w| w > 0 && b.width > w) {
+                    Some(w) => b.width as f64 / w as f64,
+                    None => 1.0,
+                };
+                let sy = match usize::try_from(ctx.height).ok().filter(|&h| h > 0 && b.height > h) {
+                    Some(h) => b.height as f64 / h as f64,
+                    None => 1.0,
+                };
+                b.sample(x * sx, y * sy)
+                    .or_else(|| b.sample(x, y))
+                    .map(|rgb| (b.width, b.height, rgb))
+            }) {
+                Some((w, h, rgb)) => {
+                    let bd = rgb.breakdown();
+                    send_response(RpcResponse::ok(
+                        ctx.req_id,
+                        json!({
+                            "ok": true,
+                            "x": x,
+                            "y": y,
+                            "surface_width": w,
+                            "surface_height": h,
+                            "r": bd.r,
+                            "g": bd.g,
+                            "b": bd.b,
+                            "hex": bd.hex,
+                            "rgb": bd.rgb,
+                            "hsl": bd.hsl,
+                            "oklch": bd.oklch,
+                            "luminance": bd.luminance,
+                            "contrast_on_dark": bd.contrast_on_dark,
+                            "contrast_on_light": bd.contrast_on_light,
+                        }),
+                    ));
+                }
+                None => send_response(RpcResponse::err(
+                    ctx.req_id,
+                    "failed to sample pixel from WebKit Cairo snapshot",
+                )),
+            }
+        }
+        SnapshotOutput::EyedropperBuffer => {
+            let buf = unsafe { read_cairo_surface_rgb_buffer(&ctx.api, surface) };
+            let mut preview_png: Vec<u8> = Vec::with_capacity(64 * 1024);
+            let png_status = unsafe {
+                (ctx.api.cairo_surface_write_to_png_stream)(
+                    surface,
+                    cairo_vec_writer,
+                    (&mut preview_png as *mut Vec<u8>) as *mut c_void,
+                )
+            };
+            unsafe { (ctx.api.cairo_surface_destroy)(surface) };
+            let data_uri = match png_status == CAIRO_STATUS_SUCCESS && !preview_png.is_empty() {
+                true => Some(format!(
+                    "data:image/png;base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(&preview_png)
+                )),
+                false => None,
+            };
+            if let Some(buf) = buf {
+                ENGINE.with(|cell| {
+                    let Ok(mut borrow) = cell.try_borrow_mut() else {
+                        return;
+                    };
+                    let Some(state) = borrow.as_mut() else {
+                        return;
+                    };
+                    if !state.eyedropper_active {
+                        return;
+                    }
+                    state.eyedropper_snapshot = Some(buf);
+                    if let Some(av) = state.active_view() {
+                        let body = format!(
+                            "return await {};",
+                            build_eyedropper_promise_js(
+                                data_uri.as_deref(),
+                                &state.theme.bg,
+                                &state.theme.surface,
+                                &state.theme.border,
+                                &state.theme.text,
+                                &state.theme.muted,
+                                &state.theme.accent,
+                            )
+                        );
+                        run_devtools_probe_async(
+                            state.api,
+                            av,
+                            &body,
+                            DevToolsProbeKind::EyedropperPick,
+                        );
+                    }
+                });
+            } else {
+                ENGINE.with(|cell| {
+                    if let Ok(mut borrow) = cell.try_borrow_mut()
+                        && let Some(state) = borrow.as_mut()
+                    {
+                        state.eyedropper_active = false;
+                        state.sync_devtools_tool_state();
+                    }
+                });
             }
         }
     }
@@ -11240,10 +12172,30 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 .get("full_page")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            let auto_scroll = params
+                .get("auto_scroll")
+                .and_then(Value::as_bool)
+                .unwrap_or(full_page);
             let Some(view) = state.active_view() else {
                 send_response(RpcResponse::err(id, "no active WebKit view"));
                 return;
             };
+            if full_page && auto_scroll {
+                let body = format!(
+                    "return await {};",
+                    build_fullpage_autoscroll_prep_js(0, 0, 0)
+                );
+                run_devtools_probe_async(
+                    state.api,
+                    view,
+                    &body,
+                    DevToolsProbeKind::FullPageScrollPrep {
+                        req_id: Some(id),
+                        downloads_dir: None,
+                    },
+                );
+                return;
+            }
             let region = match full_page {
                 true => WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT,
                 false => WEBKIT_SNAPSHOT_REGION_VISIBLE,
@@ -11254,6 +12206,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 format: SnapshotOutput::Png,
                 width: state.viewport_width,
                 height: state.viewport_height,
+                restore_autoscroll: false,
             });
             unsafe {
                 (state.api.webkit_web_view_get_snapshot)(
@@ -11277,6 +12230,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 format: SnapshotOutput::Pdf,
                 width: state.viewport_width,
                 height: state.viewport_height,
+                restore_autoscroll: false,
             });
             unsafe {
                 (state.api.webkit_web_view_get_snapshot)(
@@ -11405,6 +12359,140 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
         }
         "security_status" => {
             send_response(RpcResponse::ok(id, state.build_security_status_json()));
+        }
+        "detect_tech" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let body = format!("return ({WEB_STUDIO_TECH_PROBE_JS});");
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::Tech,
+                },
+            );
+        }
+        "seo_audit" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let body = format!("return ({WEB_STUDIO_SEO_PROBE_JS});");
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::Seo,
+                },
+            );
+        }
+        "extract_palette" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let body = format!("return ({WEB_STUDIO_PALETTE_PROBE_JS});");
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::Palette,
+                },
+            );
+        }
+        "extract_assets" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let format_filter = params
+                .get("format")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let min_width = params
+                .get("min_width")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as u32;
+            let body = format!("return ({WEB_STUDIO_ASSETS_PROBE_JS});");
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::Assets {
+                        format_filter,
+                        min_width,
+                    },
+                },
+            );
+        }
+        "inspect_typography" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let selector = params.get("selector").and_then(Value::as_str);
+            let x = params.get("x").and_then(Value::as_f64);
+            let y = params.get("y").and_then(Value::as_f64);
+            let body = format!("return ({});", build_typography_probe_js(selector, x, y));
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::Typography,
+                },
+            );
+        }
+        "pick_color" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let x = params.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+            let y = params.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+            let ctx = Box::new(SnapshotContext {
+                api: state.api,
+                req_id: id,
+                format: SnapshotOutput::PickColorRpc { x, y },
+                width: state.viewport_width,
+                height: state.viewport_height,
+                restore_autoscroll: false,
+            });
+            unsafe {
+                (state.api.webkit_web_view_get_snapshot)(
+                    view,
+                    WEBKIT_SNAPSHOT_REGION_VISIBLE,
+                    WEBKIT_SNAPSHOT_OPTIONS_NONE,
+                    ptr::null_mut(),
+                    on_snapshot_finished,
+                    Box::into_raw(ctx) as *mut c_void,
+                );
+            }
+        }
+        "bulk_download_assets" => {
+            let subfolder = params
+                .get("subfolder")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let page_url = params.get("page_url").and_then(Value::as_str).unwrap_or("");
+            let items = params
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let res = state.bulk_save_studio_assets(&items, subfolder, page_url);
+            send_response(RpcResponse::ok(id, res));
         }
         "detach" => {
             state.overlay_config_json = None;
@@ -11726,6 +12814,7 @@ struct DesktopScreenshotCtx {
     api: WebKitApi,
     downloads_dir: PathBuf,
     full_page: bool,
+    restore_autoscroll: bool,
 }
 
 extern "C" fn on_desktop_screenshot_done(
@@ -11739,6 +12828,9 @@ extern "C" fn on_desktop_screenshot_done(
         unsafe { (ctx.api.webkit_web_view_get_snapshot_finish)(source_obj, res, &mut err) };
     if !err.is_null() {
         let _ = unsafe { ctx.api.take_gerror(err) };
+    }
+    if ctx.restore_autoscroll {
+        push_js_to_devtools_view(ctx.api, source_obj, FULLPAGE_AUTOSCROLL_RESTORE_JS);
     }
     if surface.is_null() {
         return;
@@ -11852,6 +12944,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             v_cache.as_ptr(),
             ptr::null::<c_void>(),
         );
+        apply_network_proxy_to_wdm(&api, wdm, &cfg.proxy_url);
         if cfg.remember_sessions
             && let Some(set_itp) = api.webkit_website_data_manager_set_itp_enabled
         {
@@ -12088,6 +13181,13 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         last_dt_spacer_geom: (0, 0),
         devtools_closed_at: None,
         pending_inspect_path: None,
+        pending_devtools_tab: None,
+        picked_colors: Vec::new(),
+        eyedropper_snapshot: None,
+        hover_inspector_active: false,
+        eyedropper_active: false,
+        pending_bulk_downloads: HashMap::new(),
+        proxy_url: cfg.proxy_url,
         mute_audio: cfg.mute_audio,
         no_focus_steal: cfg.no_focus_steal,
         viewport_width: cfg.width.max(320),

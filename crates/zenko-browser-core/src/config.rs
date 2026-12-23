@@ -176,7 +176,7 @@ pub struct BrowserConfig {
     pub binary_path: String,
     #[serde(default)]
     pub cdp_url: String,
-    /// Optional HTTP/HTTPS/SOCKS5 proxy URL applied across all browser engines.
+    /// Optional HTTP/HTTPS/SOCKS5 proxy URL applied across all browser engines (`""` = system default, `"direct"` = no proxy).
     #[serde(default)]
     pub proxy_url: String,
     #[serde(default = "default_browser_profile")]

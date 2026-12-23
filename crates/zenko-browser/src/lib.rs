@@ -54,7 +54,12 @@ use zenko_browser_core::{
     ZBROWSER_RECORDER_MAX_STEPS, ZBROWSER_RESOURCE_POLICY_AGENT_DEFAULT_PATTERNS, ZBROWSER_RESOURCE_POLICY_TEXT_ONLY_PATTERNS,
     ZBROWSER_SENSITIVE_ACTION_KEYWORDS, ZBROWSER_SENSITIVE_COOKIE_TOKENS, ZBROWSER_TASTE_VIEWPORTS,
     ZBROWSER_WATCHDOG_NO_CHANGE_THRESHOLD, ZBROWSER_WATCHDOG_REPEAT_THRESHOLD,
-    ZBROWSER_WATCHDOG_TRACKED_METHODS, BrowserError, sanitize_untrusted_markup, scrub_secrets,
+    ZBROWSER_WATCHDOG_TRACKED_METHODS, BrowserError, FULLPAGE_AUTOSCROLL_RESTORE_JS, RgbColor,
+    WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS,
+    WEB_STUDIO_TECH_PROBE_JS, analyze_page_assets, analyze_page_palette, analyze_seo_signals,
+    analyze_typography_probe, build_fullpage_autoscroll_prep_js, build_typography_probe_js,
+    detect_tech_stack, sanitize_asset_filename, sanitize_bulk_folder_name,
+    sanitize_untrusted_markup, scrub_secrets, write_owner_only_atomic,
 };
 
 #[derive(Debug, Clone)]
@@ -2018,7 +2023,19 @@ impl BrowserManager {
             let _ = active.backend.eval_bridge(&mark_expr, 6).await;
             tokio::time::sleep(Duration::from_millis(60)).await;
         }
+        let needs_js_autoscroll =
+            full_page && active.backend.backend_name() != ZBROWSER_BACKEND_ID_WEBKIT;
+        if needs_js_autoscroll {
+            let prep = build_fullpage_autoscroll_prep_js(0, 0, 0);
+            let _ = active.backend.eval_bridge(&prep, 25).await;
+        }
         let png_res = active.backend.capture_png(full_page).await;
+        if needs_js_autoscroll {
+            let _ = active
+                .backend
+                .eval_bridge(FULLPAGE_AUTOSCROLL_RESTORE_JS, 5)
+                .await;
+        }
         if annotated {
             let _ = active
                 .backend
@@ -2074,6 +2091,302 @@ impl BrowserManager {
         drop(guard);
         self.touch_activity();
         Ok((pdf, url, self.scrub_output(&title)))
+    }
+
+    /// Detects the active page's technology stack (frameworks, build tools, UI libraries,
+    /// analytics, payments, CMS, hosting/CDN) using Zenko's zero-regex declarative signature engine.
+    pub async fn detect_tech(&self, workspace: Option<&str>) -> Result<Value> {
+        self.ensure_running().await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+        let raw = active
+            .backend
+            .eval_bridge(WEB_STUDIO_TECH_PROBE_JS, 10)
+            .await?;
+        let report = detect_tech_stack(&raw);
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "detect_tech");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(serde_json::to_value(report)?))
+    }
+
+    /// Runs a native Rust SEO & Meta audit on the active page (title/description SERP length,
+    /// canonical, robots, lang, viewport, H1-H6 hierarchy, OpenGraph/Twitter, JSON-LD, images, links).
+    pub async fn seo_audit(&self, workspace: Option<&str>) -> Result<Value> {
+        self.ensure_running().await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+        let raw = active
+            .backend
+            .eval_bridge(WEB_STUDIO_SEO_PROBE_JS, 10)
+            .await?;
+        let report = analyze_seo_signals(&raw);
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "seo_audit");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(serde_json::to_value(report)?))
+    }
+
+    /// Extracts deduplicated images, CSS backgrounds, icons, and inline `<svg>` assets from the
+    /// active page with optional format (`svg`, `png`, `jpg`, `webp`, `avif`, `gif`) and minimum-width filtering.
+    pub async fn extract_assets(
+        &self,
+        format_filter: Option<&str>,
+        min_width: u32,
+        workspace: Option<&str>,
+    ) -> Result<Value> {
+        self.ensure_running().await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+        let raw = active
+            .backend
+            .eval_bridge(WEB_STUDIO_ASSETS_PROBE_JS, 10)
+            .await?;
+        let report = analyze_page_assets(&raw, format_filter, min_width);
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "extract_assets");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(serde_json::to_value(report)?))
+    }
+
+    /// Bulk-downloads extracted page assets (inline SVGs + SSRF-checked HTTP(S) images/icons)
+    /// into the browser downloads folder (or a clean per-site subfolder `zenko-assets-<host>-<ts>/`).
+    pub async fn download_assets(
+        &self,
+        format_filter: Option<&str>,
+        min_width: u32,
+        use_subfolder: bool,
+        workspace: Option<&str>,
+    ) -> Result<Value> {
+        let extracted = self
+            .extract_assets(format_filter, min_width, workspace)
+            .await?;
+        let page_url = extracted
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let assets = extracted
+            .get("assets")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let downloads_root = self.data_dir.join(BROWSER_HUB_SUBDIR_DOWNLOADS);
+        let target_dir = match use_subfolder {
+            true => downloads_root.join(sanitize_bulk_folder_name(&page_url, ts)),
+            false => downloads_root,
+        };
+        std::fs::create_dir_all(&target_dir)?;
+
+        let cfg_snapshot = self
+            .config
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::limited(4))
+            .build()
+            .map_err(|e| BrowserError::Tool(format!("asset download client error: {e}")))?;
+
+        let mut used_names: HashSet<String> = HashSet::new();
+        let mut saved_files: Vec<String> = Vec::new();
+        let mut failed: Vec<Value> = Vec::new();
+
+        for (idx, a) in assets.iter().enumerate() {
+            let url = a.get("url").and_then(Value::as_str).unwrap_or("").trim();
+            let fmt = a.get("format").and_then(Value::as_str).unwrap_or("bin");
+            let suggested = a
+                .get("suggested_filename")
+                .and_then(Value::as_str)
+                .unwrap_or("asset.bin");
+            let base = sanitize_asset_filename(
+                match url.is_empty() {
+                    true => suggested,
+                    false => url,
+                },
+                fmt,
+                idx,
+            );
+            let mut unique = base.clone();
+            let mut n = 2usize;
+            while !used_names.insert(unique.to_ascii_lowercase()) {
+                let (stem, ext) = base.rsplit_once('.').unwrap_or((base.as_str(), "bin"));
+                unique = format!("{stem}-{n}.{ext}");
+                n += 1;
+            }
+            let dest = target_dir.join(&unique);
+
+            if let Some(svg) = a
+                .get("inline_svg")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                if write_owner_only_atomic(&dest, svg.as_bytes()).is_ok() {
+                    saved_files.push(dest.display().to_string());
+                }
+                continue;
+            }
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                continue;
+            }
+            if let Err(err) = validate_browser_url(url, &cfg_snapshot).await {
+                failed.push(json!({ "url": url, "error": err.to_string() }));
+                continue;
+            }
+            match client.get(url).send().await {
+                Ok(resp) if resp.status().is_success() => match resp.bytes().await {
+                    Ok(bytes) if !bytes.is_empty() && bytes.len() <= 25 * 1024 * 1024 => {
+                        if write_owner_only_atomic(&dest, &bytes).is_ok() {
+                            saved_files.push(dest.display().to_string());
+                        }
+                    }
+                    Ok(_) => {
+                        failed.push(json!({ "url": url, "error": "empty or >25MB asset" }));
+                    }
+                    Err(e) => {
+                        failed.push(json!({ "url": url, "error": e.to_string() }));
+                    }
+                },
+                Ok(resp) => {
+                    failed.push(json!({ "url": url, "error": format!("HTTP {}", resp.status()) }));
+                }
+                Err(e) => {
+                    failed.push(json!({ "url": url, "error": e.to_string() }));
+                }
+            }
+        }
+
+        Ok(self.scrub_json_value(json!({
+            "ok": true,
+            "dir": target_dir.display().to_string(),
+            "saved_count": saved_files.len(),
+            "failed_count": failed.len(),
+            "saved_files": saved_files,
+            "failed": failed,
+        })))
+    }
+
+    /// Extracts the active page's dominant color palette (`HEX`, `RGB`, `HSL`, CSS Color 4 `OKLCH`,
+    /// WCAG 2.1 contrast ratios) and `:root` CSS color custom properties.
+    pub async fn extract_palette(&self, workspace: Option<&str>) -> Result<Value> {
+        self.ensure_running().await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+        let raw = active
+            .backend
+            .eval_bridge(WEB_STUDIO_PALETTE_PROBE_JS, 10)
+            .await?;
+        let report = analyze_page_palette(&raw);
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "extract_palette");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(serde_json::to_value(report)?))
+    }
+
+    /// Samples the exact rendered RGB pixel at viewport coordinate `(x, y)` and returns its
+    /// `HEX`, `RGB`, `HSL`, CSS Color 4 `OKLCH`, and WCAG 2.1 contrast breakdown.
+    /// Uses zero-PNG Cairo sampling on WebKit and falls back to pure-Rust PNG decoding on CDP/BiDi.
+    pub async fn pick_color(
+        &self,
+        x: f64,
+        y: f64,
+        workspace: Option<&str>,
+    ) -> Result<Value> {
+        self.ensure_visual_backend(false).await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+
+        let result = if let Some(native) = active.backend.pick_color_native(x, y).await? {
+            native
+        } else {
+            let png = active.backend.capture_png(false).await?;
+            let decoded = decode_png_rgba(&png)?;
+            if decoded.width == 0 || decoded.height == 0 {
+                return Err(BrowserError::Tool("captured empty viewport image".into()));
+            }
+            let px = (x.round() as i64).clamp(0, decoded.width as i64 - 1) as usize;
+            let py = (y.round() as i64).clamp(0, decoded.height as i64 - 1) as usize;
+            let off = (py * decoded.width as usize + px) * 4;
+            let (r, g, b) = (decoded.rgba[off], decoded.rgba[off + 1], decoded.rgba[off + 2]);
+            let bd = RgbColor::new(r, g, b).breakdown();
+            json!({
+                "ok": true,
+                "x": x,
+                "y": y,
+                "surface_width": decoded.width,
+                "surface_height": decoded.height,
+                "r": bd.r,
+                "g": bd.g,
+                "b": bd.b,
+                "hex": bd.hex,
+                "rgb": bd.rgb,
+                "hsl": bd.hsl,
+                "oklch": bd.oklch,
+                "luminance": bd.luminance,
+                "contrast_on_dark": bd.contrast_on_dark,
+                "contrast_on_light": bd.contrast_on_light,
+            })
+        };
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "pick_color");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(result))
+    }
+
+    /// Inspects computed typography, spacing box model, color/background OKLCH & WCAG 2.1 contrast,
+    /// and loaded `document.fonts` for a CSS selector or viewport `(x, y)` point.
+    pub async fn inspect_typography(
+        &self,
+        selector: Option<&str>,
+        x: Option<f64>,
+        y: Option<f64>,
+        workspace: Option<&str>,
+    ) -> Result<Value> {
+        self.ensure_running().await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+        let expr = build_typography_probe_js(selector, x, y);
+        let raw = active.backend.eval_bridge(&expr, 10).await?;
+        let analyzed = analyze_typography_probe(&raw);
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "inspect_typography");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(analyzed))
     }
 
     /// Builds an HTTP `Cookie:` header string for `target_url` from the live browser session's

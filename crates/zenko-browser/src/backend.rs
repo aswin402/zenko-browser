@@ -165,6 +165,12 @@ pub trait BrowserBackend: Send + Sync {
 
     async fn capture_png(&mut self, full_page: bool) -> Result<Vec<u8>>;
 
+    /// Optional fast native pixel sampler (e.g. WebKit Cairo surface pixel read without PNG encode).
+    /// Backends that return `Ok(None)` fall back to pure-Rust PNG decoding in `BrowserManager::pick_color`.
+    async fn pick_color_native(&mut self, _x: f64, _y: f64) -> Result<Option<Value>> {
+        Ok(None)
+    }
+
     async fn print_pdf(&mut self) -> Result<Vec<u8>> {
         Err(BrowserError::Tool(format!(
             "`pdf` export is not supported on backend `{}`; switch to `cdp` Chromium.",

@@ -2178,6 +2178,13 @@ kbd {{
             </div>
             <input class="text-in" id="cfgForgetful" type="text" placeholder="example.com, news.site" aria-label="Forgetful browsing domains" />
           </div>
+          <div class="row" data-search="network proxy socks5 http vpn direct routing privacy">
+            <div class="row-copy">
+              <div class="row-label">Network Proxy (HTTP / SOCKS5)</div>
+              <div class="row-hint">Native WebKit proxy routing (leave blank for system default, <code>direct</code> for none, or <code>socks5://127.0.0.1:1080</code>).</div>
+            </div>
+            <input class="text-in" id="cfgProxyUrl" type="text" placeholder="socks5://127.0.0.1:1080" aria-label="Network proxy URL" />
+          </div>
           <div class="row stack" data-search="filter lists ublock quick fixes peter lowe easylist update stats rules">
             <div class="row-head">
               <div class="row-copy">
@@ -2981,6 +2988,7 @@ function hydrateControls() {{
   document.getElementById('cfgHttpsFirst').checked = cfg.https_first !== false;
   document.getElementById('cfgFarbling').checked = cfg.fingerprint_farbling !== false;
   document.getElementById('cfgForgetful').value = Array.isArray(cfg.forgetful_domains) ? cfg.forgetful_domains.join(', ') : '';
+  document.getElementById('cfgProxyUrl').value = String(cfg.proxy_url || '');
   document.getElementById('cfgAllowlist').value = Array.isArray(cfg.adblock_allowlist) ? cfg.adblock_allowlist.join(', ') : '';
 
   const cBangs = STATE.custom_bangs || [];
@@ -3175,6 +3183,7 @@ function saveCurrentSettings(themePatch) {{
       .split(/[\s,]+/)
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
+    proxy_url: (document.getElementById('cfgProxyUrl').value || '').trim(),
     adblock_allowlist: (document.getElementById('cfgAllowlist').value || '')
       .split(/[\s,]+/)
       .map((s) => s.trim().toLowerCase())
@@ -3298,7 +3307,7 @@ document.getElementById('searchClear').addEventListener('click', () => {{
   'cfgRestore', 'cfgLazyRestore', 'cfgBfcache', 'cfgHoverPreconnect',
   'cfgWidth', 'cfgHeight', 'cfgCompactMode',
   'cfgTrackers', 'cfgYoutubeShield', 'cfgCookieBanners', 'cfgStripTracking',
-  'cfgDebounce', 'cfgHttpsFirst', 'cfgFarbling', 'cfgForgetful', 'cfgAllowlist',
+  'cfgDebounce', 'cfgHttpsFirst', 'cfgFarbling', 'cfgForgetful', 'cfgProxyUrl', 'cfgAllowlist',
   'cfgRemember', 'cfgHistory', 'cfgDomainRouting',
   'cfgFastHeadless', 'cfgTabSuspend', 'cfgIdleTimeout', 'cfgNoFocus', 'cfgMuteGui', 'cfgDebug'
 ].forEach((id) => {{

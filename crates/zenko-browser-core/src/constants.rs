@@ -646,6 +646,12 @@ pub const ZBROWSER_READ_ONLY_ACTIONS: &[&str] = &[
     "screenshot",
     "pdf",
     "devtools",
+    "detect_tech",
+    "seo_audit",
+    "extract_assets",
+    "extract_palette",
+    "pick_color",
+    "inspect_typography",
     "close",
 ];
 pub const ZBROWSER_BRIDGE_VERSION: u32 = 20;
@@ -848,6 +854,97 @@ pub const ZBROWSER_HISTORY_SENSITIVE_QUERY_KEYS: &[&str] = &[
     "passwd",
     "auth",
     "session",
+];
+
+/// Declarative reverse image search engine descriptor (zero hardcoding; replaces Search by Image).
+#[derive(Debug, Clone, Copy)]
+pub struct ReverseImageEngineDescriptor {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub query_template: &'static str,
+}
+
+pub const ZBROWSER_REVERSE_IMAGE_ENGINES: &[ReverseImageEngineDescriptor] = &[
+    ReverseImageEngineDescriptor {
+        id: "google_lens",
+        label: "Google Lens",
+        query_template: "https://lens.google.com/uploadbyurl?url={url}",
+    },
+    ReverseImageEngineDescriptor {
+        id: "bing",
+        label: "Bing Visual Search",
+        query_template: "https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:{url}",
+    },
+    ReverseImageEngineDescriptor {
+        id: "yandex",
+        label: "Yandex Images",
+        query_template: "https://yandex.com/images/search?rpt=imageview&url={url}",
+    },
+    ReverseImageEngineDescriptor {
+        id: "tineye",
+        label: "TinEye",
+        query_template: "https://tineye.com/search?url={url}",
+    },
+];
+
+pub fn find_reverse_image_engine(id: &str) -> &'static ReverseImageEngineDescriptor {
+    let norm = id.trim().to_ascii_lowercase();
+    ZBROWSER_REVERSE_IMAGE_ENGINES
+        .iter()
+        .find(|e| e.id == norm)
+        .unwrap_or(&ZBROWSER_REVERSE_IMAGE_ENGINES[0])
+}
+
+/// Declarative SEO & Web Studio audit bounds (zero hardcoding).
+pub const ZBROWSER_SEO_TITLE_MIN: usize = 30;
+pub const ZBROWSER_SEO_TITLE_MAX: usize = 60;
+pub const ZBROWSER_SEO_DESC_MIN: usize = 70;
+pub const ZBROWSER_SEO_DESC_MAX: usize = 160;
+pub const ZBROWSER_WEB_STUDIO_MAX_ASSETS: usize = 120;
+pub const ZBROWSER_WEB_STUDIO_MAX_PALETTE_COLORS: usize = 24;
+pub const ZBROWSER_WEB_STUDIO_MAX_CSS_VARS: usize = 48;
+pub const ZBROWSER_WEB_STUDIO_PICKED_HISTORY_MAX: usize = 16;
+pub const ZBROWSER_WEB_STUDIO_MAX_INLINE_SVG_BYTES: usize = 65_536;
+pub const ZBROWSER_FULLPAGE_AUTOSCROLL_MAX_HEIGHT_PX: u32 = 24_000;
+pub const ZBROWSER_FULLPAGE_AUTOSCROLL_MAX_STEPS: u32 = 40;
+pub const ZBROWSER_FULLPAGE_AUTOSCROLL_STEP_DELAY_MS: u32 = 150;
+pub const ZBROWSER_ALLOWED_PROXY_SCHEMES: &[&str] = &[
+    "http://",
+    "https://",
+    "socks4://",
+    "socks4a://",
+    "socks5://",
+    "socks5h://",
+];
+
+/// Declarative desktop screenshot capture mode descriptor (shared across popover menu & commands).
+#[derive(Debug, Clone, Copy)]
+pub struct ScreenshotModeDescriptor {
+    pub action: &'static str,
+    pub label: &'static str,
+    pub subtitle: &'static str,
+    pub shortcut: &'static str,
+}
+
+pub const ZBROWSER_SCREENSHOT_MODES: &[ScreenshotModeDescriptor] = &[
+    ScreenshotModeDescriptor {
+        action: "screenshot_visible",
+        label: "Visible Page",
+        subtitle: "Capture current viewport (Save & Copy)",
+        shortcut: "Ctrl+Shift+S",
+    },
+    ScreenshotModeDescriptor {
+        action: "screenshot_full",
+        label: "Full Page (Auto-Scroll Reveal)",
+        subtitle: "Scrolls to reveal animations & lazy images",
+        shortcut: "Ctrl+Shift+A",
+    },
+    ScreenshotModeDescriptor {
+        action: "screenshot_full_instant",
+        label: "Full Page (Fast Snapshot)",
+        subtitle: "Instant full-document PNG without scrolling",
+        shortcut: "",
+    },
 ];
 
 /// Declarative free search engine descriptor shared across Zenko Browser GUI address bar,
