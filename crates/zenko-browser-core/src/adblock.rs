@@ -1064,32 +1064,25 @@ impl AdblockRuleSet {
     return h === dom || (h.length > dom.length && h.endsWith('.' + dom));
   }}
   if (Array.isArray(CFG.allow) && CFG.allow.some((d) => hostMatches(host, d))) return;
-  window.__zenkoShieldActive = true;
 
-  // Preserve native-like Function.prototype.toString on wrapped APIs
-  const origToStr = Function.prototype.toString;
-  const fnAlias = new WeakMap();
-  function wrapNative(fn, orig) {{
-    try {{
-      fnAlias.set(fn, orig);
-      Object.defineProperty(fn, 'name', {{ value: orig.name || '', configurable: true }});
-      Object.defineProperty(fn, 'length', {{ value: orig.length || 0, configurable: true }});
-    }} catch (_) {{}}
-    return fn;
+  const isYouTube = hostMatches(host, 'youtube.com')
+    || hostMatches(host, 'youtu.be')
+    || hostMatches(host, 'youtube-nocookie.com');
+  const runYouTubeShield = isYouTube && Boolean(CFG.yt);
+
+  // Filter matching domain scriptlets first so 99% of pages & iframes exit in <0.01ms
+  // without allocating closures or wrapping Function.prototype.toString.
+  const matchingScriptlets = [];
+  if (Array.isArray(CFG.scriptlets)) {{
+    for (const sc of CFG.scriptlets) {{
+      if (Array.isArray(sc.domains) && sc.domains.some((d) => hostMatches(host, d))) {{
+        matchingScriptlets.push(sc);
+      }}
+    }}
   }}
-  try {{
-    const prevToStr = Function.prototype.toString;
-    const shieldToStr = function toString() {{
-      const orig = fnAlias.get(this);
-      return orig ? origToStr.call(orig) : prevToStr.call(this);
-    }};
-    fnAlias.set(shieldToStr, origToStr);
-    Object.defineProperty(Function.prototype, 'toString', {{
-      value: shieldToStr,
-      writable: true,
-      configurable: true,
-    }});
-  }} catch (_) {{}}
+  if (!runYouTubeShield && matchingScriptlets.length === 0) return;
+
+  window.__zenkoShieldActive = true;
 
   let pendingCount = 0;
   let flushTimer = 0;
@@ -1128,67 +1121,83 @@ impl AdblockRuleSet {
 
   // Apply parsed generic uBO scriptlets (`set-constant`, `abort-on-property-read`, `json-prune`)
   const activePrunePaths = [];
-  if (Array.isArray(CFG.scriptlets)) {{
-    for (const sc of CFG.scriptlets) {{
-      if (!Array.isArray(sc.domains) || !sc.domains.some((d) => hostMatches(host, d))) continue;
-      if (sc.kind === 'json_prune') {{
-        for (const a of (sc.args || [])) {{
-          for (const tok of String(a).split(/\s+/)) {{
-            if (tok) activePrunePaths.push(tok);
-          }}
+  for (const sc of matchingScriptlets) {{
+    if (sc.kind === 'json_prune') {{
+      for (const a of (sc.args || [])) {{
+        for (const tok of String(a).split(/\s+/)) {{
+          if (tok) activePrunePaths.push(tok);
         }}
-      }} else if (sc.kind === 'set_constant' && sc.args && sc.args.length >= 2) {{
-        const prop = String(sc.args[0]);
-        const valRaw = String(sc.args[1]);
-        const val = valRaw === 'undefined' ? undefined
-          : valRaw === 'false' ? false
-          : valRaw === 'true' ? true
-          : valRaw === 'null' ? null
-          : valRaw === 'emptyArr' ? []
-          : valRaw === 'emptyObj' ? {{}}
-          : valRaw === 'noopFunc' ? (() => {{}})
-          : valRaw === '0' ? 0 : valRaw;
-        if (!prop.includes('.')) {{
-          try {{
-            Object.defineProperty(window, prop, {{ get: () => val, set: () => {{}}, configurable: true }});
-          }} catch (_) {{}}
-        }}
-      }} else if (sc.kind === 'abort_on_property_read' && sc.args && sc.args[0]) {{
-        const prop = String(sc.args[0]);
-        if (!prop.includes('.')) {{
-          try {{
-            Object.defineProperty(window, prop, {{
-              get: () => {{ throw new ReferenceError('zenko-shield'); }},
-              set: () => {{}},
-              configurable: true,
-            }});
-          }} catch (_) {{}}
-        }}
+      }}
+    }} else if (sc.kind === 'set_constant' && sc.args && sc.args.length >= 2) {{
+      const prop = String(sc.args[0]);
+      const valRaw = String(sc.args[1]);
+      const val = valRaw === 'undefined' ? undefined
+        : valRaw === 'false' ? false
+        : valRaw === 'true' ? true
+        : valRaw === 'null' ? null
+        : valRaw === 'emptyArr' ? []
+        : valRaw === 'emptyObj' ? {{}}
+        : valRaw === 'noopFunc' ? (() => {{}})
+        : valRaw === '0' ? 0 : valRaw;
+      if (!prop.includes('.')) {{
+        try {{
+          Object.defineProperty(window, prop, {{ get: () => val, set: () => {{}}, configurable: true }});
+        }} catch (_) {{}}
+      }}
+    }} else if (sc.kind === 'abort_on_property_read' && sc.args && sc.args[0]) {{
+      const prop = String(sc.args[0]);
+      if (!prop.includes('.')) {{
+        try {{
+          Object.defineProperty(window, prop, {{
+            get: () => {{ throw new ReferenceError('zenko-shield'); }},
+            set: () => {{}},
+            configurable: true,
+          }});
+        }} catch (_) {{}}
       }}
     }}
   }}
 
-  const isYouTube = hostMatches(host, 'youtube.com')
-    || hostMatches(host, 'youtu.be')
-    || hostMatches(host, 'youtube-nocookie.com');
+  if (!runYouTubeShield && activePrunePaths.length === 0) return;
 
-  if (!isYouTube) {{
-    if (activePrunePaths.length > 0) {{
-      const origParse = JSON.parse;
-      JSON.parse = wrapNative(function parse() {{
-        const parsed = origParse.apply(this, arguments);
-        let hits = 0;
-        for (let i = 0; i < activePrunePaths.length; i += 1) {{
-          if (deletePath(parsed, activePrunePaths[i])) hits += 1;
-        }}
-        if (hits > 0) reportBlocked(hits, 'json_prune');
-        return parsed;
-      }}, origParse);
-    }}
+  // Preserve native-like Function.prototype.toString only when we actually wrap native APIs.
+  const origToStr = Function.prototype.toString;
+  const fnAlias = new WeakMap();
+  function wrapNative(fn, orig) {{
+    try {{
+      fnAlias.set(fn, orig);
+      Object.defineProperty(fn, 'name', {{ value: orig.name || '', configurable: true }});
+      Object.defineProperty(fn, 'length', {{ value: orig.length || 0, configurable: true }});
+    }} catch (_) {{}}
+    return fn;
+  }}
+  try {{
+    const prevToStr = Function.prototype.toString;
+    const shieldToStr = function toString() {{
+      const orig = fnAlias.get(this);
+      return orig ? origToStr.call(orig) : prevToStr.call(this);
+    }};
+    fnAlias.set(shieldToStr, origToStr);
+    Object.defineProperty(Function.prototype, 'toString', {{
+      value: shieldToStr,
+      writable: true,
+      configurable: true,
+    }});
+  }} catch (_) {{}}
+
+  if (!runYouTubeShield) {{
+    const origParse = JSON.parse;
+    JSON.parse = wrapNative(function parse() {{
+      const parsed = origParse.apply(this, arguments);
+      let hits = 0;
+      for (let i = 0; i < activePrunePaths.length; i += 1) {{
+        if (deletePath(parsed, activePrunePaths[i])) hits += 1;
+      }}
+      if (hits > 0) reportBlocked(hits, 'json_prune');
+      return parsed;
+    }}, origParse);
     return;
   }}
-
-  if (!CFG.yt) return;
 
   // ─── Zenko YouTube Ad Shield (uAssets json-prune + Shorts/Feed scrub + SSAI Skip) ───
   const AD_KEYS = new Set([

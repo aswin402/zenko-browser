@@ -69,6 +69,8 @@ pub const WEBKIT_AUTOPLAY_DENY: c_int = 2;
 pub const WEBKIT_NETWORK_PROXY_MODE_DEFAULT: c_int = 0;
 pub const WEBKIT_NETWORK_PROXY_MODE_NO_PROXY: c_int = 1;
 pub const WEBKIT_NETWORK_PROXY_MODE_CUSTOM: c_int = 2;
+pub const WEBKIT_LOAD_STARTED: c_int = 0;
+pub const WEBKIT_LOAD_REDIRECTED: c_int = 1;
 pub const WEBKIT_LOAD_COMMITTED: c_int = 2;
 pub const WEBKIT_LOAD_FINISHED: c_int = 3;
 pub const WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES: c_int = 0;
@@ -94,6 +96,14 @@ pub const WEBKIT_FIND_OPTIONS_WRAP_AROUND: u32 = 1 << 4;
 pub const WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION: c_int = 0;
 pub const WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION: c_int = 1;
 pub const WEBKIT_NAVIGATION_TYPE_LINK_CLICKED: c_int = 0;
+pub const WEBKIT_NAVIGATION_TYPE_FORM_SUBMITTED: c_int = 1;
+pub const WEBKIT_NAVIGATION_TYPE_BACK_FORWARD: c_int = 2;
+pub const WEBKIT_NAVIGATION_TYPE_RELOAD: c_int = 3;
+pub const WEBKIT_NAVIGATION_TYPE_OTHER: c_int = 5;
+/// WebKit2GTK intentional cancellation / policy-handoff error codes (must not flash error page).
+pub const WEBKIT_POLICY_ERROR_INTERRUPTED: c_int = 102;
+pub const WEBKIT_PLUGIN_ERROR_WILL_HANDLE_LOAD: c_int = 204;
+pub const WEBKIT_NETWORK_ERROR_CANCELLED: c_int = 302;
 pub const WEBKIT_CONTEXT_MENU_ACTION_INSPECT_ELEMENT: c_int = 31;
 pub const GTK_POS_BOTTOM: c_int = 3;
 pub const GDK_GRAVITY_NORTH_WEST: c_int = 1;
@@ -376,6 +386,10 @@ pub struct WebKitApi {
     pub gtk_paned_get_child2: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub gtk_overlay_new: Option<unsafe extern "C" fn() -> *mut c_void>,
     pub gtk_overlay_add_overlay: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    pub gtk_overlay_set_overlay_pass_through:
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void, GBoolean)>,
+    pub gtk_drawing_area_new: Option<unsafe extern "C" fn() -> *mut c_void>,
+    pub gtk_widget_set_app_paintable: Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub gtk_layout_new: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void>,
     pub gtk_layout_put: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, c_int, c_int)>,
     pub gtk_layout_move: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, c_int, c_int)>,
@@ -535,6 +549,11 @@ pub struct WebKitApi {
     pub cairo_translate: Option<unsafe extern "C" fn(*mut c_void, f64, f64)>,
     pub cairo_scale: Option<unsafe extern "C" fn(*mut c_void, f64, f64)>,
     pub cairo_set_source_rgba: Option<unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64)>,
+    pub cairo_pattern_create_linear: Option<unsafe extern "C" fn(f64, f64, f64, f64) -> *mut c_void>,
+    pub cairo_pattern_add_color_stop_rgba:
+        Option<unsafe extern "C" fn(*mut c_void, f64, f64, f64, f64, f64)>,
+    pub cairo_set_source: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+    pub cairo_pattern_destroy: Option<unsafe extern "C" fn(*mut c_void)>,
     pub cairo_set_line_width: Option<unsafe extern "C" fn(*mut c_void, f64)>,
     pub cairo_set_line_cap: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub cairo_set_line_join: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
@@ -648,6 +667,8 @@ pub struct WebKitApi {
     pub webkit_web_context_new_with_website_data_manager:
         unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub webkit_web_context_set_cache_model: unsafe extern "C" fn(*mut c_void, c_int),
+    pub webkit_web_context_set_preferred_languages:
+        Option<unsafe extern "C" fn(*mut c_void, *const *const c_char)>,
     pub webkit_web_context_set_spell_checking_enabled:
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub webkit_web_context_set_sandbox_enabled:
@@ -858,6 +879,11 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void) -> c_uint>,
     pub webkit_navigation_action_get_mouse_button:
         Option<unsafe extern "C" fn(*mut c_void) -> c_uint>,
+    pub webkit_navigation_action_is_user_gesture:
+        Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
+    pub webkit_navigation_action_is_redirect: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
+    pub webkit_navigation_action_get_frame_name:
+        Option<unsafe extern "C" fn(*mut c_void) -> *const c_char>,
     pub webkit_web_context_get_website_data_manager:
         Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
 
@@ -1079,6 +1105,12 @@ impl WebKitApi {
                 gtk_paned_get_child2: load_opt_sym(gtk, "gtk_paned_get_child2"),
                 gtk_overlay_new: load_opt_sym(gtk, "gtk_overlay_new"),
                 gtk_overlay_add_overlay: load_opt_sym(gtk, "gtk_overlay_add_overlay"),
+                gtk_overlay_set_overlay_pass_through: load_opt_sym(
+                    gtk,
+                    "gtk_overlay_set_overlay_pass_through",
+                ),
+                gtk_drawing_area_new: load_opt_sym(gtk, "gtk_drawing_area_new"),
+                gtk_widget_set_app_paintable: load_opt_sym(gtk, "gtk_widget_set_app_paintable"),
                 gtk_layout_new: load_opt_sym(gtk, "gtk_layout_new"),
                 gtk_layout_put: load_opt_sym(gtk, "gtk_layout_put"),
                 gtk_layout_move: load_opt_sym(gtk, "gtk_layout_move"),
@@ -1262,6 +1294,13 @@ impl WebKitApi {
                 cairo_translate: load_opt_sym(cairo, "cairo_translate"),
                 cairo_scale: load_opt_sym(cairo, "cairo_scale"),
                 cairo_set_source_rgba: load_opt_sym(cairo, "cairo_set_source_rgba"),
+                cairo_pattern_create_linear: load_opt_sym(cairo, "cairo_pattern_create_linear"),
+                cairo_pattern_add_color_stop_rgba: load_opt_sym(
+                    cairo,
+                    "cairo_pattern_add_color_stop_rgba",
+                ),
+                cairo_set_source: load_opt_sym(cairo, "cairo_set_source"),
+                cairo_pattern_destroy: load_opt_sym(cairo, "cairo_pattern_destroy"),
                 cairo_set_line_width: load_opt_sym(cairo, "cairo_set_line_width"),
                 cairo_set_line_cap: load_opt_sym(cairo, "cairo_set_line_cap"),
                 cairo_set_line_join: load_opt_sym(cairo, "cairo_set_line_join"),
@@ -1381,6 +1420,10 @@ impl WebKitApi {
                     wk,
                     "webkit_web_context_set_cache_model",
                 )?,
+                webkit_web_context_set_preferred_languages: load_opt_sym(
+                    wk,
+                    "webkit_web_context_set_preferred_languages",
+                ),
                 webkit_web_context_set_spell_checking_enabled: load_opt_sym(
                     wk,
                     "webkit_web_context_set_spell_checking_enabled",
@@ -1706,6 +1749,18 @@ impl WebKitApi {
                 webkit_navigation_action_get_mouse_button: load_opt_sym(
                     wk,
                     "webkit_navigation_action_get_mouse_button",
+                ),
+                webkit_navigation_action_is_user_gesture: load_opt_sym(
+                    wk,
+                    "webkit_navigation_action_is_user_gesture",
+                ),
+                webkit_navigation_action_is_redirect: load_opt_sym(
+                    wk,
+                    "webkit_navigation_action_is_redirect",
+                ),
+                webkit_navigation_action_get_frame_name: load_opt_sym(
+                    wk,
+                    "webkit_navigation_action_get_frame_name",
                 ),
                 webkit_web_context_get_website_data_manager: load_opt_sym(
                     wk,

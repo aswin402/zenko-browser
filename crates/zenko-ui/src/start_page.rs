@@ -3491,6 +3491,39 @@ q.addEventListener('blur', () => {{
   }}
 }});
 
+const prefetchedHosts = new Set();
+let scPrefetchTimer = 0;
+let qPrefetchTimer = 0;
+function prefetchHostUrl(url) {{
+  try {{
+    const u = new URL(String(url || ''));
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return;
+    const h = String(u.hostname || '').toLowerCase();
+    if (!h || prefetchedHosts.has(h)) return;
+    if (prefetchedHosts.size >= 64) {{
+      const oldest = prefetchedHosts.values().next().value;
+      if (oldest) prefetchedHosts.delete(oldest);
+    }}
+    prefetchedHosts.add(h);
+    postInternal({{ op: 'prefetch_host', url: u.origin }});
+  }} catch (_) {{}}
+}}
+
+gridEl.addEventListener('pointerover', (e) => {{
+  const link = e.target.closest('a.sc-link[href]');
+  clearTimeout(scPrefetchTimer);
+  if (!link) return;
+  const href = link.href;
+  scPrefetchTimer = setTimeout(() => prefetchHostUrl(href), 40);
+}}, {{ passive: true }});
+gridEl.addEventListener('pointerdown', (e) => {{
+  const link = e.target.closest('a.sc-link[href]');
+  if (link) {{
+    clearTimeout(scPrefetchTimer);
+    prefetchHostUrl(link.href);
+  }}
+}}, {{ passive: true }});
+
 gridEl.addEventListener('click', (e) => {{
   if (e.target.closest('#btnAddShortcut')) {{ openEditor(null); return; }}
   const editBtn = e.target.closest('[data-edit-sc]');
@@ -3535,10 +3568,25 @@ function detectBang(raw) {{
 }}
 
 function syncBangBadge() {{
-  sf.dataset.hasVal = (q.value || '').trim() ? '1' : '0';
-  const hit = detectBang(q.value || '');
+  const raw = (q.value || '').trim();
+  sf.dataset.hasVal = raw ? '1' : '0';
+  const hit = detectBang(raw);
   if (hit) {{ bb.textContent = hit.info[2] || ('!' + hit.key); bb.classList.add('on'); }}
   else {{ bb.textContent = ''; bb.classList.remove('on'); }}
+  clearTimeout(qPrefetchTimer);
+  if (raw.length >= 2) {{
+    qPrefetchTimer = setTimeout(() => {{
+      if (hit) {{
+        prefetchHostUrl(hit.info[1] || hit.info[0]);
+      }} else if (/^https?:\/\//i.test(raw)) {{
+        prefetchHostUrl(raw);
+      }} else if (!/\s/.test(raw) && /\.[a-z]{{2,}}($|[/:?#])/i.test(raw)) {{
+        prefetchHostUrl('https://' + raw);
+      }} else {{
+        prefetchHostUrl(activeEngineObj().tpl.replace('{{query}}', ''));
+      }}
+    }}, 140);
+  }}
 }}
 
 q.addEventListener('input', syncBangBadge);

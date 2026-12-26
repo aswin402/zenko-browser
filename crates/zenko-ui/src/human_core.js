@@ -6,6 +6,7 @@
   const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 
   let cornerFrameHost = null;
+  let cornerFrameSpec = null;
   let cornerFullscreenBound = false;
   let tabMutedState = false;
   let tabMuteObserver = null;
@@ -122,6 +123,7 @@
           cornerFrameHost.remove();
           cornerFrameHost = null;
         }
+        cornerFrameSpec = null;
         return { ok: true, enabled: false };
       }
       const bg = String(cfg.bg || '#0a0a0b');
@@ -129,7 +131,20 @@
       const r = Math.max(6, Math.min(20, Number(cfg.radius) || 12));
       const root = document.documentElement || document.body;
       if (!root) return { ok: false };
-      if (cornerFrameHost && !cornerFrameHost.isConnected) cornerFrameHost = null;
+      if (cornerFrameHost && !cornerFrameHost.isConnected) {
+        cornerFrameHost = null;
+        cornerFrameSpec = null;
+      }
+      if (
+        cornerFrameHost &&
+        cornerFrameSpec &&
+        cornerFrameSpec.bg === bg &&
+        cornerFrameSpec.border === border &&
+        cornerFrameSpec.r === r
+      ) {
+        syncCornerFullscreenVisibility();
+        return { ok: true, enabled: true, radius: r, cached: true };
+      }
       if (!cornerFrameHost) {
         // Zero-area fixed anchor (0x0) with 4 tiny rxr corner SVGs only: avoids allocating a
         // full-viewport translucent compositing layer over <video> or re-rasterizing box-shadow on resize.
@@ -176,6 +191,7 @@
         svg.appendChild(arc);
         shadow.appendChild(svg);
       }
+      cornerFrameSpec = { bg, border, r };
       syncCornerFullscreenVisibility();
       return { ok: true, enabled: true, radius: r };
     } catch (_) {
@@ -248,7 +264,7 @@
 
   window.addEventListener('pagehide', () => { lastTypedIdentity = ''; }, { passive: true });
 
-  // Privacy-safe 85ms hover-intent DNS preconnect
+  // Privacy-safe 45ms hover-intent + instant pointerdown speculative DNS preconnect
   try {
     const pre = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.zenkoPreconnect;
     if (pre) {
@@ -259,31 +275,48 @@
         if (timer) { clearTimeout(timer); timer = 0; }
         pending = '';
       };
-      document.addEventListener('pointerover', (ev) => {
+      const extractCrossOriginHttpsHost = (ev) => {
         const a = ev && ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
-        if (!a) { reset(); return; }
+        if (!a) return '';
         const href = a.getAttribute('href') || '';
-        if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+        if (!href || href.startsWith('#') || href.startsWith('javascript:')) return '';
         try {
           const u = new URL(href, location.href);
-          if (u.protocol !== 'https:') return;
+          if (u.protocol !== 'https:') return '';
           const host = String(u.hostname || '').toLowerCase();
-          if (!host || host === String(location.hostname || '').toLowerCase()) return;
-          if (seen.has(host) || host === pending) return;
-          reset();
-          pending = host;
-          timer = setTimeout(() => {
-            timer = 0;
-            if (!pending) return;
-            if (seen.size >= 64) {
-              const first = seen.values().next().value;
-              if (first) seen.delete(first);
-            }
-            seen.add(pending);
-            try { pre.postMessage({ host: pending }); } catch (_) {}
-            pending = '';
-          }, 85);
-        } catch (_) {}
+          if (!host || host === String(location.hostname || '').toLowerCase()) return '';
+          return host;
+        } catch (_) {
+          return '';
+        }
+      };
+      const emitPreconnect = (host) => {
+        if (!host || seen.has(host)) return;
+        if (seen.size >= 64) {
+          const first = seen.values().next().value;
+          if (first) seen.delete(first);
+        }
+        seen.add(host);
+        try { pre.postMessage({ host }); } catch (_) {}
+      };
+      document.addEventListener('pointerover', (ev) => {
+        const host = extractCrossOriginHttpsHost(ev);
+        if (!host) { reset(); return; }
+        if (seen.has(host) || host === pending) return;
+        reset();
+        pending = host;
+        timer = setTimeout(() => {
+          timer = 0;
+          const target = pending;
+          pending = '';
+          emitPreconnect(target);
+        }, 45);
+      }, { passive: true, capture: true });
+      document.addEventListener('pointerdown', (ev) => {
+        const host = extractCrossOriginHttpsHost(ev);
+        if (!host) return;
+        reset();
+        emitPreconnect(host);
       }, { passive: true, capture: true });
       document.addEventListener('pointerout', (ev) => {
         if (pending && ev && ev.target && ev.target.closest && ev.target.closest('a[href]')) reset();

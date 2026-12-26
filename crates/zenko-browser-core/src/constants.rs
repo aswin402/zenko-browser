@@ -59,23 +59,17 @@ pub const ZBROWSER_WEBKIT_RAM_DIET_ENV: &[(&str, &str)] = &[
     ("GST_PLUGIN_FEATURE_RANK", ZBROWSER_WEBKIT_GST_VAAPI_RANK),
 ];
 /// Native desktop GUI environment for `zenko-webkit` / `zenko-browser`: keeps GPU compositing,
-/// Gigacage, full JSC JIT, and WebKit's GL video sink enabled for smooth 60fps interaction and
-/// glitch-free YouTube adaptive-resolution (`480p -> 720p/1080p`) playback.
+/// Gigacage, full multi-core JSC JIT/GC throughput, native allocator arenas, and WebKit's GL video
+/// sink enabled for snappy page loads, 60fps interaction, and glitch-free YouTube adaptive
+/// playback (`480p -> 720p/1080p`).
 /// `WEBKIT_GST_DMABUF_SINK_DISABLED=1` + `ZBROWSER_WEBKIT_GST_VAAPI_RANK` bypass AMD/Intel
 /// tiled DMABuf VA-API modifier mismatches in WebKit2GTK 2.52 that cause green/blocky/flickering
 /// video glitches on Linux GTK3 + Wayland, while keeping full GPU page compositing active.
-/// Headless `GST_GL_WINDOW=dummy` remains strictly scoped to `ZBROWSER_WEBKIT_RAM_DIET_ENV`.
+/// Strict thread/arena/heap caps remain scoped to `ZBROWSER_WEBKIT_RAM_DIET_ENV` (headless).
 pub const ZBROWSER_WEBKIT_GUI_ENV: &[(&str, &str)] = &[
-    ("MALLOC_ARENA_MAX", "2"),
     ("NO_AT_BRIDGE", "1"),
-    ("JSC_jitMemoryReservationSize", "134217728"),
-    ("JSC_forceRAMSize", "1073741824"),
     ("JSC_freeRetiredWasmCode", "1"),
     ("JSC_maxNumWasmFastMemories", "0"),
-    ("JSC_numberOfDFGCompilerThreads", "2"),
-    ("JSC_numberOfFTLCompilerThreads", "1"),
-    ("JSC_numberOfWasmCompilerThreads", "1"),
-    ("JSC_numberOfGCMarkers", "2"),
     ("GDK_SCALE", "1"),
     ("GDK_DPI_SCALE", "1"),
     ("WEBKIT_GST_DMABUF_SINK_DISABLED", "1"),
@@ -774,11 +768,27 @@ pub const ZBROWSER_SHIELD_MANIFEST_FILENAME: &str = "shield_manifest.json";
 pub const ZBROWSER_SHIELD_MANIFEST_SCHEMA_VERSION: u32 = 1;
 pub const ZBROWSER_DEFAULT_MEMORY_SAVER_MODE: &str = "balanced";
 pub const ZBROWSER_PRECONNECT_MSG_HANDLER: &str = "zenkoPreconnect";
-pub const ZBROWSER_HOVER_PRECONNECT_DELAY_MS: u32 = 85;
+pub const ZBROWSER_HOVER_PRECONNECT_DELAY_MS: u32 = 45;
 pub const ZBROWSER_HOVER_PRECONNECT_MAX_CACHE: usize = 64;
 pub const ZBROWSER_SESSION_RESTORE_MAX_TABS: usize = 16;
 pub const ZBROWSER_INTERNAL_SCHEME: &str = "zenko";
 pub const ZBROWSER_CRASH_PAGE_URI: &str = "zenko://crash";
+pub const ZBROWSER_ERROR_PAGE_URI: &str = "zenko://error";
+/// Native 60fps top-edge loading progress bar & smooth page/tab dissolve constants.
+pub const ZBROWSER_NAV_PROGRESS_BAR_HEIGHT_PX: f64 = 2.5;
+pub const ZBROWSER_NAV_PROGRESS_INITIAL: f64 = 0.14;
+pub const ZBROWSER_NAV_PROGRESS_REDIRECT_FLOOR: f64 = 0.28;
+pub const ZBROWSER_NAV_PROGRESS_SMOOTH_ALPHA: f64 = 0.24;
+pub const ZBROWSER_NAV_PROGRESS_FADE_MS: f64 = 220.0;
+pub const ZBROWSER_NAV_TRANSITION_MS: f64 = 160.0;
+pub const ZBROWSER_TAB_SWITCH_TRANSITION_MS: f64 = 135.0;
+pub const ZBROWSER_NAV_VEIL_MAX_ALPHA: f64 = 0.34;
+pub const ZBROWSER_NAV_TAB_VEIL_START: f64 = 0.72;
+/// Main-thread UI & I/O coalescing timers for stutter-free page loads.
+pub const ZBROWSER_SIDEBAR_SYNC_DEBOUNCE_MS: u32 = 32;
+pub const ZBROWSER_HISTORY_FLUSH_DEBOUNCE_MS: u32 = 400;
+pub const ZBROWSER_URL_PREFETCH_DEBOUNCE_MS: u32 = 140;
+pub const ZBROWSER_STARTUP_PREFETCH_SHORTCUTS_MAX: usize = 4;
 pub const ZBROWSER_CAIRO_ICON_CACHE_MAX: usize = 256;
 pub const ZBROWSER_TAB_MAX_CRASH_RELOADS: u8 = 2;
 pub const ZBROWSER_VAULT_PROMPT_TTL_SECS: u64 = 45;

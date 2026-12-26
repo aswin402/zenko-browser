@@ -6196,6 +6196,239 @@ h1 {{
     )
 }
 
+/// Declarative error descriptor matched against WebKit/libsoup failure codes & lowercase message tokens.
+fn classify_load_error(error_code: i32, message_lower: &str) -> (&'static str, &'static str) {
+    const ERROR_RULES: &[(&[&str], &str, &str)] = &[
+        (
+            &["tls", "ssl", "certificate"],
+            "Secure connection failed",
+            "The site's TLS certificate could not be verified. Connection was halted to protect your traffic.",
+        ),
+        (
+            &["timed out", "timeout"],
+            "Connection timed out",
+            "The server took too long to respond. It may be temporarily overloaded or unreachable.",
+        ),
+        (
+            &[
+                "resolv",
+                "dns",
+                "name or service",
+                "network is unreachable",
+                "offline",
+                "connect",
+            ],
+            "Unable to reach this site",
+            "Check your network connection or verify the address, then try again.",
+        ),
+    ];
+    for &(tokens, headline, detail) in ERROR_RULES {
+        if tokens.iter().any(|tok| message_lower.contains(tok)) {
+            return (headline, detail);
+        }
+    }
+    match error_code {
+        1..=6 => (
+            "Connection interrupted",
+            "The network connection closed before the page finished loading.",
+        ),
+        _ => (
+            "This page could not be loaded",
+            "The destination returned an unexpected transport or document error.",
+        ),
+    }
+}
+
+/// Renders the zero-network 60/30/10 `zenko://error` themed page shown when a top-level
+/// navigation fails (DNS failure, offline host, TLS error, refused connection, timeout).
+pub fn render_load_error_html(
+    url: &str,
+    error_code: i32,
+    message: &str,
+    theme: &BrowserThemeColors,
+    font_preset: &str,
+) -> String {
+    let vars = shared_theme_css(theme);
+    let font = find_font_preset(font_preset);
+    let trimmed_url = url.trim();
+    let display_url = if trimmed_url.is_empty() {
+        "about:blank".to_string()
+    } else {
+        html_escape(trimmed_url)
+    };
+    let clean_msg = message.trim();
+    let msg_lower = clean_msg.to_ascii_lowercase();
+    let (headline, detail) = classify_load_error(error_code, &msg_lower);
+    let safe_diag = if clean_msg.is_empty() {
+        String::new()
+    } else {
+        format!(r#"<div class="diag">{}</div>"#, html_escape(clean_msg))
+    };
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>{headline} — {app_name}</title>
+<style>
+{vars}
+:root {{
+  --font-ui: {font_ui};
+  --font-mono: {font_mono}; /* taste-skill-ignore: monospace font token */
+  --font-tracking: {font_tracking};
+}}
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+html, body {{
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: var(--font-tracking);
+  -webkit-font-smoothing: antialiased;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}}
+@keyframes errEnter {{
+  from {{ opacity: 0; transform: translateY(8px); }}
+  to {{ opacity: 1; transform: translateY(0); }}
+}}
+.card {{
+  width: min(520px, 100%);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  animation: errEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}}
+.head {{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}}
+.badge {{
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}}
+.badge svg {{ width: 18px; height: 18px; display: block; }}
+h1 {{
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}}
+.desc {{
+  color: var(--muted);
+  font-size: 13.5px;
+}}
+.url-pill {{
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 8px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}}
+.diag {{
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  opacity: 0.78;
+  word-break: break-word;
+}}
+.actions {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}}
+.btn {{
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 9px;
+  padding: 8px 15px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, opacity 120ms ease;
+}}
+.btn:hover {{ border-color: var(--accent); }}
+.btn.primary {{
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}}
+.btn.primary:hover {{ opacity: 0.92; }}
+</style>
+</head>
+<body>
+  <main class="card" role="main">
+    <div class="head">
+      <div class="badge" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 8v4" />
+          <path d="M12 16h.01" />
+        </svg>
+      </div>
+      <h1>{headline}</h1>
+    </div>
+    <p class="desc">{detail}</p>
+    <div class="url-pill" title="{display_url}">{display_url}</div>
+    {safe_diag}
+    <div class="actions">
+      <button type="button" class="btn primary" id="btnRetry">Try Again</button>
+      <button type="button" class="btn" id="btnBack">Go Back</button>
+      <button type="button" class="btn" id="btnHome">Start Page</button>
+    </div>
+  </main>
+<script>
+(() => {{
+  function postInternal(payload) {{
+    try {{
+      const h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.{handler};
+      if (h && typeof h.postMessage === 'function') h.postMessage(payload);
+    }} catch (_) {{}}
+  }}
+  document.getElementById('btnRetry').addEventListener('click', () => postInternal({{ op: 'error_retry' }}));
+  document.getElementById('btnBack').addEventListener('click', () => postInternal({{ op: 'error_back' }}));
+  document.getElementById('btnHome').addEventListener('click', () => postInternal({{ op: 'error_home' }}));
+  document.addEventListener('keydown', (e) => {{
+    if (e.key === 'Enter' || e.key === 'r') postInternal({{ op: 'error_retry' }});
+  }});
+}})();
+</script>
+</body>
+</html>"#,
+        app_name = ZBROWSER_APP_NAME,
+        font_ui = font.css_stack,
+        font_mono = font.mono_stack,
+        font_tracking = font.letter_spacing,
+        handler = ZBROWSER_INTERNAL_MSG_HANDLER,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6297,6 +6530,21 @@ mod tests {
         assert!(crash_html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(crash_html.contains("crash_reload"));
         assert!(crash_html.contains("crash_sleep_others_reload"));
+
+        let err_html = render_load_error_html(
+            "https://offline.example/<script>x</script>",
+            2,
+            "Error resolving hostname",
+            &theme,
+            "inter",
+        );
+        assert!(err_html.contains("color-scheme:dark;"));
+        assert!(err_html.contains("--accent:#3b82f6"));
+        assert!(err_html.contains("Unable to reach this site"));
+        assert!(!err_html.contains("<script>x</script>"));
+        assert!(err_html.contains("&lt;script&gt;x&lt;/script&gt;"));
+        assert!(err_html.contains("error_retry"));
+        assert!(err_html.contains("error_back"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

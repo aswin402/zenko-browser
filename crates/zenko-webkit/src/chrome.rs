@@ -27,7 +27,8 @@ use zenko_browser_core::{
     ZBROWSER_DEFAULT_FONT_PRESET, ZBROWSER_DEFAULT_ICON_PACK, ZBROWSER_DESKTOP_BINARY,
     ZBROWSER_DESKTOP_CATEGORIES, ZBROWSER_DESKTOP_COMMENT, ZBROWSER_DESKTOP_GENERIC_NAME,
     ZBROWSER_DESKTOP_MIME_TYPES, ZBROWSER_DEVTOOLS_MIN_PANE_PX, ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX,
-    ZBROWSER_FAVICON_SIZE_PX, ZBROWSER_PALETTE_FLOAT_TOP_PX, ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
+    ZBROWSER_FAVICON_SIZE_PX, ZBROWSER_NAV_PROGRESS_BAR_HEIGHT_PX, ZBROWSER_NAV_VEIL_MAX_ALPHA,
+    ZBROWSER_PALETTE_FLOAT_TOP_PX, ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
     ZBROWSER_SCREENSHOT_MODES, ZBROWSER_SCROLLBAR_THUMB_MAX_PX, ZBROWSER_SCROLLBAR_THUMB_MIN_PX,
     ZBROWSER_SCROLLBAR_WIDTH_PX, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHELL_BG_GRADIENTS,
     ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI,
@@ -895,6 +896,7 @@ pub struct ChromeHandles {
     pub viewport_paned: *mut c_void,
     pub devtools_pane_box: *mut c_void,
     pub devtools_anim_stage: *mut c_void,
+    pub nav_overlay: *mut c_void,
     pub sidebar_hotedge: *mut c_void,
     pub sidebar_stage: *mut c_void,
     pub sidebar_revealer: *mut c_void,
@@ -986,6 +988,7 @@ impl Default for ChromeHandles {
             viewport_paned: ptr::null_mut(),
             devtools_pane_box: ptr::null_mut(),
             devtools_anim_stage: ptr::null_mut(),
+            nav_overlay: ptr::null_mut(),
             sidebar_hotedge: ptr::null_mut(),
             sidebar_stage: ptr::null_mut(),
             sidebar_revealer: ptr::null_mut(),
@@ -1789,6 +1792,16 @@ label#zenko-tab-badge {{
     font-size: 9.5px;
     font-weight: 700;
     padding: 0 3px;
+}}
+label#zenko-tab-loading-dot {{
+    color: {accent};
+    font-size: 8.5px;
+    padding: 0 2px 0 0;
+}}
+drawingarea#zenko-nav-overlay {{
+    background-color: transparent;
+    background-image: none;
+    border: none;
 }}
 box#zenko-sidebar-tab-sleeping button#zenko-sidebar-tab-btn {{
     opacity: 0.55;
@@ -3393,6 +3406,165 @@ pub fn update_header_progress(api: &WebKitApi, handles: &ChromeHandles, progress
     }
 }
 
+/// Swaps the reload control icon & tooltip cleanly between Reload (`↻`) and Stop (`×`)
+/// while the active tab is navigating.
+pub fn update_reload_button_loading(
+    api: &WebKitApi,
+    handles: &ChromeHandles,
+    theme: &BrowserThemeColors,
+    icon_pack_id: &str,
+    is_loading: bool,
+) {
+    let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
+    let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
+    let accent = sanitize_css_color(&theme.accent, "#ea5829");
+    let (icon, color, fallback, tip) = match is_loading {
+        true => (ChromeIcon::WinClose, accent.as_str(), "×", "Stop loading (Esc)"),
+        false => (ChromeIcon::Reload, muted.as_str(), "↻", "Reload (Ctrl+R)"),
+    };
+    for btn in [handles.reload_btn, handles.top_reload_btn] {
+        if !btn.is_null() {
+            set_button_svg_icon(api, btn, icon_pack_id, icon, color, &bg, 15, fallback, None);
+            set_tooltip(api, btn, tip);
+        }
+    }
+}
+
+/// Renders the pass-through native Cairo navigation overlay on top of the viewport:
+/// 1. Subtle cubic-eased dissolve veil (`veil_alpha`) during page commit & tab switches.
+/// 2. Sleek 2.5px top-edge `theme.accent` progress bar with soft traveling sheen shimmer.
+/// Draws nothing outside active pixels so the underlying WebKitWebView stays 100% unobstructed.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_nav_overlay_cairo(
+    api: &WebKitApi,
+    cr: *mut c_void,
+    width: f64,
+    height: f64,
+    theme: &BrowserThemeColors,
+    page_bg: Option<(u8, u8, u8)>,
+    displayed_progress: f64,
+    progress_alpha: f64,
+    shimmer_phase: f64,
+    veil_alpha: f64,
+) {
+    if cr.is_null() || width <= 1.0 || height <= 1.0 {
+        return;
+    }
+    let (Some(save), Some(restore), Some(set_rgba), Some(rect), Some(fill)) = (
+        api.cairo_save,
+        api.cairo_restore,
+        api.cairo_set_source_rgba,
+        api.cairo_rectangle,
+        api.cairo_fill,
+    ) else {
+        return;
+    };
+    let (ar, ag, ab) = parse_hex_rgb(&theme.accent).unwrap_or((234, 88, 41));
+    let (ar_f, ag_f, ab_f) = (
+        f64::from(ar) / 255.0,
+        f64::from(ag) / 255.0,
+        f64::from(ab) / 255.0,
+    );
+
+    unsafe {
+        save(cr);
+
+        // 1. Subtle cubic-eased dissolve veil matching the page/theme canvas on commit & tab switch.
+        if veil_alpha > 0.004 {
+            let (vr, vg, vb) = page_bg
+                .unwrap_or_else(|| parse_hex_rgb(&theme.bg).unwrap_or((10, 10, 11)));
+            let alpha = (veil_alpha.clamp(0.0, 1.0)) * ZBROWSER_NAV_VEIL_MAX_ALPHA;
+            set_rgba(
+                cr,
+                f64::from(vr) / 255.0,
+                f64::from(vg) / 255.0,
+                f64::from(vb) / 255.0,
+                alpha,
+            );
+            rect(cr, 0.0, 0.0, width, height);
+            fill(cr);
+
+            // Soft 1.5px accent whisper along the top rim while transitioning.
+            set_rgba(cr, ar_f, ag_f, ab_f, veil_alpha.clamp(0.0, 1.0) * 0.24);
+            rect(cr, 0.0, 0.0, width, 1.5);
+            fill(cr);
+        }
+
+        // 2. Silky 2.5px top-edge loading progress bar with traveling sheen & soft leading glow,
+        //    inset cleanly inside the rounded viewport bezel corners.
+        if progress_alpha > 0.004 && displayed_progress > 0.005 {
+            let pa = progress_alpha.clamp(0.0, 1.0);
+            let bar_h = ZBROWSER_NAV_PROGRESS_BAR_HEIGHT_PX;
+            let inset_x = (f64::from(ZBROWSER_VIEWPORT_CORNER_RADIUS_PX) * 0.7).min(width * 0.1);
+            let track_w = (width - inset_x * 2.0).max(12.0);
+            let bar_w = (track_w * displayed_progress.clamp(0.0, 1.0)).clamp(12.0, track_w);
+
+            // Subtle top track hairline so the accent bar reads crisply over both light & dark pages.
+            let (br, bg_g, bb) = parse_hex_rgb(&theme.border).unwrap_or((38, 38, 43));
+            set_rgba(
+                cr,
+                f64::from(br) / 255.0,
+                f64::from(bg_g) / 255.0,
+                f64::from(bb) / 255.0,
+                0.22 * pa,
+            );
+            rect(cr, inset_x, 0.0, track_w, bar_h);
+            fill(cr);
+
+            // Accent gradient bar with gentle luminous highlight sweeping toward the leading tip.
+            if let (Some(pat_lin), Some(add_stop), Some(set_src), Some(pat_destroy)) = (
+                api.cairo_pattern_create_linear,
+                api.cairo_pattern_add_color_stop_rgba,
+                api.cairo_set_source,
+                api.cairo_pattern_destroy,
+            ) {
+                let pat = pat_lin(inset_x, 0.0, inset_x + bar_w, 0.0);
+                if !pat.is_null() {
+                    let (tr, tg, tb) = parse_hex_rgb(&theme.text).unwrap_or((245, 245, 246));
+                    let sheen_r = ar_f * 0.62 + (f64::from(tr) / 255.0) * 0.38;
+                    let sheen_g = ag_f * 0.62 + (f64::from(tg) / 255.0) * 0.38;
+                    let sheen_b = ab_f * 0.62 + (f64::from(tb) / 255.0) * 0.38;
+                    add_stop(pat, 0.0, ar_f, ag_f, ab_f, 0.72 * pa);
+                    if displayed_progress < 0.99 {
+                        let center = shimmer_phase.clamp(0.08, 0.92);
+                        let left = (center - 0.14).max(0.02);
+                        let right = (center + 0.14).min(0.96);
+                        add_stop(pat, left, ar_f, ag_f, ab_f, 0.88 * pa);
+                        add_stop(pat, center, sheen_r, sheen_g, sheen_b, 1.0 * pa);
+                        add_stop(pat, right, ar_f, ag_f, ab_f, 0.92 * pa);
+                    }
+                    add_stop(pat, 1.0, sheen_r, sheen_g, sheen_b, 1.0 * pa);
+                    set_src(cr, pat);
+                    rect(cr, inset_x, 0.0, bar_w, bar_h);
+                    fill(cr);
+                    pat_destroy(pat);
+                } else {
+                    set_rgba(cr, ar_f, ag_f, ab_f, 0.96 * pa);
+                    rect(cr, inset_x, 0.0, bar_w, bar_h);
+                    fill(cr);
+                }
+
+                // Soft vertical glow directly beneath the active bar (4.5px subtle bloom).
+                let glow = pat_lin(0.0, bar_h, 0.0, bar_h + 4.5);
+                if !glow.is_null() {
+                    add_stop(glow, 0.0, ar_f, ag_f, ab_f, 0.24 * pa);
+                    add_stop(glow, 1.0, ar_f, ag_f, ab_f, 0.0);
+                    set_src(cr, glow);
+                    rect(cr, inset_x, bar_h, bar_w, 4.5);
+                    fill(cr);
+                    pat_destroy(glow);
+                }
+            } else {
+                set_rgba(cr, ar_f, ag_f, ab_f, 0.96 * pa);
+                rect(cr, inset_x, 0.0, bar_w, bar_h);
+                fill(cr);
+            }
+        }
+
+        restore(cr);
+    }
+}
+
 pub fn is_topbar_visible(api: &WebKitApi, handles: &ChromeHandles) -> bool {
     !handles.topbar_box.is_null()
         && api
@@ -3907,6 +4079,7 @@ pub struct SidebarTabRenderItem {
     pub url: String,
     pub favicon_surface: *mut c_void,
     pub is_active: bool,
+    pub is_loading: bool,
     pub is_sleeping: bool,
     pub is_playing_audio: bool,
     pub is_muted: bool,
@@ -4248,15 +4421,22 @@ pub fn sync_sidebar_tabs(
             set_widget_name(api, sel_btn, "zenko-sidebar-tab-btn");
 
             let inner = box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-            let fav_img = build_favicon_image_widget(
-                api,
-                tab.favicon_surface,
-                &tab.url,
-                theme,
-                icon_pack_id,
-            );
-            if !fav_img.is_null() {
-                box_pack_start(inner, fav_img, 0, 0, 0);
+            if tab.is_loading {
+                let dot_c = WebKitApi::cstring("●");
+                let dlbl = (api.gtk_label_new)(dot_c.as_ptr());
+                set_widget_name(api, dlbl, "zenko-tab-loading-dot");
+                box_pack_start(inner, dlbl, 0, 0, 0);
+            } else {
+                let fav_img = build_favicon_image_widget(
+                    api,
+                    tab.favicon_surface,
+                    &tab.url,
+                    theme,
+                    icon_pack_id,
+                );
+                if !fav_img.is_null() {
+                    box_pack_start(inner, fav_img, 0, 0, 0);
+                }
             }
             let lbl_c = WebKitApi::cstring(&display);
             let tlbl = (api.gtk_label_new)(lbl_c.as_ptr());
@@ -4366,8 +4546,9 @@ pub fn sync_sidebar_tabs(
             (api.gtk_widget_show_all)(row);
         }
 
-        // Mirror horizontal tab strip inside the Top Bar shell (`box#zenko-top-tabs`).
-        if !handles.top_tabs_box.is_null() {
+        // Mirror horizontal tab strip inside the Top Bar shell only when Top Bar is active
+        // (avoids destroying & rebuilding hidden GTK tab widgets on every sidebar load update).
+        if !handles.top_tabs_box.is_null() && is_topbar_visible(api, handles) {
             clear_container_children(api, handles.top_tabs_box);
             for tab in tabs {
                 let chip = box_new(GTK_ORIENTATION_HORIZONTAL, 2);
@@ -4388,15 +4569,22 @@ pub fn sync_sidebar_tabs(
                 set_widget_name(api, sel_btn, "zenko-top-tab-btn");
 
                 let inner = box_new(GTK_ORIENTATION_HORIZONTAL, 5);
-                let fav_img = build_favicon_image_widget(
-                    api,
-                    tab.favicon_surface,
-                    &tab.url,
-                    theme,
-                    icon_pack_id,
-                );
-                if !fav_img.is_null() {
-                    box_pack_start(inner, fav_img, 0, 0, 0);
+                if tab.is_loading {
+                    let dot_c = WebKitApi::cstring("●");
+                    let dlbl = (api.gtk_label_new)(dot_c.as_ptr());
+                    set_widget_name(api, dlbl, "zenko-tab-loading-dot");
+                    box_pack_start(inner, dlbl, 0, 0, 0);
+                } else {
+                    let fav_img = build_favicon_image_widget(
+                        api,
+                        tab.favicon_surface,
+                        &tab.url,
+                        theme,
+                        icon_pack_id,
+                    );
+                    if !fav_img.is_null() {
+                        box_pack_start(inner, fav_img, 0, 0, 0);
+                    }
                 }
                 let lbl_c = WebKitApi::cstring(&display);
                 let tlbl = (api.gtk_label_new)(lbl_c.as_ptr());
@@ -6803,6 +6991,7 @@ pub fn attach_minimal_chrome(
         let mut viewport_paned = ptr::null_mut();
         let mut devtools_pane_box = ptr::null_mut();
         let mut devtools_anim_stage = ptr::null_mut();
+        let mut nav_overlay = ptr::null_mut();
         let palette_bar = box_new(GTK_ORIENTATION_VERTICAL, 0);
         set_widget_name(api, palette_bar, "zenko-palette-bar");
         if let Some(set_sz) = api.gtk_widget_set_size_request {
@@ -6888,6 +7077,36 @@ pub fn attach_minimal_chrome(
                     }
                     ov_add(overlay, dt_stage);
                     devtools_anim_stage = dt_stage;
+                }
+                if let Some(da_new) = api.gtk_drawing_area_new {
+                    let nov = da_new();
+                    set_widget_name(api, nov, "zenko-nav-overlay");
+                    if let Some(can_focus) = api.gtk_widget_set_can_focus {
+                        can_focus(nov, 0);
+                    }
+                    if let Some(app_paint) = api.gtk_widget_set_app_paintable {
+                        app_paint(nov, 1);
+                    }
+                    if let Some(set_hexp) = api.gtk_widget_set_hexpand {
+                        set_hexp(nov, 1);
+                    }
+                    if let Some(set_vexp) = api.gtk_widget_set_vexpand {
+                        set_vexp(nov, 1);
+                    }
+                    // Strict GTK3 `no_show_all` rule: show_all -> hide -> set_no_show_all(1)
+                    // so the overlay costs 0% GPU/CPU compositing when idle.
+                    (api.gtk_widget_show_all)(nov);
+                    if let Some(hide_fn) = api.gtk_widget_hide {
+                        hide_fn(nov);
+                    }
+                    if let Some(no_show) = api.gtk_widget_set_no_show_all {
+                        no_show(nov, 1);
+                    }
+                    ov_add(overlay, nov);
+                    if let Some(pass_through) = api.gtk_overlay_set_overlay_pass_through {
+                        pass_through(overlay, nov, 1);
+                    }
+                    nav_overlay = nov;
                 }
                 ov_add(overlay, palette_bar);
                 box_pack_start(content_box, overlay, 1, 1, 0);
@@ -7281,6 +7500,7 @@ pub fn attach_minimal_chrome(
             viewport_paned,
             devtools_pane_box,
             devtools_anim_stage,
+            nav_overlay,
             sidebar_hotedge,
             sidebar_stage,
             sidebar_revealer,
