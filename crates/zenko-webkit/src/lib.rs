@@ -43,11 +43,20 @@ pub use zenko_ui::{
 
 use std::path::PathBuf;
 use zenko_browser_core::{
-    BrowserThemeColors, BROWSER_HUB_SUBDIR_DOWNLOADS, ZBROWSER_APP_NAME,
-    ZBROWSER_DEFAULT_PROFILE, ZBROWSER_DEFAULT_SEARCH_ENGINE, ZBROWSER_DEFAULT_VIEWPORT_HEIGHT,
+    AgentAccessPolicy, BrowserThemeColors, BrowserVault, BROWSER_HUB_SUBDIR_DOWNLOADS,
+    EnvSecretKind, KeyringBackendKind, OsKeyringStore, SavedLoginMeta, StandaloneBrowserSettings,
+    UriMatchMode,
+    VaultCredentialPolicy, ZBROWSER_APP_NAME, ZBROWSER_DEFAULT_PROFILE,
+    ZBROWSER_DEFAULT_SEARCH_ENGINE, ZBROWSER_DEFAULT_VIEWPORT_HEIGHT,
     ZBROWSER_DEFAULT_VIEWPORT_WIDTH, ZBROWSER_INSTALL_STEPS, ZBROWSER_IPC_SOCKET_NAME,
-    ZBROWSER_PROFILES_DIR_NAME, ZBROWSER_UNINSTALL_STEPS, ZBROWSER_WEBKIT_GUI_ENV,
-    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, StandaloneBrowserSettings,
+    ZBROWSER_PROFILES_DIR_NAME, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_UNINSTALL_STEPS,
+    ZBROWSER_VAULT_AUDIT_MAX_ENTRIES, ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME,
+    ZBROWSER_VAULT_LOGIN_KEY_PREFIX, ZBROWSER_WEBKIT_GUI_ENV,
+    ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV, canonical_origin, current_utc_rfc3339,
+    delete_agent_env_handle, harden_process_memory, list_agent_env_handles,
+    list_agent_env_manifest, load_vault_audit_log, parse_bitwarden_json_export,
+    parse_password_csv_export, save_vault_credential_policy, upsert_agent_env_handle,
+    vault_totp_key_for_login, verify_vault_audit_chain, write_owner_only_atomic,
 };
 
 /// Applies declarative desktop GUI WebKit/GStreamer runtime defaults before GTK/WebKit initializes,
@@ -78,7 +87,7 @@ fn print_help(default_standalone: bool) {
     };
     println!(
         "{ZBROWSER_APP_NAME} v{} — Ultra-light native cross-platform browser powered by Zenko\n\n\
-USAGE:\n  {bin} [OPTIONS] [URL ...]\n  {bin} customize [--json '<json>' | --file <path> | status | image-import <src> | widget-list | ...]\n\n\
+USAGE:\n  {bin} [OPTIONS] [URL ...]\n  {bin} customize [--json '<json>' | --file <path> | status | image-import <src> | widget-list | ...]\n  {bin} env <manifest|list|set|delete|status|audit|enable-keyring|import-bitwarden|import-csv> [OPTIONS]\n\n\
 OPTIONS:\n  \
   --standalone            Launch as standalone desktop browser (default for zenko-browser)\n  \
   --rpc                   Launch in stdin/stdout NDJSON sidecar mode (default for zenko-webkit)\n  \
@@ -313,10 +322,338 @@ OPTIONS:\n  \
     }
 }
 
+fn run_env_cli(raw_args: &[String]) -> i32 {
+    let mut data_dir: Option<PathBuf> = None;
+    let mut kind_str = "password".to_string();
+    let mut policy_str = "autonomous_blind".to_string();
+    let mut match_str = "base_domain".to_string();
+    let mut domains_raw = String::new();
+    let mut value_arg: Option<String> = None;
+    let mut value_stdin = false;
+    let mut notes = String::new();
+    let mut mask_shots = true;
+    let mut limit: usize = 30;
+    let mut pos: Vec<String> = Vec::new();
+
+    let mut i = 0usize;
+    while i < raw_args.len() {
+        match raw_args[i].as_str() {
+            "-h" | "--help" => {
+                println!(
+                    "zenko-browser env — Autonomous Zero-Exposure Credential & Env Handle CLI\n\n\
+SUBCOMMANDS:\n  \
+  manifest                           Print AI-safe non-secret {{env:ALIAS}} manifest\n  \
+  list                               List all env handles (non-secret metadata)\n  \
+  set <ALIAS> --domains <d1,d2> (--value <v> | --value-stdin) [--kind password|email|username|totp|api_key|phone|address|custom] [--policy autonomous_blind|human_only] [--match base_domain|host|starts_with|exact] [--notes <txt>]\n  \
+  delete <ALIAS>                     Remove env handle and encrypted value\n  \
+  status                             Show Vault Shield / Keyring / Argon2id / mlock status\n  \
+  audit [--limit N]                  Show tamper-evident SHA-256 audit log & integrity\n  \
+  enable-keyring                     Move vault.key into OS Keyring & zero-wipe disk key\n  \
+  import-bitwarden <file.json>       Import Bitwarden JSON export into Vault (Human-Only)\n  \
+  import-csv <file.csv>              Import KeePassXC/Chrome/Firefox CSV into Vault (Human-Only)"
+                );
+                return 0;
+            }
+            "--data-dir" if i + 1 < raw_args.len() => {
+                data_dir = Some(PathBuf::from(&raw_args[i + 1]));
+                i += 2;
+            }
+            "--kind" if i + 1 < raw_args.len() => {
+                kind_str = raw_args[i + 1].clone();
+                i += 2;
+            }
+            "--policy" if i + 1 < raw_args.len() => {
+                policy_str = raw_args[i + 1].clone();
+                i += 2;
+            }
+            "--match" if i + 1 < raw_args.len() => {
+                match_str = raw_args[i + 1].clone();
+                i += 2;
+            }
+            "--domains" if i + 1 < raw_args.len() => {
+                domains_raw = raw_args[i + 1].clone();
+                i += 2;
+            }
+            "--value" if i + 1 < raw_args.len() => {
+                value_arg = Some(raw_args[i + 1].clone());
+                i += 2;
+            }
+            "--value-stdin" => {
+                value_stdin = true;
+                i += 1;
+            }
+            "--notes" if i + 1 < raw_args.len() => {
+                notes = raw_args[i + 1].clone();
+                i += 2;
+            }
+            "--no-mask-screenshots" => {
+                mask_shots = false;
+                i += 1;
+            }
+            "--limit" if i + 1 < raw_args.len() => {
+                limit = raw_args[i + 1].parse::<usize>().unwrap_or(30).clamp(1, 500);
+                i += 2;
+            }
+            other => {
+                pos.push(other.to_string());
+                i += 1;
+            }
+        }
+    }
+
+    let resolved_data_dir = data_dir.unwrap_or_else(|| {
+        StandaloneBrowserSettings::default_config_path()
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(".zenko"))
+    });
+    let vault = BrowserVault::open(
+        resolved_data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
+        resolved_data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
+    );
+    let sub = pos.first().map(String::as_str).unwrap_or("manifest");
+    match sub {
+        "manifest" => {
+            let items = list_agent_env_manifest(&vault, true);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "ok": true,
+                    "count": items.len(),
+                    "handles": items,
+                }))
+                .unwrap_or_else(|_| "{}".into())
+            );
+            0
+        }
+        "list" => {
+            let items = list_agent_env_handles(&vault);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "ok": true,
+                    "count": items.len(),
+                    "handles": items,
+                }))
+                .unwrap_or_else(|_| "{}".into())
+            );
+            0
+        }
+        "status" => {
+            let h = vault.health_check();
+            let probed = OsKeyringStore::probe_backend();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "ok": true,
+                    "vault_health": h,
+                    "os_keyring_available": probed != KeyringBackendKind::File0600Fallback,
+                    "os_keyring_backend": probed.as_str(),
+                }))
+                .unwrap_or_else(|_| "{}".into())
+            );
+            0
+        }
+        "audit" => {
+            let full = load_vault_audit_log(&resolved_data_dir, ZBROWSER_VAULT_AUDIT_MAX_ENTRIES);
+            let valid = verify_vault_audit_chain(&full);
+            let entries: Vec<_> = full.iter().rev().take(limit).cloned().collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "ok": true,
+                    "chain_valid": valid,
+                    "total": full.len(),
+                    "entries": entries,
+                }))
+                .unwrap_or_else(|_| "{}".into())
+            );
+            0
+        }
+        "enable-keyring" => match vault.enable_os_keyring_protection() {
+            Ok(backend) => {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": true, "backend": backend.as_str(), "key_file_wiped": true })
+                );
+                0
+            }
+            Err(err) => {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                1
+            }
+        },
+        "set" => {
+            let Some(alias) = pos.get(1) else {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "missing <ALIAS>" }));
+                return 1;
+            };
+            let secret = if value_stdin {
+                use std::io::Read;
+                let mut buf = String::new();
+                let _ = std::io::stdin().read_to_string(&mut buf);
+                buf.trim_end_matches(['\r', '\n']).to_string()
+            } else {
+                value_arg.unwrap_or_default()
+            };
+            let allowed: Vec<String> = domains_raw
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+            match upsert_agent_env_handle(
+                &vault,
+                Some(&vault),
+                alias,
+                &secret,
+                EnvSecretKind::parse(&kind_str),
+                allowed,
+                UriMatchMode::parse(&match_str),
+                AgentAccessPolicy::parse(&policy_str),
+                true,
+                mask_shots,
+                None,
+                &notes,
+            ) {
+                Ok(meta) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "ok": true,
+                            "handle": format!("{{{{env:{}}}}}", meta.alias),
+                            "meta": meta,
+                        }))
+                        .unwrap_or_else(|_| "{}".into())
+                    );
+                    0
+                }
+                Err(err) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                    1
+                }
+            }
+        }
+        "delete" => {
+            let Some(alias) = pos.get(1) else {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "missing <ALIAS>" }));
+                return 1;
+            };
+            match delete_agent_env_handle(&vault, Some(&vault), alias) {
+                Ok(removed) => {
+                    println!("{}", serde_json::json!({ "ok": true, "removed": removed }));
+                    0
+                }
+                Err(err) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                    1
+                }
+            }
+        }
+        "import-bitwarden" | "import-csv" => {
+            let Some(path) = pos.get(1) else {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "missing import file path" }));
+                return 1;
+            };
+            let raw = match std::fs::read_to_string(path) {
+                Ok(s) => s,
+                Err(err) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                    return 1;
+                }
+            };
+            let records = match sub {
+                "import-bitwarden" => match parse_bitwarden_json_export(&raw) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                        return 1;
+                    }
+                },
+                _ => match parse_password_csv_export(&raw) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                        return 1;
+                    }
+                },
+            };
+            let meta_path = resolved_data_dir.join(ZBROWSER_SAVED_LOGINS_FILENAME);
+            let mut list: Vec<SavedLoginMeta> = std::fs::read_to_string(&meta_path)
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let now = current_utc_rfc3339();
+            let mut imported = 0usize;
+            for rec in records {
+                let Some(canon) = canonical_origin(&rec.url) else {
+                    continue;
+                };
+                if !canon.is_secure_context || rec.username.is_empty() || rec.password.is_empty() {
+                    continue;
+                }
+                let id = format!("lg_{}", zenko_browser_core::new_id());
+                let key = format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{id}");
+                if vault.set(&key, &rec.password).is_err() {
+                    continue;
+                }
+                let mut has_totp = false;
+                if let Some(ref t) = rec.totp
+                    && !t.trim().is_empty()
+                    && vault.set(&vault_totp_key_for_login(&id), t.trim()).is_ok()
+                {
+                    has_totp = true;
+                }
+                let pol = VaultCredentialPolicy {
+                    origin: canon.origin.clone(),
+                    registrable_domain: canon.registrable_domain.clone(),
+                    username: rec.username.clone(),
+                    agent_autofill_allowed: false,
+                    require_https: true,
+                    uri_match_mode: rec.uri_match_mode,
+                    has_totp,
+                    env_alias: String::new(),
+                    created_at: now.clone(),
+                    last_used_at: String::new(),
+                    use_count: 0,
+                };
+                let _ = save_vault_credential_policy(&vault, &id, &pol);
+                list.push(SavedLoginMeta {
+                    id,
+                    domain: canon.host.clone(),
+                    url: canon.origin,
+                    username: rec.username,
+                    label: rec.label,
+                    remember_session: true,
+                    updated_at: now.clone(),
+                });
+                imported += 1;
+            }
+            if let Ok(bytes) = serde_json::to_vec_pretty(&list) {
+                let _ = write_owner_only_atomic(&meta_path, &bytes);
+            }
+            println!(
+                "{}",
+                serde_json::json!({ "ok": true, "imported": imported, "policy": "human_only" })
+            );
+            0
+        }
+        other => {
+            eprintln!("{}", serde_json::json!({ "ok": false, "error": format!("unknown env subcommand `{other}`") }));
+            1
+        }
+    }
+}
+
 pub fn run_cli(default_standalone: bool) {
+    // Hardens process memory against ptrace & core-dump credential harvesting (Linux PR_SET_DUMPABLE=0).
+    harden_process_memory();
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.first().map(String::as_str) == Some("customize") {
         std::process::exit(run_customize_cli(&raw_args[1..]));
+    }
+    if raw_args.first().map(String::as_str) == Some("env") {
+        std::process::exit(run_env_cli(&raw_args[1..]));
     }
     let mut args = raw_args.into_iter();
     let mut standalone = default_standalone;

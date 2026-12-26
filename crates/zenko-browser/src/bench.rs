@@ -296,6 +296,8 @@ fn bench_b2_bridge_lazy_ipc() -> BrowserBenchWorkload {
         "markNativeLike",
         "autofillCredentials",
         "hasVaultBridge",
+        "maskSensitiveForCapture",
+        "evalGuarded",
         "getMediaDiagnostics",
         "setAgentVisibility",
     ];

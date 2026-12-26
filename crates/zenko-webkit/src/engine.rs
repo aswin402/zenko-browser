@@ -48,7 +48,7 @@ use crate::devtools::{
 };
 use crate::features::{
     OpenTabSnapshot, PaletteItem, PaletteItemKind, copy_cairo_surface_to_clipboard,
-    copy_text_to_clipboard, rank_palette_items,
+    copy_secret_to_clipboard_with_autoclear, copy_text_to_clipboard, rank_palette_items,
 };
 use crate::ffi::{
     CAIRO_FORMAT_A1, CAIRO_FORMAT_ARGB32, CAIRO_STATUS_SUCCESS, G_PRIORITY_DEFAULT,
@@ -90,9 +90,9 @@ use crate::input::{
     synthesize_gdk_motion,
 };
 use crate::internal_pages::{
-    build_bookmarks_state_payload, build_settings_state_payload_with_shield,
+    build_bookmarks_state_payload, build_settings_state_payload_with_vault,
     render_bookmarks_page_html, render_crash_recovery_html, render_load_error_html,
-    render_settings_page_html_with_shield, safe_json_for_script,
+    render_settings_page_html_with_vault, safe_json_for_script,
 };
 use crate::palette::{
     build_palette_style_sync_js, render_palette_page_html, serialize_palette_items,
@@ -112,20 +112,20 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Instant;
 use zenko_browser_core::{
-    AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, BROWSER_DIR_MODE_OWNER_ONLY,
-    BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserConfig, BrowserThemeColors, BrowserVault,
-    ColorBreakdown, CustomBang, DownloadRisk, EffectiveMemoryBudget, HomePageConfig,
-    HomeWidgetsData, NavigationPrivacyOptions, NetworkProxySpec, RgbColor, SavedLoginMeta,
-    ShellAnimLayer, ShellBackgroundConfig, StandaloneBrowserSettings, VaultCredentialPolicy,
+    AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, AgentAccessPolicy,
+    BROWSER_DIR_MODE_OWNER_ONLY, BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserConfig,
+    BrowserThemeColors, BrowserVault, ColorBreakdown, CustomBang, DownloadRisk,
+    EffectiveMemoryBudget, EnvSecretKind, HomePageConfig, HomeWidgetsData,
+    NavigationPrivacyOptions, NetworkProxySpec, RgbColor, SavedLoginMeta, ShellAnimLayer,
+    ShellBackgroundConfig, StandaloneBrowserSettings, UriMatchMode, VaultCredentialPolicy,
     WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS,
     WEB_STUDIO_TECH_PROBE_JS, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_ASSET_URI_PREFIX,
     ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
-    ZBROWSER_BOOKMARKS_FILENAME,
-    ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION, ZBROWSER_CLOSED_TABS_MAX,
-    ZBROWSER_CONTAINERS_DIR_NAME, ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS,
-    ZBROWSER_DEVTOOLS_ANIM_OPEN_MS, ZBROWSER_DEVTOOLS_MIN_PANE_PX,
-    ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX, ZBROWSER_DEVTOOLS_PAGE_URI, ZBROWSER_ERROR_PAGE_URI,
-    ZBROWSER_HISTORY_FILENAME, ZBROWSER_HISTORY_FLUSH_DEBOUNCE_MS,
+    ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION,
+    ZBROWSER_CLIPBOARD_AUTOCLEAR_SECS, ZBROWSER_CLOSED_TABS_MAX, ZBROWSER_CONTAINERS_DIR_NAME,
+    ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS, ZBROWSER_DEVTOOLS_ANIM_OPEN_MS,
+    ZBROWSER_DEVTOOLS_MIN_PANE_PX, ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX, ZBROWSER_DEVTOOLS_PAGE_URI,
+    ZBROWSER_ERROR_PAGE_URI, ZBROWSER_HISTORY_FILENAME, ZBROWSER_HISTORY_FLUSH_DEBOUNCE_MS,
     ZBROWSER_HOVER_PRECONNECT_MAX_CACHE, ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER,
     ZBROWSER_INTERNAL_SCHEME, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME,
     ZBROWSER_NAV_PROGRESS_FADE_MS, ZBROWSER_NAV_PROGRESS_INITIAL,
@@ -151,27 +151,29 @@ use zenko_browser_core::{
     ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV,
     ZBROWSER_WEBKIT_SANDBOX_ENV, FULLPAGE_AUTOSCROLL_RESTORE_JS, ZoomMemoryStore,
     analyze_page_assets, analyze_page_palette, analyze_seo_signals, analyze_typography_probe,
-    asset_mime_for_path, build_eyedropper_promise_js, build_fullpage_autoscroll_prep_js,
-    build_hover_inspector_toggle_js, build_picked_color_popover_js,
-    build_reverse_image_search_url, build_typography_probe_js,
+    append_vault_audit_event, asset_mime_for_path, build_eyedropper_promise_js,
+    build_fullpage_autoscroll_prep_js, build_hover_inspector_toggle_js,
+    build_picked_color_popover_js, build_reverse_image_search_url, build_typography_probe_js,
     canonical_origin, classify_download_filename, compute_effective_memory_budget,
-    create_bookmark_category, current_utc_rfc3339, delete_bookmark_category,
-    delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut, detect_idn_spoof,
-    detect_tech_stack, expand_local_asset_path, extract_url_host, find_browser_search_engine,
-    find_container_preset,
-    find_memory_saver_preset, generate_default_strong_password, generate_session_farble_seed,
+    create_bookmark_category, current_utc_rfc3339, delete_agent_env_handle,
+    delete_bookmark_category, delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut,
+    detect_idn_spoof, detect_tech_stack, expand_local_asset_path, extract_url_host,
+    find_browser_search_engine, find_container_preset, find_memory_saver_preset,
+    generate_default_strong_password, generate_live_totp, generate_session_farble_seed,
     import_image_asset_from_data_url, import_image_asset_from_local_path,
     is_credential_origin_match, is_domain_in_list, is_local_or_private_host,
-    load_bookmark_categories, load_bookmarks_store, load_custom_bangs, load_custom_studio,
-    load_home_widgets_data, load_pinned_shortcuts, load_vault_credential_policy, load_zoom_memory,
-    parse_hex_rgb, parse_network_proxy_spec, record_history_visit_with_timestamp,
+    list_agent_env_handles, load_bookmark_categories, load_bookmarks_store, load_custom_bangs,
+    load_custom_studio, load_home_widgets_data, load_pinned_shortcuts,
+    load_vault_credential_policy, load_zoom_memory, match_credential_uri,
+    parse_bitwarden_json_export, parse_hex_rgb, parse_network_proxy_spec,
+    parse_password_csv_export, parse_totp_spec, record_history_visit_with_timestamp,
     remove_vault_credential_policy, rename_bookmark_category, resolve_asset_file_path,
-    resolve_font_spec, sample_system_health,
-    sanitize_asset_filename, sanitize_bulk_folder_name, sanitize_credential_meta_url,
-    sanitize_navigation_url,
-    save_custom_adblock_rules, save_home_widgets_data, save_standalone_browser_settings, save_vault_credential_policy,
+    resolve_font_spec, sample_system_health, sanitize_asset_filename, sanitize_bulk_folder_name,
+    sanitize_credential_meta_url, sanitize_navigation_url, save_custom_adblock_rules,
+    save_home_widgets_data, save_standalone_browser_settings, save_vault_credential_policy,
     save_zoom_memory, step_zoom_level, strip_tracking_params, update_bookmark_item,
-    upsert_bookmark_item, upsert_custom_bang, upsert_pinned_shortcut, write_owner_only_atomic,
+    upsert_agent_env_handle, upsert_bookmark_item, upsert_custom_bang, upsert_pinned_shortcut,
+    vault_totp_key_for_login, write_owner_only_atomic,
 };
 use zeroize::Zeroizing;
 
@@ -657,6 +659,7 @@ struct EngineState {
     next_dl_seq: u64,
     pending_dialog: Option<PendingScriptDialog>,
     pending_vault_login: Option<PendingVaultLogin>,
+    vault: BrowserVault,
     downloads: Vec<TrackedDownload>,
     closed_tabs: Vec<String>,
     webkit_sandbox_active: bool,
@@ -1766,11 +1769,15 @@ fn on_chrome_nav_action(action: &'static str) {
             }
             "vault_gen_password" => {
                 let pw = generate_default_strong_password();
-                if copy_text_to_clipboard(&state.api, pw.as_str()) {
+                if copy_secret_to_clipboard_with_autoclear(
+                    state.api,
+                    pw.as_str(),
+                    ZBROWSER_CLIPBOARD_AUTOCLEAR_SECS,
+                ) {
                     update_download_pill(
                         &state.api,
                         &state.chrome,
-                        Some("✓ Strong 20-char password copied"),
+                        Some("✓ Strong 20-char password copied (auto-clears in 25s)"),
                     );
                 }
                 return;
@@ -6494,12 +6501,18 @@ extern "C" fn on_internal_script_message(
                     {
                         let _ = write_owner_only_atomic(&meta_path, &bytes);
                     }
-                    let vault = BrowserVault::open(
-                        state.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
-                        state.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
+                    let _ = state.vault.remove(&format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{target_id}"));
+                    let _ = state.vault.remove(&vault_totp_key_for_login(target_id));
+                    let _ = remove_vault_credential_policy(&state.vault, target_id);
+                    let _ = append_vault_audit_event(
+                        &state.data_dir,
+                        "human",
+                        "login_delete",
+                        target_id,
+                        "zenko://settings",
+                        "allowed",
+                        "removed saved login",
                     );
-                    let _ = vault.remove(&format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{target_id}"));
-                    let _ = remove_vault_credential_policy(&vault, target_id);
                 }
                 let cfg = StandaloneBrowserSettings::load_or_default(
                     &StandaloneBrowserSettings::default_config_path(),
@@ -6517,11 +6530,7 @@ extern "C" fn on_internal_script_message(
                         .and_then(|raw| serde_json::from_str(&raw).ok())
                         .unwrap_or_default();
                     if let Some(meta) = list.iter().find(|m| m.id == target_id) {
-                        let vault = BrowserVault::open(
-                            state.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
-                            state.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
-                        );
-                        let mut pol = load_vault_credential_policy(&vault, target_id).unwrap_or_else(|| {
+                        let mut pol = load_vault_credential_policy(&state.vault, target_id).unwrap_or_else(|| {
                             let u = match meta.url.is_empty() {
                                 true => format!("https://{}", meta.domain),
                                 false => meta.url.clone(),
@@ -6533,15 +6542,18 @@ extern "C" fn on_internal_script_message(
                                 username: meta.username.clone(),
                                 agent_autofill_allowed: allowed,
                                 require_https: true,
+                                uri_match_mode: UriMatchMode::BaseDomain,
+                                has_totp: false,
+                                env_alias: String::new(),
                                 created_at: meta.updated_at.clone(),
                                 last_used_at: String::new(),
                                 use_count: 0,
                             }
                         });
                         pol.agent_autofill_allowed = allowed;
-                        if save_vault_credential_policy(&vault, target_id, &pol).is_ok() {
+                        if save_vault_credential_policy(&state.vault, target_id, &pol).is_ok() {
                             toast = match allowed {
-                                true => "AI Agent autofill enabled for this login",
+                                true => "Autonomous AI blind autofill enabled for this login",
                                 false => "Login locked to Human-Only",
                             };
                         }
@@ -6552,10 +6564,357 @@ extern "C" fn on_internal_script_message(
                 );
                 state.push_settings_sync(active_view, &cfg.browser, Some(toast));
             }
+            "vault_login_set_uri_mode" => {
+                let target_id = obj.get("id").and_then(Value::as_str).unwrap_or("").trim();
+                let mode_str = obj.get("uri_match_mode").and_then(Value::as_str).unwrap_or("base_domain");
+                let next_mode = UriMatchMode::parse(mode_str);
+                let mut toast = "Could not update URI match mode".to_string();
+                if !target_id.is_empty()
+                    && let Some(mut pol) = load_vault_credential_policy(&state.vault, target_id)
+                {
+                    pol.uri_match_mode = next_mode;
+                    if save_vault_credential_policy(&state.vault, target_id, &pol).is_ok() {
+                        toast = format!("URI match updated to {}", next_mode.as_str());
+                    }
+                }
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_login_set_totp" => {
+                let target_id = obj.get("id").and_then(Value::as_str).unwrap_or("").trim();
+                let seed = obj.get("secret").and_then(Value::as_str).unwrap_or("").trim();
+                let toast = if target_id.is_empty() || seed.is_empty() {
+                    "TOTP secret cannot be empty".to_string()
+                } else if let Err(err) = parse_totp_spec(seed) {
+                    format!("Invalid TOTP secret: {err}")
+                } else if state.vault.set(&vault_totp_key_for_login(target_id), seed).is_ok() {
+                    if let Some(mut pol) = load_vault_credential_policy(&state.vault, target_id) {
+                        pol.has_totp = true;
+                        let _ = save_vault_credential_policy(&state.vault, target_id, &pol);
+                    }
+                    "2FA TOTP secret encrypted in Vault".to_string()
+                } else {
+                    "Failed to save TOTP secret (is Vault locked?)".to_string()
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_login_copy_totp" => {
+                let target_id = obj.get("id").and_then(Value::as_str).unwrap_or("").trim();
+                let toast = match state.vault.get(&vault_totp_key_for_login(target_id)) {
+                    Ok(Some(raw_seed)) => match generate_live_totp(raw_seed.as_str()) {
+                        Ok((code, rem)) => {
+                            if copy_secret_to_clipboard_with_autoclear(
+                                state.api,
+                                code.as_str(),
+                                ZBROWSER_CLIPBOARD_AUTOCLEAR_SECS,
+                            ) {
+                                format!("2FA code copied ({rem}s valid · auto-clears in 25s)")
+                            } else {
+                                "Clipboard unavailable".to_string()
+                            }
+                        }
+                        Err(err) => format!("TOTP error: {err}"),
+                    },
+                    _ => "No 2FA secret enrolled (or Vault locked)".to_string(),
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_enable_keyring" => {
+                let toast = match state.vault.enable_os_keyring_protection() {
+                    Ok(backend) => {
+                        let _ = append_vault_audit_event(
+                            &state.data_dir,
+                            "human",
+                            "enable_keyring",
+                            backend.as_str(),
+                            "zenko://settings",
+                            "allowed",
+                            "migrated master key to OS keyring",
+                        );
+                        format!("Master key moved to {}", backend.as_str())
+                    }
+                    Err(err) => format!("Keyring migration failed: {err}"),
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_set_master_pw" => {
+                let pw = obj.get("password").and_then(Value::as_str).unwrap_or("");
+                let toast = match state.vault.set_master_password(pw, 30, None) {
+                    Ok(()) => {
+                        let _ = append_vault_audit_event(
+                            &state.data_dir,
+                            "human",
+                            "enable_master_pw",
+                            "argon2id",
+                            "zenko://settings",
+                            "allowed",
+                            "enabled Argon2id Master Password",
+                        );
+                        "Argon2id Master Password enabled (vault.key wiped)".to_string()
+                    }
+                    Err(err) => format!("Master Password error: {err}"),
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_unlock" => {
+                let pw = obj.get("password").and_then(Value::as_str).unwrap_or("");
+                let toast = match state.vault.unlock_with_password(pw) {
+                    Ok(()) => "Vault unlocked into mlock-pinned RAM".to_string(),
+                    Err(err) => format!("Unlock failed: {err}"),
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_lock" => {
+                state.vault.lock();
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some("Vault locked & RAM key wiped"));
+            }
+            "vault_disable_master_pw" => {
+                let pw = obj.get("password").and_then(Value::as_str).unwrap_or("");
+                let toast = match state.vault.disable_master_password(pw) {
+                    Ok(backend) => format!("Master Password disabled (key backend: {})", backend.as_str()),
+                    Err(err) => format!("Could not disable Master Password: {err}"),
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_set_autolock" => {
+                let mins = obj.get("minutes").and_then(Value::as_u64).unwrap_or(0) as u32;
+                let toast = match state.vault.set_auto_lock_mins(mins) {
+                    Ok(()) => match mins {
+                        0 => "Vault auto-lock set to Never".to_string(),
+                        m => format!("Vault auto-lock set to {m} min"),
+                    },
+                    Err(err) => format!("Auto-lock error: {err}"),
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_env_upsert" => {
+                let alias = obj.get("alias").and_then(Value::as_str).unwrap_or("");
+                let kind = EnvSecretKind::parse(obj.get("kind").and_then(Value::as_str).unwrap_or("password"));
+                let policy = AgentAccessPolicy::parse(
+                    obj.get("policy").and_then(Value::as_str).unwrap_or("autonomous_blind"),
+                );
+                let uri_mode = UriMatchMode::parse(
+                    obj.get("uri_match_mode").and_then(Value::as_str).unwrap_or("base_domain"),
+                );
+                let secret = obj.get("secret").and_then(Value::as_str).unwrap_or("");
+                let mask_shots = obj.get("mask_in_screenshots").and_then(Value::as_bool).unwrap_or(true);
+                let allowed_origins: Vec<String> = obj
+                    .get("allowed_origins")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let toast = match upsert_agent_env_handle(
+                    &state.vault,
+                    Some(&state.vault),
+                    alias,
+                    secret,
+                    kind,
+                    allowed_origins,
+                    uri_mode,
+                    policy,
+                    true,
+                    mask_shots,
+                    None,
+                    "",
+                ) {
+                    Ok(meta) => {
+                        let _ = append_vault_audit_event(
+                            &state.data_dir,
+                            "human",
+                            "env_upsert",
+                            &meta.alias,
+                            "zenko://settings",
+                            "allowed",
+                            "configured agent env handle",
+                        );
+                        format!("Saved handle {{{{env:{}}}}}", meta.alias)
+                    }
+                    Err(err) => format!("Env handle error: {err}"),
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_env_toggle_policy" => {
+                let alias = obj.get("alias").and_then(Value::as_str).unwrap_or("").trim();
+                let next_pol = AgentAccessPolicy::parse(
+                    obj.get("policy").and_then(Value::as_str).unwrap_or("human_only"),
+                );
+                let mut toast = "Env handle not found".to_string();
+                if let Some(ex) = list_agent_env_handles(&state.vault)
+                    .into_iter()
+                    .find(|m| m.alias.eq_ignore_ascii_case(alias))
+                    && let Ok(Some(sec)) = state.vault.get(&zenko_browser_core::vault_env_key(&ex.alias))
+                {
+                    match upsert_agent_env_handle(
+                        &state.vault,
+                        Some(&state.vault),
+                        &ex.alias,
+                        sec.as_str(),
+                        ex.kind,
+                        ex.allowed_origins,
+                        ex.uri_match_mode,
+                        next_pol,
+                        ex.require_https,
+                        ex.mask_in_screenshots,
+                        ex.linked_login_id,
+                        &ex.notes,
+                    ) {
+                        Ok(_) => {
+                            toast = match next_pol {
+                                AgentAccessPolicy::AutonomousBlind => {
+                                    format!("{{{{env:{}}}}}: Autonomous AI Blind enabled", ex.alias)
+                                }
+                                AgentAccessPolicy::HumanOnly => {
+                                    format!("{{{{env:{}}}}}: locked to Human-Only", ex.alias)
+                                }
+                            };
+                        }
+                        Err(err) => toast = format!("Policy update failed: {err}"),
+                    }
+                }
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_env_delete" => {
+                let alias = obj.get("alias").and_then(Value::as_str).unwrap_or("");
+                let toast = match delete_agent_env_handle(&state.vault, Some(&state.vault), alias) {
+                    Ok(true) => format!("Removed env handle {alias}"),
+                    Ok(false) => "Env handle not found".to_string(),
+                    Err(err) => format!("Remove failed: {err}"),
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
+            "vault_import_payload" => {
+                let fmt = obj.get("format").and_then(Value::as_str).unwrap_or("csv");
+                let content = obj.get("content").and_then(Value::as_str).unwrap_or("");
+                let records = match fmt {
+                    "bitwarden_json" => parse_bitwarden_json_export(content).unwrap_or_default(),
+                    _ => parse_password_csv_export(content).unwrap_or_default(),
+                };
+                let meta_path = state.data_dir.join(ZBROWSER_SAVED_LOGINS_FILENAME);
+                let mut list: Vec<SavedLoginMeta> = std::fs::read_to_string(&meta_path)
+                    .ok()
+                    .and_then(|raw| serde_json::from_str(&raw).ok())
+                    .unwrap_or_default();
+                let now = current_utc_rfc3339();
+                let mut imported = 0usize;
+                for rec in records {
+                    let Some(canon) = canonical_origin(&rec.url) else {
+                        continue;
+                    };
+                    if !canon.is_secure_context || rec.username.is_empty() || rec.password.is_empty() {
+                        continue;
+                    }
+                    let id = format!("lg_{}", zenko_browser_core::new_id());
+                    let key = format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{id}");
+                    if state.vault.set(&key, &rec.password).is_err() {
+                        continue;
+                    }
+                    let mut has_totp = false;
+                    if let Some(ref t) = rec.totp
+                        && !t.trim().is_empty()
+                        && state.vault.set(&vault_totp_key_for_login(&id), t.trim()).is_ok()
+                    {
+                        has_totp = true;
+                    }
+                    let pol = VaultCredentialPolicy {
+                        origin: canon.origin.clone(),
+                        registrable_domain: canon.registrable_domain.clone(),
+                        username: rec.username.clone(),
+                        agent_autofill_allowed: false,
+                        require_https: true,
+                        uri_match_mode: rec.uri_match_mode,
+                        has_totp,
+                        env_alias: String::new(),
+                        created_at: now.clone(),
+                        last_used_at: String::new(),
+                        use_count: 0,
+                    };
+                    let _ = save_vault_credential_policy(&state.vault, &id, &pol);
+                    list.insert(
+                        0,
+                        SavedLoginMeta {
+                            id,
+                            domain: canon.host.clone(),
+                            url: canon.origin,
+                            username: rec.username,
+                            label: rec.label,
+                            remember_session: true,
+                            updated_at: now.clone(),
+                        },
+                    );
+                    imported += 1;
+                }
+                if imported > 0
+                    && let Ok(bytes) = serde_json::to_vec_pretty(&list)
+                {
+                    let _ = write_owner_only_atomic(&meta_path, &bytes);
+                    let _ = append_vault_audit_event(
+                        &state.data_dir,
+                        "human",
+                        "vault_import",
+                        fmt,
+                        "zenko://settings",
+                        "allowed",
+                        &format!("imported {imported} logins (Human-Only)"),
+                    );
+                }
+                let toast = match imported {
+                    0 => "No valid HTTPS logins found in import file".to_string(),
+                    n => format!("Imported {n} encrypted logins (Human-Only by default)"),
+                };
+                let cfg = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &cfg.browser, Some(&toast));
+            }
             "vault_gen_password" => {
                 let pw = generate_default_strong_password();
-                let toast = match copy_text_to_clipboard(&state.api, pw.as_str()) {
-                    true => "Strong 20-char password copied to clipboard",
+                let toast = match copy_secret_to_clipboard_with_autoclear(
+                    state.api,
+                    pw.as_str(),
+                    ZBROWSER_CLIPBOARD_AUTOCLEAR_SECS,
+                ) {
+                    true => "Strong 20-char password copied (auto-clears in 25s)",
                     false => "Clipboard unavailable",
                 };
                 let cfg = StandaloneBrowserSettings::load_or_default(
@@ -7356,13 +7715,14 @@ impl EngineState {
                 loaded.browser.home = self.home_config.clone();
                 loaded.browser.proxy_url = self.proxy_url.clone();
                 (
-                    render_settings_page_html_with_shield(
+                    render_settings_page_html_with_vault(
                         &self.data_dir,
                         &self.profile_dir,
                         &loaded.browser,
                         &self.theme,
                         &self.shield_stats,
                         self.shield_blocked_count,
+                        Some(&self.vault),
                     ),
                     ZBROWSER_SETTINGS_PAGE_URI,
                 )
@@ -7537,13 +7897,14 @@ impl EngineState {
     }
 
     fn push_settings_sync(&self, view: *mut c_void, cfg: &zenko_browser_core::BrowserConfig, toast: Option<&str>) {
-        let payload = build_settings_state_payload_with_shield(
+        let payload = build_settings_state_payload_with_vault(
             &self.data_dir,
             &self.profile_dir,
             cfg,
             &self.theme,
             Some(&self.shield_stats),
             self.shield_blocked_count,
+            Some(&self.vault),
             toast,
         );
         let expr = format!(
@@ -8321,10 +8682,6 @@ impl EngineState {
             return;
         }
         ensure_owner_only_dir(&self.data_dir);
-        let vault = BrowserVault::open(
-            self.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
-            self.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
-        );
         let meta_path = self.data_dir.join(ZBROWSER_SAVED_LOGINS_FILENAME);
         let mut list: Vec<SavedLoginMeta> = std::fs::read_to_string(&meta_path)
             .ok()
@@ -8345,14 +8702,17 @@ impl EngineState {
             .find(|m| m.domain.eq_ignore_ascii_case(&cand.domain) && m.username.eq_ignore_ascii_case(&cand.username))
         {
             let key = format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{}", ex.id);
-            if vault.set(&key, cand.password.as_str()).is_ok() {
-                let prev = load_vault_credential_policy(&vault, &ex.id);
+            if self.vault.set(&key, cand.password.as_str()).is_ok() {
+                let prev = load_vault_credential_policy(&self.vault, &ex.id);
                 let pol = VaultCredentialPolicy {
                     origin: bound_origin,
                     registrable_domain: reg_domain,
                     username: cand.username.clone(),
                     agent_autofill_allowed: prev.as_ref().map(|p| p.agent_autofill_allowed).unwrap_or(false),
                     require_https: true,
+                    uri_match_mode: prev.as_ref().map(|p| p.uri_match_mode).unwrap_or(UriMatchMode::BaseDomain),
+                    has_totp: prev.as_ref().map(|p| p.has_totp).unwrap_or(false),
+                    env_alias: prev.as_ref().map(|p| p.env_alias.clone()).unwrap_or_default(),
                     created_at: prev
                         .as_ref()
                         .map(|p| p.created_at.clone())
@@ -8361,7 +8721,16 @@ impl EngineState {
                     last_used_at: prev.as_ref().map(|p| p.last_used_at.clone()).unwrap_or_default(),
                     use_count: prev.map(|p| p.use_count).unwrap_or(0),
                 };
-                let _ = save_vault_credential_policy(&vault, &ex.id, &pol);
+                let _ = save_vault_credential_policy(&self.vault, &ex.id, &pol);
+                let _ = append_vault_audit_event(
+                    &self.data_dir,
+                    "human",
+                    "login_update",
+                    &ex.id,
+                    &cand.url,
+                    "allowed",
+                    "updated encrypted login",
+                );
                 ex.url = cand.url.clone();
                 ex.remember_session = true;
                 ex.updated_at = now;
@@ -8372,7 +8741,7 @@ impl EngineState {
         } else {
             let id = format!("lg_{}", zenko_browser_core::new_id());
             let key = format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{id}");
-            if vault.set(&key, cand.password.as_str()).is_ok() {
+            if self.vault.set(&key, cand.password.as_str()).is_ok() {
                 // Human-captured GUI logins default to `agent_autofill_allowed: false` (Human-Only)
                 // until explicitly opted-in under zenko://settings -> Vault!
                 let pol = VaultCredentialPolicy {
@@ -8381,11 +8750,23 @@ impl EngineState {
                     username: cand.username.clone(),
                     agent_autofill_allowed: false,
                     require_https: true,
+                    uri_match_mode: UriMatchMode::BaseDomain,
+                    has_totp: false,
+                    env_alias: String::new(),
                     created_at: now.clone(),
                     last_used_at: String::new(),
                     use_count: 0,
                 };
-                let _ = save_vault_credential_policy(&vault, &id, &pol);
+                let _ = save_vault_credential_policy(&self.vault, &id, &pol);
+                let _ = append_vault_audit_event(
+                    &self.data_dir,
+                    "human",
+                    "login_save",
+                    &id,
+                    &cand.url,
+                    "allowed",
+                    "saved encrypted login (Human-Only)",
+                );
                 list.insert(
                     0,
                     SavedLoginMeta {
@@ -8443,10 +8824,6 @@ impl EngineState {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        let vault = BrowserVault::open(
-            self.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
-            self.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
-        );
         let found = list.into_iter().find(|m| {
             let bound = match m.url.is_empty() {
                 true => m.domain.as_str(),
@@ -8462,36 +8839,71 @@ impl EngineState {
             );
             return;
         };
-        if let Some(mut pol) = load_vault_credential_policy(&vault, &meta.id) {
-            if !is_credential_origin_match(&live_url, &pol.origin, pol.require_https).is_allowed() {
+        if let Some(mut pol) = load_vault_credential_policy(&self.vault, &meta.id) {
+            if !match_credential_uri(&live_url, &pol.origin, pol.uri_match_mode, pol.require_https)
+                .is_allowed()
+            {
+                let _ = append_vault_audit_event(
+                    &self.data_dir,
+                    "human",
+                    "login_autofill",
+                    &meta.id,
+                    &live_url,
+                    "denied",
+                    "AEAD URI match denied",
+                );
                 update_download_pill(
                     &self.api,
                     &self.chrome,
-                    Some("⊘ Blocked Vault Fill: AEAD origin mismatch"),
+                    Some("⊘ Blocked Vault Fill: AEAD URI match mismatch"),
                 );
                 return;
             }
             pol.use_count = pol.use_count.saturating_add(1);
             pol.last_used_at = current_utc_rfc3339();
-            let _ = save_vault_credential_policy(&vault, &meta.id, &pol);
+            let _ = save_vault_credential_policy(&self.vault, &meta.id, &pol);
         }
         let key = format!("{ZBROWSER_VAULT_LOGIN_KEY_PREFIX}{}", meta.id);
-        let Ok(Some(secret_pw)) = vault.get(&key) else {
-            update_download_pill(&self.api, &self.chrome, Some("Vault secret entry missing"));
+        let Ok(Some(secret_pw)) = self.vault.get(&key) else {
+            update_download_pill(
+                &self.api,
+                &self.chrome,
+                Some("Vault locked or secret missing — unlock in Settings -> Vault"),
+            );
             return;
         };
-        let payload = Zeroizing::new(
-            serde_json::to_string(&json!({
-                "username": meta.username,
-                "password": secret_pw.as_str(),
-                "submit": false,
-            }))
-            .unwrap_or_default(),
-        );
+        let live_totp = self
+            .vault
+            .get(&vault_totp_key_for_login(&meta.id))
+            .ok()
+            .flatten()
+            .and_then(|seed| generate_live_totp(seed.as_str()).ok())
+            .map(|(code, _)| code);
+        let mut fill_obj = json!({
+            "username": meta.username,
+            "password": secret_pw.as_str(),
+            "submit": false,
+        });
+        if let Some(ref code) = live_totp
+            && let Some(map) = fill_obj.as_object_mut()
+        {
+            map.insert("totp".into(), json!(code.as_str()));
+        }
+        let payload = Zeroizing::new(serde_json::to_string(&fill_obj).unwrap_or_default());
+        drop(live_totp);
         drop(secret_pw);
         if payload.is_empty() {
             return;
         }
+        let _ = append_vault_audit_event(
+            &self.data_dir,
+            "human",
+            "login_autofill",
+            &meta.id,
+            &live_url,
+            "allowed",
+            "native Ctrl+Shift+L autofill",
+        );
         let expr = Zeroizing::new(format!(
             "((zb) => zb && zb.autofillCredentials && zb.autofillCredentials({}))(window.__zbrowser || window.__zbrowser_core)",
             payload.as_str()
@@ -10311,11 +10723,7 @@ impl EngineState {
     }
 
     fn build_security_status_json(&self) -> Value {
-        let vault = BrowserVault::open(
-            self.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
-            self.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
-        );
-        let health_vault = vault.health_check();
+        let health_vault = self.vault.health_check();
         let meta_path = self.data_dir.join(ZBROWSER_SAVED_LOGINS_FILENAME);
         let metas: Vec<SavedLoginMeta> = std::fs::read_to_string(&meta_path)
             .ok()
@@ -10324,7 +10732,7 @@ impl EngineState {
         let agent_allowed_count = metas
             .iter()
             .filter(|m| {
-                load_vault_credential_policy(&vault, &m.id)
+                load_vault_credential_policy(&self.vault, &m.id)
                     .map(|p| p.agent_autofill_allowed)
                     .unwrap_or(false)
             })
@@ -15354,6 +15762,10 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         next_dl_seq: 0,
         pending_dialog: None,
         pending_vault_login: None,
+        vault: BrowserVault::open(
+            cfg.data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
+            cfg.data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
+        ),
         downloads: Vec::new(),
         closed_tabs: Vec::new(),
         webkit_sandbox_active,

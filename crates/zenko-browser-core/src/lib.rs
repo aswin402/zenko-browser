@@ -3,13 +3,16 @@
 //! shared by standalone `zenko-browser`, `zenko-webkit`, `zenko-browser` (engine), and Zenko.
 
 pub mod adblock;
+pub mod agent_env;
 pub mod bookmarks;
 pub mod config;
 pub mod constants;
+pub mod crypto;
 pub mod custom_studio;
 pub mod error;
 pub mod history;
 pub mod home_widgets;
+pub mod keyring_store;
 pub mod privacy;
 pub mod redact;
 pub mod registry;
@@ -21,9 +24,11 @@ pub mod web_studio;
 pub mod workspaces;
 
 pub use adblock::*;
+pub use agent_env::*;
 pub use bookmarks::*;
 pub use config::*;
 pub use constants::*;
+pub use crypto::*;
 pub use custom_studio::*;
 pub use error::{BrowserError, Result};
 pub use history::{
@@ -31,13 +36,17 @@ pub use history::{
     sanitize_history_url,
 };
 pub use home_widgets::*;
+pub use keyring_store::*;
 pub use privacy::*;
 pub use redact::{sanitize_untrusted_markup, scrub_json, scrub_secrets};
 pub use registry::*;
 pub use security::*;
 pub use system_health::*;
 pub use types::*;
-pub use vault::{BrowserSecretStore, BrowserVault, VaultHealthStatus, write_owner_only_atomic};
+pub use vault::{
+    BrowserSecretStore, BrowserVault, KeyProtectionMode, VaultHealthStatus, VaultShieldConfig,
+    write_owner_only_atomic,
+};
 pub use web_studio::*;
 pub use workspaces::*;
 

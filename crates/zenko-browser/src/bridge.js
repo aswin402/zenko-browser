@@ -1,5 +1,5 @@
 (() => {
-  if (window.__zbrowser && window.__zbrowser.__v === 20) return;
+  if (window.__zbrowser && window.__zbrowser.__v === 21) return;
 
   // ─── Standard Browser Fidelity: Preserve Native Function Signatures on Own Wrappers ───
   const nativeFnMap = new WeakMap();
@@ -457,16 +457,399 @@
     return t.length > maxLen ? t.slice(0, maxLen - 1) + '…' : t;
   }
 
+  // ─── Sealed Credential DOM Curtain, Anti-Reveal & Anti-Eval Guard ───
+  const sealedInputs = new WeakMap();
+  const sealedInputSet = new Set();
+  const PASSWORD_REVEAL_HINTS = [
+    'show password',
+    'reveal password',
+    'unmask password',
+    'display password',
+    'toggle password',
+    'show passphrase',
+    'view password',
+  ];
+  const GOOGLE_AND_REMEMBER_SELECTORS = [
+    '[data-identifier]',
+    '[data-email]',
+    '[data-profileidentifier]',
+    '[data-authuser]',
+    'input[type="password"]',
+    'input[autocomplete^="cc-"]',
+    'input[autocomplete="one-time-code"]',
+    'input[type="email"]',
+    'input[autocomplete="username"]',
+    'input[autocomplete="email"]',
+  ];
+  let sealedTypeObserver = null;
+
+  function pruneSealedInputs() {
+    for (const el of sealedInputSet) {
+      if (!el || !el.isConnected) sealedInputSet.delete(el);
+    }
+  }
+
+  function ensureSealedTypeObserver() {
+    if (sealedTypeObserver || typeof MutationObserver === 'undefined') return;
+    sealedTypeObserver = new MutationObserver((mutations) => {
+      for (let i = 0; i < mutations.length; i += 1) {
+        const target = mutations[i].target;
+        const meta = target && sealedInputs.get(target);
+        if (meta && meta.lockTypePassword && target.tagName === 'INPUT') {
+          const curType = String(target.getAttribute('type') || target.type || '').toLowerCase();
+          if (curType !== 'password') {
+            try { target.setAttribute('type', 'password'); } catch (_) {}
+            try { target.type = 'password'; } catch (_) {}
+          }
+        }
+      }
+    });
+  }
+
+  function sealInputElement(el, opts = {}) {
+    if (!el || !el.tagName) return;
+    const tag = el.tagName.toUpperCase();
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA') return;
+    const curType = String(el.getAttribute('type') || el.type || '').toLowerCase();
+    const kind = String(opts.kind || (curType === 'password' ? 'password' : 'secret')).toLowerCase();
+    const lockTypePassword = Boolean(opts.lockTypePassword || curType === 'password' || kind === 'password');
+    sealedInputs.set(el, {
+      kind,
+      maskInScreenshot: opts.maskInScreenshot !== false,
+      lockTypePassword,
+    });
+    sealedInputSet.add(el);
+    if (lockTypePassword) {
+      if (curType !== 'password') {
+        try { el.setAttribute('type', 'password'); } catch (_) {}
+        try { el.type = 'password'; } catch (_) {}
+      }
+      ensureSealedTypeObserver();
+      if (sealedTypeObserver) {
+        try { sealedTypeObserver.observe(el, { attributes: true, attributeFilter: ['type'] }); } catch (_) {}
+      }
+    }
+  }
+
+  function isPasswordRevealControl(el) {
+    if (!el || sealedInputSet.size === 0) return false;
+    pruneSealedInputs();
+    if (sealedInputSet.size === 0) return false;
+    const text = (
+      String(el.getAttribute && el.getAttribute('aria-label') || '') + ' ' +
+      String(el.getAttribute && el.getAttribute('title') || '') + ' ' +
+      String(el.id || '') + ' ' +
+      String(el.getAttribute && el.getAttribute('name') || '') + ' ' +
+      String(el.textContent || '').slice(0, 64)
+    ).toLowerCase();
+    const looksReveal = PASSWORD_REVEAL_HINTS.some((hint) => text.includes(hint));
+    if (!looksReveal) return false;
+    const scope = (el.closest && (el.closest('form') || el.parentElement && el.parentElement.parentElement)) || document;
+    for (const sealed of sealedInputSet) {
+      const meta = sealedInputs.get(sealed);
+      if (meta && meta.lockTypePassword && scope.contains(sealed)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function isSensitiveInput(el) {
     if (!el || !el.tagName) return false;
+    if (sealedInputs.has(el)) return true;
     const tag = el.tagName.toUpperCase();
     if (tag !== 'INPUT' && tag !== 'TEXTAREA') return false;
     const t = (el.getAttribute('type') || '').toLowerCase();
     if (t === 'password') return true;
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     const nm = ((el.getAttribute('name') || '') + ' ' + (el.getAttribute('id') || '')).toLowerCase();
-    return ac.startsWith('cc-') || ac.includes('password') || nm.includes('passwd')
-      || nm.includes('cvv') || nm.includes('cardnumber') || nm.includes('secret');
+    return ac.startsWith('cc-') || ac.includes('password') || ac === 'one-time-code'
+      || nm.includes('passwd') || nm.includes('cvv') || nm.includes('cardnumber')
+      || nm.includes('secret') || nm.includes('totp') || nm.includes('passcode');
+  }
+
+  function isFormElementAutofilled(el) {
+    try {
+      return Boolean(el && typeof el.matches === 'function' && (el.matches(':-webkit-autofill') || el.matches(':autofill')));
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function maskLabelForElement(el) {
+    const meta = sealedInputs.get(el);
+    if (meta && meta.kind) {
+      return '[MASKED:' + String(meta.kind).toUpperCase() + ']';
+    }
+    const t = String(el.getAttribute && el.getAttribute('type') || '').toLowerCase();
+    const ac = String(el.getAttribute && el.getAttribute('autocomplete') || '').toLowerCase();
+    if (t === 'password' || ac.includes('password')) return '[MASKED:PASSWORD]';
+    if (ac === 'one-time-code') return '[MASKED:OTP]';
+    if (ac.startsWith('cc-')) return '[MASKED:CARD]';
+    if (t === 'email' || ac.includes('email') || ac.includes('username')) return '[MASKED:ACCOUNT]';
+    if (el.hasAttribute && (el.hasAttribute('data-identifier') || el.hasAttribute('data-email') || el.hasAttribute('data-profileidentifier'))) {
+      return '[MASKED:ACCOUNT]';
+    }
+    return '[MASKED]';
+  }
+
+  function maskSensitiveForCapture(opts = {}) {
+    try {
+      unmaskSensitiveAfterCapture();
+      pruneSealedInputs();
+      const doc = document;
+      const root = doc.body || doc.documentElement;
+      if (!root) return { ok: true, masked_count: 0 };
+      const fullPage = Boolean(opts.fullPage);
+      const curtain = doc.createElement('div');
+      curtain.id = '__zbrowser_secret_curtain';
+      curtain.setAttribute('aria-hidden', 'true');
+      curtain.style.cssText = fullPage
+        ? 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2147483647;overflow:visible;'
+        : 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;overflow:hidden;';
+
+      const bgColor = (overlayState && overlayState.bg) ? overlayState.bg : '#141417';
+      const accentColor = (overlayState && overlayState.accent) ? overlayState.accent : '#ea5829';
+      const covered = [];
+      let count = 0;
+
+      const addMaskRect = (rect, label) => {
+        if (!rect || rect.width < 8 || rect.height < 8) return;
+        const left = fullPage ? (rect.left + window.scrollX) : rect.left;
+        const top = fullPage ? (rect.top + window.scrollY) : rect.top;
+        if (!fullPage && (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth)) {
+          return;
+        }
+        // Skip duplicate or strictly contained inner rects already covered by an outer mask bar
+        for (let i = 0; i < covered.length; i += 1) {
+          const c = covered[i];
+          const same = Math.abs(c.left - left) < 4 && Math.abs(c.top - top) < 4 && Math.abs(c.width - rect.width) < 8 && Math.abs(c.height - rect.height) < 8;
+          const contained = left >= (c.left - 2) && top >= (c.top - 2)
+            && (left + rect.width) <= (c.left + c.width + 2)
+            && (top + rect.height) <= (c.top + c.height + 2);
+          if (same || contained) {
+            return;
+          }
+        }
+        covered.push({ left, top, width: rect.width, height: rect.height });
+        const box = doc.createElement('div');
+        box.style.cssText = [
+          'position:absolute',
+          'left:' + Math.round(left) + 'px',
+          'top:' + Math.round(top) + 'px',
+          'width:' + Math.max(24, Math.round(rect.width)) + 'px',
+          'height:' + Math.max(18, Math.round(rect.height)) + 'px',
+          'background:' + bgColor,
+          'border:1px solid ' + accentColor,
+          'border-radius:6px',
+          'box-sizing:border-box',
+          'display:flex',
+          'align-items:center',
+          'padding:0 8px',
+          'overflow:hidden',
+          'white-space:nowrap',
+          'font-family:ui-monospace,SFMono-Regular,Menlo,monospace',
+          'font-size:11px',
+          'font-weight:600',
+          'letter-spacing:0.04em',
+          'color:#f4f4f6',
+          'opacity:1',
+        ].join(';');
+        box.textContent = label || '[MASKED]';
+        curtain.appendChild(box);
+        count += 1;
+      };
+
+      // 1. All sealed inputs filled via Vault or {{env:...}} handles
+      for (const el of sealedInputSet) {
+        const meta = sealedInputs.get(el);
+        if (meta && !meta.maskInScreenshot) continue;
+        if (!isVisible(el, false)) continue;
+        addMaskRect(el.getBoundingClientRect(), maskLabelForElement(el));
+      }
+
+      // 2. Password, OTP, credit-card, populated email/username, browser-autofilled & Google/OAuth Remember-Me chips
+      const candidates = doc.querySelectorAll(GOOGLE_AND_REMEMBER_SELECTORS.join(','));
+      for (let i = 0; i < candidates.length; i += 1) {
+        const el = candidates[i];
+        if (!el || !el.isConnected || !isVisible(el, false)) continue;
+        const tag = el.tagName.toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA') {
+          const t = String(el.getAttribute('type') || '').toLowerCase();
+          const hasVal = String(el.value || '').trim().length > 0;
+          const isAlwaysMasked = t === 'password' || isSensitiveInput(el) || isFormElementAutofilled(el);
+          if (!isAlwaysMasked && !hasVal) continue;
+          addMaskRect(el.getBoundingClientRect(), maskLabelForElement(el));
+        } else {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 460 && r.height <= 96) {
+            addMaskRect(r, maskLabelForElement(el));
+          }
+        }
+      }
+
+      // 3. Any browser-autofilled text inputs missed by selectors
+      const allInputs = doc.querySelectorAll('input, textarea');
+      for (let i = 0; i < allInputs.length; i += 1) {
+        const el = allInputs[i];
+        if (el && el.isConnected && isVisible(el, false) && isFormElementAutofilled(el)) {
+          addMaskRect(el.getBoundingClientRect(), '[MASKED:AUTOFILL]');
+        }
+      }
+
+      // 4. Visible text nodes containing known Vault/Env identities (e.g. Google "Choose an account" / Remember-Me banners)
+      const identities = Array.isArray(opts.knownIdentities)
+        ? opts.knownIdentities
+            .map((s) => String(s || '').trim().toLowerCase())
+            .filter((s) => s.length >= 5)
+        : [];
+      if (identities.length > 0 && typeof doc.createTreeWalker === 'function') {
+        const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        let scanned = 0;
+        let node = walker.nextNode();
+        while (node && scanned < 2500) {
+          scanned += 1;
+          const raw = node.nodeValue;
+          if (raw && raw.length >= 5 && raw.length <= 240) {
+            const lc = raw.toLowerCase();
+            if (identities.some((id) => lc.includes(id))) {
+              const parent = node.parentElement;
+              if (parent && parent.id !== '__zbrowser_secret_curtain' && isVisible(parent, false)) {
+                try {
+                  const range = doc.createRange();
+                  range.selectNodeContents(node);
+                  const r = range.getBoundingClientRect();
+                  if (r.width >= 10 && r.height >= 8 && r.height <= 90) {
+                    addMaskRect(r, '[MASKED:ACCOUNT]');
+                  }
+                } catch (_) {}
+              }
+            }
+          }
+          node = walker.nextNode();
+        }
+      }
+
+      if (count > 0) {
+        root.appendChild(curtain);
+      }
+      return { ok: true, masked_count: count };
+    } catch (_) {
+      return { ok: false, masked_count: 0 };
+    }
+  }
+
+  function unmaskSensitiveAfterCapture() {
+    try {
+      const el = document.getElementById('__zbrowser_secret_curtain');
+      if (el) el.remove();
+      return { ok: true };
+    } catch (_) {
+      return { ok: false };
+    }
+  }
+
+  // Runs agent `eval_js` code under a temporary read-back barrier so sealed/sensitive DOM
+  // inputs return `[MASKED]` on `.value`, `.defaultValue`, `.getAttribute('value')`, and
+  // `new FormData(form)` during agent evaluation while website form submission stays 100% native.
+  async function evalGuarded(fn) {
+    if (typeof fn !== 'function') return null;
+    pruneSealedInputs();
+    const inputProto = typeof HTMLInputElement !== 'undefined' ? HTMLInputElement.prototype : null;
+    const textAreaProto = typeof HTMLTextAreaElement !== 'undefined' ? HTMLTextAreaElement.prototype : null;
+    const elemProto = typeof Element !== 'undefined' ? Element.prototype : null;
+    const origInputVal = inputProto ? Object.getOwnPropertyDescriptor(inputProto, 'value') : null;
+    const origInputDef = inputProto ? Object.getOwnPropertyDescriptor(inputProto, 'defaultValue') : null;
+    const origTaVal = textAreaProto ? Object.getOwnPropertyDescriptor(textAreaProto, 'value') : null;
+    const origGetAttr = elemProto ? elemProto.getAttribute : null;
+    const origFormData = typeof window !== 'undefined' ? window.FormData : null;
+
+    const shouldMaskEl = (el) => Boolean(el && (isSensitiveInput(el) || isFormElementAutofilled(el)));
+    try {
+      if (inputProto && origInputVal && origInputVal.configurable) {
+        Object.defineProperty(inputProto, 'value', {
+          configurable: true,
+          enumerable: origInputVal.enumerable,
+          get() {
+            if (shouldMaskEl(this)) return '[MASKED]';
+            return origInputVal.get ? origInputVal.get.call(this) : '';
+          },
+          set(v) {
+            if (origInputVal.set) origInputVal.set.call(this, v);
+          },
+        });
+      }
+      if (inputProto && origInputDef && origInputDef.configurable) {
+        Object.defineProperty(inputProto, 'defaultValue', {
+          configurable: true,
+          enumerable: origInputDef.enumerable,
+          get() {
+            if (shouldMaskEl(this)) return '[MASKED]';
+            return origInputDef.get ? origInputDef.get.call(this) : '';
+          },
+          set(v) {
+            if (origInputDef.set) origInputDef.set.call(this, v);
+          },
+        });
+      }
+      if (textAreaProto && origTaVal && origTaVal.configurable) {
+        Object.defineProperty(textAreaProto, 'value', {
+          configurable: true,
+          enumerable: origTaVal.enumerable,
+          get() {
+            if (shouldMaskEl(this)) return '[MASKED]';
+            return origTaVal.get ? origTaVal.get.call(this) : '';
+          },
+          set(v) {
+            if (origTaVal.set) origTaVal.set.call(this, v);
+          },
+        });
+      }
+      if (elemProto && typeof origGetAttr === 'function') {
+        elemProto.getAttribute = function getAttribute(name) {
+          if (String(name || '').toLowerCase() === 'value' && shouldMaskEl(this)) {
+            return '[MASKED]';
+          }
+          return origGetAttr.call(this, name);
+        };
+      }
+      if (typeof origFormData === 'function') {
+        window.FormData = function GuardedFormData(form, submitter) {
+          const fd = arguments.length >= 2 ? new origFormData(form, submitter) : (arguments.length === 1 ? new origFormData(form) : new origFormData());
+          try {
+            if (form && form.querySelectorAll) {
+              const fields = form.querySelectorAll('input, textarea');
+              for (let i = 0; i < fields.length; i += 1) {
+                const f = fields[i];
+                const nm = f && f.name;
+                if (nm && shouldMaskEl(f) && fd.has(nm)) {
+                  fd.set(nm, '[MASKED]');
+                }
+              }
+            }
+          } catch (_) {}
+          return fd;
+        };
+        window.FormData.prototype = origFormData.prototype;
+      }
+      return await fn();
+    } finally {
+      if (inputProto && origInputVal && origInputVal.configurable) {
+        try { Object.defineProperty(inputProto, 'value', origInputVal); } catch (_) {}
+      }
+      if (inputProto && origInputDef && origInputDef.configurable) {
+        try { Object.defineProperty(inputProto, 'defaultValue', origInputDef); } catch (_) {}
+      }
+      if (textAreaProto && origTaVal && origTaVal.configurable) {
+        try { Object.defineProperty(textAreaProto, 'value', origTaVal); } catch (_) {}
+      }
+      if (elemProto && typeof origGetAttr === 'function') {
+        try { elemProto.getAttribute = origGetAttr; } catch (_) {}
+      }
+      if (typeof origFormData === 'function') {
+        try { window.FormData = origFormData; } catch (_) {}
+      }
+    }
   }
 
   // Install lightweight fetch/XHR & console ring buffers once per document.
@@ -2503,6 +2886,13 @@
     const el = resolveElement(opts);
     const healedRef = lastResolveHealed;
     if (!el) return { ok: false, error: 'Element not found for click target' };
+    if (isPasswordRevealControl(el)) {
+      return {
+        ok: false,
+        blocked: true,
+        error: 'Blocked clicking password-reveal button while sealed credentials are active',
+      };
+    }
     const beforeUrl = location.href;
     const label = elementLabel(el);
     ensureInViewport(el);
@@ -2751,6 +3141,13 @@
       const nextVal = el.isContentEditable
         ? String(opts.text || '')
         : (opts.clear === false ? (String(el.value || '') + String(opts.text || '')) : String(opts.text || ''));
+      if (opts.sealed) {
+        sealInputElement(el, {
+          kind: opts.sealed_kind || 'secret',
+          maskInScreenshot: opts.mask_in_screenshot !== false,
+          lockTypePassword: opts.sealed_kind === 'password',
+        });
+      }
       setNativeValue(el, nextVal, { clear: opts.clear !== false });
       if (opts.submit) {
         el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
@@ -2830,6 +3227,13 @@
           || (norm.length > 0 && elVal.length > 0 && norm === elVal);
         if (el.checked !== want) el.click();
       } else {
+        if (f.sealed) {
+          sealInputElement(el, {
+            kind: f.sealed_kind || 'secret',
+            maskInScreenshot: f.mask_in_screenshot !== false,
+            lockTypePassword: f.sealed_kind === 'password',
+          });
+        }
         setNativeValue(el, String(f.value ?? ''));
       }
       if (el.form) lastForm = el.form;
@@ -4797,6 +5201,7 @@
       .filter((el) => el && el.isConnected && !el.disabled && isVisible(el, false));
     let passInput = null;
     let userInput = null;
+    let totpInput = null;
     for (let i = 0; i < inputs.length; i += 1) {
       const el = inputs[i];
       const t = (el.getAttribute('type') || 'text').toLowerCase();
@@ -4804,6 +5209,17 @@
       const hint = ((el.getAttribute('name') || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
       if (!passInput && (t === 'password' || ac.includes('password'))) {
         passInput = el;
+      } else if (
+        !totpInput
+        && (ac === 'one-time-code'
+          || hint.includes('totp')
+          || hint.includes('2fa')
+          || hint.includes('authenticator')
+          || hint.includes('verification code')
+          || hint.includes('security code')
+          || hint.includes('otp'))
+      ) {
+        totpInput = el;
       } else if (
         !userInput
         && (t === 'email'
@@ -4822,19 +5238,21 @@
       const pIdx = inputs.indexOf(passInput);
       if (pIdx > 0) userInput = inputs[pIdx - 1];
     }
-    return { userInput, passInput };
+    return { userInput, passInput, totpInput };
   }
 
   function detectLoginForms() {
     const doc = currentDoc();
-    const { userInput, passInput } = findLoginInputs(doc);
+    const { userInput, passInput, totpInput } = findLoginInputs(doc);
     return {
       ok: true,
       url: location.href,
       has_username: Boolean(userInput),
       has_password: Boolean(passInput),
+      has_totp: Boolean(totpInput),
       username_ref: userInput ? '@' + getStableRef(userInput) : null,
       password_ref: passInput ? '@' + getStableRef(passInput) : null,
+      totp_ref: totpInput ? '@' + getStableRef(totpInput) : null,
     };
   }
 
@@ -4863,28 +5281,38 @@
       };
     }
     const doc = currentDoc();
-    const { userInput, passInput } = findLoginInputs(doc);
-    if (!userInput && !passInput) {
-      return { ok: false, error: 'No visible username/email or password input found on current page' };
+    const { userInput, passInput, totpInput } = findLoginInputs(doc);
+    if (!userInput && !passInput && !totpInput) {
+      return { ok: false, error: 'No visible username/email, password, or TOTP input found on current page' };
     }
     const username = String(opts.username || '');
     const password = String(opts.password || '');
+    const totp = String(opts.totp || '');
     const filled = [];
     const { observation } = await withChangeObservation(doc, async () => {
       if (userInput && username) {
         ensureInViewport(userInput);
+        sealInputElement(userInput, { kind: 'username', maskInScreenshot: true, lockTypePassword: false });
         try { userInput.focus({ preventScroll: true }); } catch (_) {}
         setNativeValue(userInput, username, { clear: true });
         filled.push('username');
       }
       if (passInput && password && (passInput.type || '').toLowerCase() === 'password') {
         ensureInViewport(passInput);
+        sealInputElement(passInput, { kind: 'password', maskInScreenshot: true, lockTypePassword: true });
         try { passInput.focus({ preventScroll: true }); } catch (_) {}
         setNativeValue(passInput, password, { clear: true });
         filled.push('password');
       }
+      if (totpInput && totp) {
+        ensureInViewport(totpInput);
+        sealInputElement(totpInput, { kind: 'totp', maskInScreenshot: true, lockTypePassword: false });
+        try { totpInput.focus({ preventScroll: true }); } catch (_) {}
+        setNativeValue(totpInput, totp, { clear: true });
+        filled.push('totp');
+      }
       if (opts.submit && filled.length > 0) {
-        const anchor = passInput || userInput;
+        const anchor = totpInput || passInput || userInput;
         const form = anchor && (anchor.form || (anchor.closest && anchor.closest('form')));
         if (form) {
           const btn = form.querySelector('button[type="submit"], input[type="submit"], #identifierNext button, #passwordNext button');
@@ -4902,10 +5330,11 @@
       }
       return { _valueChanged: filled.length > 0 };
     }, { settleMs: opts.submit ? 420 : 180 });
-    // NEVER return the password string in any field.
+    // NEVER return raw credentials or TOTP codes in any field.
     return {
       ok: filled.length > 0,
       filled,
+      sealed_count: filled.length,
       submitted: Boolean(opts.submit && filled.length > 0),
       url: location.href,
       no_change_detected: observation.no_change_detected,
@@ -5113,8 +5542,12 @@
   }
 
   window.__zbrowser = {
-    __v: 20,
+    __v: 21,
     setTabMuted,
+    maskSensitiveForCapture,
+    unmaskSensitiveAfterCapture,
+    evalGuarded,
+    sealedCount: () => { pruneSealedInputs(); return sealedInputSet.size; },
     tree: snapshotTree,
     extract: extractMarkdown,
     extractStructured,

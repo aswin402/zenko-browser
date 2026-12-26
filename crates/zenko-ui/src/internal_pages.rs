@@ -14,22 +14,24 @@ use serde_json::{Value, json};
 use std::path::Path;
 use zenko_browser_core::{
     AdblockLevel, AdblockRuleSet, AdblockStats, BrowserConfig, BrowserThemeColors, BrowserVault,
-    SavedLoginMeta, StandaloneBrowserSettings, ZBROWSER_ADBLOCK_LEVELS,
+    KeyringBackendKind, OsKeyringStore, SavedLoginMeta, StandaloneBrowserSettings,
+    ZBROWSER_ADBLOCK_LEVELS,
     ZBROWSER_ADBLOCK_LIST_SOURCES, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
-    ZBROWSER_CHROME_STYLES, ZBROWSER_COLOR_MODES, ZBROWSER_CONTAINER_PRESETS,
-    ZBROWSER_ENGINE_DESCRIPTORS, ZBROWSER_FONT_PRESETS, ZBROWSER_HOME_ALIGNMENTS,
-    ZBROWSER_HOME_BACKDROPS, ZBROWSER_HOME_SEARCH_RADII, ZBROWSER_HOME_SEARCH_SIZES,
-    ZBROWSER_HOME_SEARCH_VARIANTS, ZBROWSER_HOME_SHORTCUT_COLUMNS, ZBROWSER_HOME_SHORTCUT_STYLES,
-    ZBROWSER_HOME_WIDGET_COLUMNS, ZBROWSER_HOME_WIDGETS, ZBROWSER_ICON_PACKS,
-    ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_IPC_SOCKET_NAME,
+    ZBROWSER_CHROME_STYLES, ZBROWSER_CLIPBOARD_AUTOCLEAR_SECS, ZBROWSER_COLOR_MODES,
+    ZBROWSER_CONTAINER_PRESETS, ZBROWSER_ENGINE_DESCRIPTORS, ZBROWSER_FONT_PRESETS,
+    ZBROWSER_HOME_ALIGNMENTS, ZBROWSER_HOME_BACKDROPS, ZBROWSER_HOME_SEARCH_RADII,
+    ZBROWSER_HOME_SEARCH_SIZES, ZBROWSER_HOME_SEARCH_VARIANTS, ZBROWSER_HOME_SHORTCUT_COLUMNS,
+    ZBROWSER_HOME_SHORTCUT_STYLES, ZBROWSER_HOME_WIDGET_COLUMNS, ZBROWSER_HOME_WIDGETS,
+    ZBROWSER_ICON_PACKS, ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_IPC_SOCKET_NAME,
     ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_MEMORY_SAVER_PRESETS, ZBROWSER_SAVED_LOGINS_FILENAME,
     ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES, ZBROWSER_SHELL_BG_ANIMATED,
     ZBROWSER_SHELL_BG_GRADIENTS, ZBROWSER_SHELL_BG_MODES, ZBROWSER_SHELL_LAYOUTS,
-    ZBROWSER_THEME_PRESETS,
-    ZBROWSER_VAULT_ENC_FILENAME, ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_WINDOW_CONTROL_STYLES,
-    find_font_preset, load_bookmark_categories, load_bookmarks_store, load_custom_adblock_rules,
-    load_custom_bangs, load_custom_studio, load_vault_credential_policy, load_workspace_store,
-    resolve_font_spec,
+    ZBROWSER_THEME_PRESETS, ZBROWSER_VAULT_AUDIT_MAX_ENTRIES, ZBROWSER_VAULT_ENC_FILENAME,
+    ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_WINDOW_CONTROL_STYLES, find_font_preset,
+    list_agent_env_handles, load_bookmark_categories, load_bookmarks_store,
+    load_custom_adblock_rules, load_custom_bangs, load_custom_studio, load_vault_audit_log,
+    load_vault_credential_policy, load_workspace_store, resolve_font_spec,
+    verify_vault_audit_chain,
 };
 
 fn sanitize_css_token(raw: &str, fallback: &str) -> String {
@@ -111,6 +113,29 @@ pub fn build_settings_state_payload_with_shield(
     shield_blocked_count: u64,
     toast: Option<&str>,
 ) -> Value {
+    build_settings_state_payload_with_vault(
+        data_dir,
+        profile_dir,
+        config,
+        theme,
+        shield_stats,
+        shield_blocked_count,
+        None,
+        toast,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_settings_state_payload_with_vault(
+    data_dir: &Path,
+    profile_dir: &Path,
+    config: &BrowserConfig,
+    theme: &BrowserThemeColors,
+    shield_stats: Option<&AdblockStats>,
+    shield_blocked_count: u64,
+    vault_opt: Option<&BrowserVault>,
+    toast: Option<&str>,
+) -> Value {
     let computed_stats = match shield_stats {
         Some(s) => s.clone(),
         None => {
@@ -148,15 +173,25 @@ pub fn build_settings_state_payload_with_shield(
             })
         })
         .collect();
-    let vault = BrowserVault::open(
-        data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
-        data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
-    );
+    let owned_vault;
+    let vault = match vault_opt {
+        Some(v) => v,
+        None => {
+            owned_vault = BrowserVault::open(
+                data_dir.join(ZBROWSER_VAULT_ENC_FILENAME),
+                data_dir.join(ZBROWSER_VAULT_KEY_FILENAME),
+            );
+            &owned_vault
+        }
+    };
     let vault_health = vault.health_check();
+    let probed_keyring = OsKeyringStore::probe_backend();
+    let keyring_available = probed_keyring != KeyringBackendKind::File0600Fallback;
+    let keyring_name = probed_keyring.as_str();
     let saved_logins: Vec<Value> = load_saved_logins_meta(data_dir)
         .into_iter()
         .map(|m| {
-            let pol = load_vault_credential_policy(&vault, &m.id);
+            let pol = load_vault_credential_policy(vault, &m.id);
             json!({
                 "id": m.id,
                 "domain": m.domain,
@@ -164,11 +199,18 @@ pub fn build_settings_state_payload_with_shield(
                 "username": m.username,
                 "label": m.label,
                 "agent_allowed": pol.as_ref().map(|p| p.agent_autofill_allowed).unwrap_or(false),
+                "uri_match_mode": pol.as_ref().map(|p| p.uri_match_mode.as_str()).unwrap_or("base_domain"),
+                "has_totp": pol.as_ref().map(|p| p.has_totp).unwrap_or(false),
+                "env_alias": pol.as_ref().map(|p| p.env_alias.as_str()).unwrap_or(""),
                 "use_count": pol.as_ref().map(|p| p.use_count).unwrap_or(0),
                 "updated_at": m.updated_at,
             })
         })
         .collect();
+    let agent_env_handles = list_agent_env_handles(vault);
+    let full_audit = load_vault_audit_log(data_dir, ZBROWSER_VAULT_AUDIT_MAX_ENTRIES);
+    let audit_chain_valid = verify_vault_audit_chain(&full_audit);
+    let recent_audit: Vec<_> = full_audit.iter().rev().take(25).cloned().collect();
     let never_save_domains: Vec<String> =
         std::fs::read_to_string(data_dir.join(ZBROWSER_LOGIN_NEVER_FILENAME))
             .ok()
@@ -351,6 +393,33 @@ pub fn build_settings_state_payload_with_shield(
         "memory_saver_presets": ZBROWSER_MEMORY_SAVER_PRESETS,
         "bangs": bangs,
         "saved_logins": saved_logins,
+        "agent_env_handles": agent_env_handles,
+        "vault_health": {
+            "aead_verified": vault_health.aead_verified,
+            "permissions_hardened": vault_health.permissions_hardened,
+            "symlink_safe": vault_health.symlink_safe,
+            "key_protection_mode": if vault_health.master_password_enabled {
+                "master_password"
+            } else if vault_health.key_backend != "file_0600" && !vault_health.key_backend.is_empty() {
+                "os_keyring"
+            } else {
+                "file_0600"
+            },
+            "key_backend": vault_health.key_backend,
+            "master_password_enabled": vault_health.master_password_enabled,
+            "vault_locked": vault_health.locked,
+            "mlock_supported": vault_health.mlock_active,
+            "metadata_encrypted": vault_health.metadata_encrypted,
+            "os_keyring_available": keyring_available,
+            "os_keyring_backend": keyring_name,
+            "auto_lock_mins": vault_health.auto_lock_mins,
+            "clipboard_autoclear_secs": ZBROWSER_CLIPBOARD_AUTOCLEAR_SECS,
+        },
+        "vault_audit": {
+            "chain_valid": audit_chain_valid,
+            "total": full_audit.len(),
+            "entries": recent_audit,
+        },
         "never_save_domains": never_save_domains,
         "security_posture": {
             "vault_aead_ok": vault_health.aead_verified,
@@ -917,6 +986,26 @@ pub fn render_settings_page_html_with_shield(
     shield_stats: &AdblockStats,
     shield_blocked_count: u64,
 ) -> String {
+    render_settings_page_html_with_vault(
+        data_dir,
+        profile_dir,
+        config,
+        theme,
+        shield_stats,
+        shield_blocked_count,
+        None,
+    )
+}
+
+pub fn render_settings_page_html_with_vault(
+    data_dir: &Path,
+    profile_dir: &Path,
+    config: &BrowserConfig,
+    theme: &BrowserThemeColors,
+    shield_stats: &AdblockStats,
+    shield_blocked_count: u64,
+    vault_opt: Option<&BrowserVault>,
+) -> String {
     let vars = shared_theme_css(theme);
     let custom_studio = load_custom_studio(data_dir);
     let custom_fonts_css = build_custom_fonts_face_css(&custom_studio.fonts);
@@ -934,13 +1023,14 @@ pub fn render_settings_page_html_with_shield(
             false => "false",
         },
     };
-    let init_json = safe_json_for_script(&build_settings_state_payload_with_shield(
+    let init_json = safe_json_for_script(&build_settings_state_payload_with_vault(
         data_dir,
         profile_dir,
         config,
         theme,
         Some(shield_stats),
         shield_blocked_count,
+        vault_opt,
         None,
     ));
     format!(
@@ -2538,9 +2628,55 @@ body.searching .sec.has-matches {{ display: block; }}
   font-size: 13.5px;
 }}
 .login-item:first-child {{ border-top: 0; padding-top: 4px; }}
-.login-meta {{ display: flex; align-items: center; gap: 8px; min-width: 0; }}
+.login-meta {{ display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }}
 .login-meta svg {{ width: 14px; height: 14px; color: var(--muted); flex-shrink: 0; }}
 .login-user {{ color: var(--muted); }}
+.vault-badge {{
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ctrl-border);
+  background: var(--raised);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}}
+.vault-badge.accent {{
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--ctrl-border));
+  color: var(--accent);
+}}
+.vault-form-grid {{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+  width: 100%;
+}}
+.vault-form-grid .dd,
+.vault-form-grid .dd-trigger,
+.vault-form-grid .text-in {{ width: 100%; max-width: none; min-width: 0; box-sizing: border-box; }}
+.vault-form-full {{ grid-column: 1 / -1; }}
+.vault-inline-row {{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  width: 100%;
+}}
+.audit-item {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 12.5px;
+}}
+.audit-item:first-child {{ border-top: 0; padding-top: 4px; }}
+.audit-main {{ display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }}
+.audit-ts {{ font-family: var(--font-mono); font-size: 11px; color: var(--muted); flex-shrink: 0; }}
 .empty-slot {{
   margin-top: 12px;
   padding: 12px 14px;
@@ -3564,29 +3700,43 @@ kbd {{
     <section class="sec" id="sec-vault">
       <div class="band">
         <div class="band-meta">
-          <h2 class="band-title">Encrypted Vault</h2>
-          <p class="band-desc">Origin-bound ChaCha20-Poly1305 AEAD credentials (0600, symlink-safe). Human logins default to Human-Only so AI agents cannot autofill them without explicit opt-in.</p>
+          <h2 class="band-title">Vault Shield &amp; Key Hardware</h2>
+          <p class="band-desc">Zero-exposure ChaCha20-Poly1305 AEAD vault with OS Keyring integration, Argon2id v1.3 Master Password, mlock RAM pinning, and 25s clipboard auto-clear.</p>
           <p class="band-summary" id="sumVault"></p>
         </div>
         <div class="panel">
-          <div class="row stack" data-search="vault health chacha20 aead encryption permissions symlink">
+          <div class="row stack" data-search="vault health chacha20 aead encryption keyring argon2id mlock audit">
             <div class="row-copy">
-              <div class="row-label">Vault status</div>
-              <div class="row-hint">Secrets are encrypted at rest inside vault.enc and never cross plaintext JSON, stdout, or LLM tool outputs.</div>
+              <div class="row-label">Cryptographic posture</div>
+              <div class="row-hint">Per-item HKDF keys + origin-AAD prevent phishing and tampering; secrets never cross stdout, logs, DOM eval, or AI screenshots.</div>
             </div>
             <div class="shield-metrics" id="vaultMetricsGrid"></div>
           </div>
-          <div class="row" data-search="password generator csprng strong password clipboard">
+          <div class="row" data-search="os keyring libsecret gnome kwallet keychain dpapi vault key">
+            <div class="row-copy">
+              <div class="row-label">OS Keyring key storage</div>
+              <div class="row-hint" id="vaultKeyringHint">Move the master key out of vault.key into your OS hardware-backed keyring and zero-wipe the plaintext key file.</div>
+            </div>
+            <button class="btn" id="btnVaultKeyring" type="button">Move Key to OS Keyring</button>
+          </div>
+          <div class="row stack" data-search="master password argon2id unlock lock auto lock timeout">
+            <div class="row-copy">
+              <div class="row-label">Master Password (Argon2id v1.3 · 64 MiB)</div>
+              <div class="row-hint" id="vaultMasterHint">Protect the vault with an optional Master Password cached only inside mlock-pinned RAM while unlocked.</div>
+            </div>
+            <div id="vaultMasterControls" class="vault-inline-row"></div>
+          </div>
+          <div class="row" data-search="password generator csprng strong password clipboard autoclear">
             <div class="row-copy">
               <div class="row-label">Strong password generator</div>
-              <div class="row-hint">Generates an unbiased 20-character CSPRNG password directly to your clipboard without exposing it in page DOM.</div>
+              <div class="row-hint">Copies a 20-character CSPRNG password directly to clipboard and automatically wipes it after 25 seconds.</div>
             </div>
             <button class="btn" id="btnGenPw" type="button">Generate 20-char password</button>
           </div>
-          <div class="row" data-search="autofill shortcut ctrl shift l phishing origin bound">
+          <div class="row" data-search="autofill shortcut ctrl shift l phishing origin bound totp">
             <div class="row-copy">
-              <div class="row-label">Origin-verified native autofill</div>
-              <div class="row-hint">Press on any matching HTTPS login page to fill credentials securely; blocks cross-domain phishing and shared-host tenants.</div>
+              <div class="row-label">Origin-verified native autofill (+ 2FA)</div>
+              <div class="row-hint">Press on any matching HTTPS login page to fill credentials and linked TOTP 2FA safely; blocks cross-domain phishing.</div>
             </div>
             <kbd>Ctrl+Shift+L</kbd>
           </div>
@@ -3595,14 +3745,73 @@ kbd {{
 
       <div class="band">
         <div class="band-meta">
-          <h2 class="band-title">Saved accounts</h2>
-          <p class="band-desc">Manage origin-bound logins and choose whether AI agents are permitted to autofill each account.</p>
+          <h2 class="band-title">Agent Env Handles</h2>
+          <p class="band-desc">Autonomous zero-popup secret handles for AI agents. Agents type <code>{{{{env:ALIAS}}}}</code> or <code>$ZENKO_ENV_ALIAS</code> and Zenko fills &amp; seals the form locally while masking DOM, eval_js, and screenshots.</p>
+          <p class="band-summary" id="sumEnvHandles"></p>
         </div>
         <div class="panel">
-          <div class="row stack" data-search="saved logins passwords vault chacha20 credentials agent filter">
+          <div class="row stack" data-search="agent env handle autonomous blind fill form secret alias totp mask">
             <div class="row-copy">
-              <div class="row-label">Stored credentials</div>
-              <div class="row-hint">Toggle Human-Only vs AI Allowed per account. Raw passwords stay inside vault.enc.</div>
+              <div class="row-label">Add or update env handle</div>
+              <div class="row-hint">Bind passwords, TOTP seeds, and API keys to exact domain(s). Reusable form fields (email, phone, address) may use <code>*</code> for multi-site autonomous automation.</div>
+            </div>
+            <div class="vault-form-grid">
+              <input class="text-in" id="envAlias" type="text" autocomplete="off" placeholder="Alias (e.g. WORK_EMAIL, GITHUB_PASS)" aria-label="Env handle alias" />
+              <div class="dd" data-dd="envKind">
+                <input type="hidden" id="envKind" value="password" />
+                <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Secret kind">
+                  <span class="dd-label">Password</span>
+                  <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
+                <div class="dd-menu" role="listbox" aria-label="Secret kind"></div>
+              </div>
+              <div class="dd" data-dd="envPolicy">
+                <input type="hidden" id="envPolicy" value="autonomous_blind" />
+                <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Agent access policy">
+                  <span class="dd-label">Autonomous AI Blind</span>
+                  <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
+                <div class="dd-menu" role="listbox" aria-label="Agent access policy"></div>
+              </div>
+              <div class="dd" data-dd="envMatch">
+                <input type="hidden" id="envMatch" value="base_domain" />
+                <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="URI match mode">
+                  <span class="dd-label">Base Domain</span>
+                  <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </button>
+                <div class="dd-menu" role="listbox" aria-label="URI match mode"></div>
+              </div>
+              <input class="text-in" id="envDomains" type="text" autocomplete="off" placeholder="Allowed domains (github.com, accounts.google.com or *)" aria-label="Allowed domains" />
+              <input class="text-in" id="envSecret" type="password" autocomplete="new-password" placeholder="Secret value (or Base32 / otpauth:// for TOTP)" aria-label="Secret value" />
+            </div>
+            <div class="vault-inline-row" style="justify-content:space-between">
+              <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer">
+                <input type="checkbox" id="envMaskShot" checked />
+                <span>Mask field in AI screenshots &amp; DOM</span>
+              </label>
+              <button class="btn primary" id="btnSaveEnv" type="button">Save Env Handle</button>
+            </div>
+            <div id="envHandlesList"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Saved accounts &amp; Import</h2>
+          <p class="band-desc">Origin-bound logins with Bitwarden-grade URI matching, built-in RFC 6238 TOTP 2FA, and Bitwarden JSON / KeePassXC CSV import.</p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="saved logins passwords vault bitwarden keepass csv import totp 2fa uri match">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;flex-wrap:wrap">
+              <div class="row-copy">
+                <div class="row-label">Stored credentials</div>
+                <div class="row-hint">Cycle URI match (Base / Host / Exact / Never), enroll TOTP 2FA, or toggle Human-Only vs Autonomous Blind.</div>
+              </div>
+              <div class="btn-row">
+                <input type="file" id="vaultImportFile" accept=".json,.csv,application/json,text/csv" style="display:none" />
+                <button class="btn" id="btnVaultImport" type="button">Import Bitwarden / CSV</button>
+              </div>
             </div>
             <input class="text-in" id="vaultFilter" type="text" autocomplete="off" placeholder="Filter saved logins by domain or username..." aria-label="Filter saved logins" style="margin-top:12px;width:100%" />
             <div id="loginsList"></div>
@@ -3612,13 +3821,23 @@ kbd {{
 
       <div class="band">
         <div class="band-meta">
-          <h2 class="band-title">Never-Save Domains</h2>
-          <p class="band-desc">Sites where Zenko Vault will never show the Save Login prompt.</p>
+          <h2 class="band-title">Audit Log &amp; Exclusions</h2>
+          <p class="band-desc">Tamper-evident SHA-256 hash-chained log of every credential and env handle access, plus Never-Save site exclusions.</p>
         </div>
         <div class="panel">
+          <div class="row stack" data-search="audit log hash chain sha256 tamper evident history agent access">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%">
+              <div class="row-copy">
+                <div class="row-label">Tamper-evident Vault audit log</div>
+                <div class="row-hint">Records actor, handle/login ID, HTTPS origin, and allow/deny decision — never stores secrets.</div>
+              </div>
+              <span class="vault-badge" id="vaultAuditBadge">Chain Verified</span>
+            </div>
+            <div id="vaultAuditList"></div>
+          </div>
           <div class="row stack" data-search="never save domains password prompt exclusions">
             <div class="row-copy">
-              <div class="row-label">Excluded sites</div>
+              <div class="row-label">Never-Save domains</div>
               <div class="row-hint">Remove a domain below to re-enable Save Login prompts for that site.</div>
             </div>
             <div id="neverDomainsList"></div>
@@ -4638,6 +4857,13 @@ function selectDropdownOption(wrap, optBtn) {{
   const trig = wrap.querySelector('.dd-trigger');
   if (trig) trig.focus();
   if (changed) {{
+    if (id === 'vaultAutoLock') {{
+      postInternal({{ op: 'vault_set_autolock', minutes: Number(val) || 0 }});
+      return;
+    }}
+    if (id === 'envKind' || id === 'envPolicy' || id === 'envMatch') {{
+      return;
+    }}
     if (id === 'cfgSearch') {{
       const curEng = (STATE.search_engines || []).find((e) => e.id === val);
       if (curEng) document.getElementById('engNote').textContent = curEng.privacy_note;
@@ -4824,7 +5050,11 @@ function hydrateControls() {{
   document.getElementById('cfgHistory').checked = Boolean(cfg.save_history);
 
   const logins = STATE.saved_logins || [];
+  const envHandles = STATE.agent_env_handles || [];
+  const vh = STATE.vault_health || {{}};
+  const va = STATE.vault_audit || {{ chain_valid: true, entries: [] }};
   const aiAllowedCount = logins.filter((l) => Boolean(l.agent_allowed)).length;
+  const autoEnvCount = envHandles.filter((h) => h.policy === 'autonomous_blind').length;
   const sec = STATE.security_posture || {{}};
   const secGrid = document.getElementById('secPostureGrid');
   if (secGrid) {{
@@ -4835,18 +5065,149 @@ function hydrateControls() {{
       [sec.prompt_injection_shield && sec.ipc_peercred ? 'Active' : 'Off', 'AI + IPC Guard'],
     ].map(([num, lbl]) => `<div class="shield-stat"><div class="shield-num">${{esc(num)}}</div><div class="shield-lbl">${{esc(lbl)}}</div></div>`).join('');
   }}
+  const keyModeLabel = vh.key_protection_mode === 'os_keyring'
+    ? 'OS Keyring'
+    : (vh.key_protection_mode === 'master_password' ? 'Argon2id' : 'File 0600');
   const vaultGrid = document.getElementById('vaultMetricsGrid');
   if (vaultGrid) {{
     vaultGrid.innerHTML = [
-      [sec.vault_aead_ok ? 'AEAD' : 'Check', 'ChaCha20-Poly1305'],
-      [sec.vault_perms_ok ? '0600' : 'Check', 'Symlink-safe key'],
-      [String(logins.length), 'Saved logins'],
-      [String(aiAllowedCount), 'AI-allowed'],
+      [keyModeLabel, vh.vault_locked ? 'Locked' : 'Key Backend'],
+      [vh.mlock_supported ? 'AEAD+mlock' : (sec.vault_aead_ok ? 'AEAD' : 'Check'), 'ChaCha20-Poly1305'],
+      [String(autoEnvCount) + '/' + String(envHandles.length), 'Autonomous Env'],
+      [va.chain_valid !== false ? 'Verified' : 'Check', 'SHA-256 Audit'],
     ].map(([num, lbl]) => `<div class="shield-stat"><div class="shield-num">${{esc(num)}}</div><div class="shield-lbl">${{esc(lbl)}}</div></div>`).join('');
   }}
   const sumVaultEl = document.getElementById('sumVault');
   if (sumVaultEl) {{
-    sumVaultEl.textContent = `${{logins.length}} saved login${{logins.length === 1 ? '' : 's'}} · ${{aiAllowedCount}} AI-allowed`;
+    sumVaultEl.textContent = `${{keyModeLabel}} · ${{logins.length}} login${{logins.length === 1 ? '' : 's'}} · ${{autoEnvCount}} autonomous env`;
+  }}
+  const sumEnvEl = document.getElementById('sumEnvHandles');
+  if (sumEnvEl) {{
+    sumEnvEl.textContent = `${{envHandles.length}} handle${{envHandles.length === 1 ? '' : 's'}} · ${{autoEnvCount}} autonomous blind`;
+  }}
+
+  const krBtn = document.getElementById('btnVaultKeyring');
+  const krHint = document.getElementById('vaultKeyringHint');
+  if (krBtn && krHint) {{
+    const krName = vh.os_keyring_backend || 'OS Keyring';
+    if (vh.key_protection_mode === 'os_keyring') {{
+      krBtn.textContent = 'Active in OS Keyring';
+      krBtn.disabled = true;
+      krHint.textContent = `Master key sealed inside ${{krName}}; plaintext vault.key removed from disk.`;
+    }} else if (vh.os_keyring_available) {{
+      krBtn.textContent = 'Move Key to OS Keyring';
+      krBtn.disabled = false;
+      krHint.textContent = `Detected ${{krName}}. Migrate vault.key into hardware/OS keyring and zero-wipe the disk key file.`;
+    }} else {{
+      krBtn.textContent = 'OS Keyring Unavailable';
+      krBtn.disabled = true;
+      krHint.textContent = 'No desktop Secret Service or kernel keyring detected; using owner-only 0600 file key.';
+    }}
+  }}
+
+  const masterCtrl = document.getElementById('vaultMasterControls');
+  const masterHint = document.getElementById('vaultMasterHint');
+  if (masterCtrl) {{
+    if (vh.master_password_enabled && vh.vault_locked) {{
+      if (masterHint) masterHint.textContent = 'Vault is currently LOCKED. Enter Master Password to derive the KEK into mlock-pinned RAM.';
+      masterCtrl.innerHTML = `
+        <input class="text-in" id="vaultUnlockPw" type="password" autocomplete="current-password" placeholder="Enter Master Password" aria-label="Master Password" style="flex:1;min-width:180px" />
+        <button class="btn primary" id="btnVaultUnlock" type="button">Unlock Vault</button>
+      `;
+    }} else if (vh.master_password_enabled) {{
+      if (masterHint) masterHint.textContent = 'Master Password active and UNLOCKED inside mlock-pinned RAM. Locking wipes the RAM key immediately.';
+      masterCtrl.innerHTML = `
+        <span class="vault-badge accent">Unlocked · mlock RAM</span>
+        <div class="dd" data-dd="vaultAutoLock" style="min-width:140px">
+          <input type="hidden" id="vaultAutoLock" value="${{Number(vh.auto_lock_mins || 0)}}" />
+          <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Auto-lock timeout">
+            <span class="dd-label"></span>
+            <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="dd-menu" role="listbox" aria-label="Auto-lock timeout"></div>
+        </div>
+        <button class="btn" id="btnVaultLock" type="button">Lock Now</button>
+        <button class="btn" id="btnVaultDisableMaster" type="button">Disable Master PW</button>
+      `;
+      renderDropdown('vaultAutoLock', [
+        {{ id: '0', label: 'Auto-lock: Never' }},
+        {{ id: '15', label: 'Auto-lock: 15 min' }},
+        {{ id: '30', label: 'Auto-lock: 30 min' }},
+        {{ id: '60', label: 'Auto-lock: 60 min' }},
+      ], String(Number(vh.auto_lock_mins || 0)));
+    }} else {{
+      if (masterHint) masterHint.textContent = 'Optional Argon2id v1.3 (64 MiB) passphrase wrapping the Vault master key; zero-wipes vault.key on disk.';
+      masterCtrl.innerHTML = `
+        <input class="text-in" id="vaultNewMasterPw" type="password" autocomplete="new-password" placeholder="New Master Password (8+ chars)" aria-label="New Master Password" style="flex:1;min-width:170px" />
+        <input class="text-in" id="vaultConfirmMasterPw" type="password" autocomplete="new-password" placeholder="Confirm password" aria-label="Confirm Master Password" style="flex:1;min-width:150px" />
+        <button class="btn primary" id="btnVaultSetMaster" type="button">Enable Master Password</button>
+      `;
+    }}
+  }}
+
+  renderDropdown('envKind', [
+    {{ id: 'password', label: 'Password' }},
+    {{ id: 'email', label: 'Email' }},
+    {{ id: 'username', label: 'Username' }},
+    {{ id: 'totp', label: 'TOTP 2FA Seed' }},
+    {{ id: 'api_key', label: 'API Key / Token' }},
+    {{ id: 'phone', label: 'Phone' }},
+    {{ id: 'address', label: 'Address' }},
+    {{ id: 'custom', label: 'Custom Field' }},
+  ], document.getElementById('envKind')?.value || 'password');
+  renderDropdown('envPolicy', [
+    {{ id: 'autonomous_blind', label: 'Autonomous AI Blind' }},
+    {{ id: 'human_only', label: 'Human-Only' }},
+  ], document.getElementById('envPolicy')?.value || 'autonomous_blind');
+  renderDropdown('envMatch', [
+    {{ id: 'base_domain', label: 'Base Domain' }},
+    {{ id: 'host', label: 'Exact Host' }},
+    {{ id: 'starts_with', label: 'Starts With URL' }},
+    {{ id: 'exact', label: 'Exact URL' }},
+  ], document.getElementById('envMatch')?.value || 'base_domain');
+
+  const envListEl = document.getElementById('envHandlesList');
+  if (envListEl) {{
+    envListEl.innerHTML = envHandles.length ? `<div class="login-list">` + envHandles.map((h) => {{
+      const isAuto = h.policy === 'autonomous_blind';
+      const handleRef = `{{{{env:${{h.alias}}}}}}`;
+      const doms = (h.allowed_origins || []).join(', ') || '(none)';
+      return `
+        <div class="login-item">
+          <div class="login-meta">
+            <span class="vault-badge accent">${{esc(handleRef)}}</span>
+            <span class="vault-badge">${{esc(h.kind || 'secret')}}</span>
+            <span class="login-user">${{esc(doms)}} · ${{esc(h.uri_match_mode || 'base_domain')}}${{h.use_count ? ' · ' + h.use_count + ' fills' : ''}}</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn" data-copy-env-ref="${{esc(handleRef)}}" type="button">Copy Ref</button>
+            <button class="btn${{isAuto ? ' primary' : ''}}" data-toggle-env-policy="${{esc(h.alias)}}" data-env-policy-next="${{isAuto ? 'human_only' : 'autonomous_blind'}}" type="button">${{isAuto ? 'Autonomous Blind' : 'Human-Only'}}</button>
+            <button class="btn" data-del-env="${{esc(h.alias)}}" type="button">Remove</button>
+          </div>
+        </div>
+      `;
+    }}).join('') + `</div>` : '<div class="empty-slot">No Agent Env handles yet. Add one above so AI agents can fill forms autonomously via <code>{{{{env:ALIAS}}}}</code> without ever seeing plaintext.</div>';
+  }}
+
+  const auditBadge = document.getElementById('vaultAuditBadge');
+  if (auditBadge) {{
+    const ok = va.chain_valid !== false;
+    auditBadge.textContent = ok ? `SHA-256 Chain Verified (${{va.total || 0}})` : 'Chain Integrity Warning';
+    auditBadge.classList.toggle('accent', ok);
+  }}
+  const auditEl = document.getElementById('vaultAuditList');
+  if (auditEl) {{
+    const entries = va.entries || [];
+    auditEl.innerHTML = entries.length ? `<div class="login-list">` + entries.slice(0, 15).map((ev) => `
+      <div class="audit-item">
+        <div class="audit-main">
+          <span class="vault-badge${{ev.outcome === 'allowed' ? ' accent' : ''}}">${{esc(ev.outcome || '')}}</span>
+          <span class="vault-badge">${{esc(ev.actor || '')}}</span>
+          <span><strong>${{esc(ev.op || '')}}</strong> <span class="login-user">${{esc(ev.target || '')}} · ${{esc(ev.origin || '')}}${{ev.reason ? ' · ' + ev.reason : ''}}</span></span>
+        </div>
+        <span class="audit-ts">${{esc(String(ev.ts || '').slice(0, 19).replace('T', ' '))}}</span>
+      </div>
+    `).join('') + `</div>` : '<div class="empty-slot">No Vault or Env access events recorded yet.</div>';
   }}
   document.getElementById('sumPrivacy').textContent =
     `Shield ${{cfg.block_trackers ? (cfg.adblock_level || 'standard') : 'off'}} · ${{st.network_rules || 0}} rules · Strict TLS`;
@@ -5106,18 +5467,48 @@ function renderSavedLoginsList() {{
     listEl.innerHTML = '<div class="empty-slot">No saved logins match that filter.</div>';
     return;
   }}
+  const nextUriMode = (cur) => {{
+    const order = ['base_domain', 'host', 'exact', 'never'];
+    const idx = order.indexOf(cur || 'base_domain');
+    return order[(idx + 1) % order.length];
+  }};
   listEl.innerHTML = `<div class="login-list">` + filtered.map((l) => `
     <div class="login-item">
       <div class="login-meta">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
         <span><strong>${{esc(l.domain)}}</strong> <span class="login-user">· ${{esc(l.username)}}${{l.use_count ? ' · ' + l.use_count + ' fills' : ''}}</span></span>
+        <span class="vault-badge">${{esc(l.uri_match_mode || 'base_domain')}}</span>
+        ${{l.has_totp ? '<span class="vault-badge accent">2FA</span>' : ''}}
       </div>
       <div class="btn-row">
-        <button class="btn${{l.agent_allowed ? ' primary' : ''}}" data-toggle-agent="${{esc(l.id)}}" data-agent-next="${{l.agent_allowed ? '0' : '1'}}" type="button">${{l.agent_allowed ? 'AI Allowed' : 'Human-Only'}}</button>
+        <button class="btn" data-cycle-uri="${{esc(l.id)}}" data-uri-next="${{esc(nextUriMode(l.uri_match_mode))}}" type="button" title="Cycle Bitwarden URI match rule">Match: ${{esc((l.uri_match_mode || 'base_domain').replace('_domain', ''))}}</button>
+        ${{l.has_totp
+          ? `<button class="btn" data-copy-totp="${{esc(l.id)}}" type="button">Copy 2FA</button>`
+          : `<button class="btn" data-add-totp="${{esc(l.id)}}" type="button">+ 2FA</button>`}}
+        <button class="btn${{l.agent_allowed ? ' primary' : ''}}" data-toggle-agent="${{esc(l.id)}}" data-agent-next="${{l.agent_allowed ? '0' : '1'}}" type="button">${{l.agent_allowed ? 'AI Autonomous' : 'Human-Only'}}</button>
         <button class="btn" data-del-login="${{esc(l.id)}}" type="button">Remove</button>
       </div>
     </div>
   `).join('') + `</div>`;
+}}
+
+const vaultImportInput = document.getElementById('vaultImportFile');
+if (vaultImportInput) {{
+  vaultImportInput.addEventListener('change', (ev) => {{
+    const file = ev.target && ev.target.files && ev.target.files[0];
+    if (!file) return;
+    const fmt = String(file.name || '').toLowerCase().endsWith('.json') ? 'bitwarden_json' : 'csv';
+    const reader = new FileReader();
+    reader.onload = () => {{
+      const content = typeof reader.result === 'string' ? reader.result : '';
+      if (content.trim()) {{
+        setStamp('Importing encrypted logins...');
+        postInternal({{ op: 'vault_import_payload', format: fmt, content }});
+      }}
+      vaultImportInput.value = '';
+    }};
+    reader.readAsText(file);
+  }});
 }}
 
 document.getElementById('vaultFilter').addEventListener('input', renderSavedLoginsList);
@@ -5887,6 +6278,127 @@ document.addEventListener('click', (e) => {{
     return;
   }}
 
+  if (e.target.closest('#btnVaultKeyring')) {{
+    postInternal({{ op: 'vault_enable_keyring' }});
+    return;
+  }}
+
+  if (e.target.closest('#btnVaultSetMaster')) {{
+    const p1 = (document.getElementById('vaultNewMasterPw')?.value || '');
+    const p2 = (document.getElementById('vaultConfirmMasterPw')?.value || '');
+    if (p1.length < 8) {{ setStamp('Master password must be at least 8 characters'); return; }}
+    if (p1 !== p2) {{ setStamp('Master passwords do not match'); return; }}
+    postInternal({{ op: 'vault_set_master_pw', password: p1 }});
+    if (document.getElementById('vaultNewMasterPw')) document.getElementById('vaultNewMasterPw').value = '';
+    if (document.getElementById('vaultConfirmMasterPw')) document.getElementById('vaultConfirmMasterPw').value = '';
+    return;
+  }}
+
+  if (e.target.closest('#btnVaultUnlock')) {{
+    const pw = (document.getElementById('vaultUnlockPw')?.value || '');
+    if (!pw) return;
+    postInternal({{ op: 'vault_unlock', password: pw }});
+    if (document.getElementById('vaultUnlockPw')) document.getElementById('vaultUnlockPw').value = '';
+    return;
+  }}
+
+  if (e.target.closest('#btnVaultLock')) {{
+    postInternal({{ op: 'vault_lock' }});
+    return;
+  }}
+
+  if (e.target.closest('#btnVaultDisableMaster')) {{
+    const curPw = window.prompt('Enter your current Master Password to disable Master Password lock:');
+    if (curPw) {{
+      postInternal({{ op: 'vault_disable_master_pw', password: curPw }});
+    }}
+    return;
+  }}
+
+  if (e.target.closest('#btnSaveEnv')) {{
+    const alias = (document.getElementById('envAlias')?.value || '').trim();
+    const kind = (document.getElementById('envKind')?.value || 'password').trim();
+    const policy = (document.getElementById('envPolicy')?.value || 'autonomous_blind').trim();
+    const uri_match_mode = (document.getElementById('envMatch')?.value || 'base_domain').trim();
+    const domainsRaw = (document.getElementById('envDomains')?.value || '').trim();
+    const secret = (document.getElementById('envSecret')?.value || '');
+    const mask_in_screenshots = Boolean(document.getElementById('envMaskShot')?.checked);
+    if (!alias || !secret) {{ setStamp('Enter both an alias and secret value'); return; }}
+    const allowed_origins = domainsRaw.split(',').map((s) => s.trim()).filter(Boolean);
+    postInternal({{
+      op: 'vault_env_upsert',
+      alias,
+      kind,
+      policy,
+      uri_match_mode,
+      allowed_origins,
+      secret,
+      mask_in_screenshots,
+    }});
+    if (document.getElementById('envAlias')) document.getElementById('envAlias').value = '';
+    if (document.getElementById('envDomains')) document.getElementById('envDomains').value = '';
+    if (document.getElementById('envSecret')) document.getElementById('envSecret').value = '';
+    return;
+  }}
+
+  const copyEnvRef = e.target.closest('[data-copy-env-ref]');
+  if (copyEnvRef) {{
+    const refText = copyEnvRef.dataset.copyEnvRef || '';
+    if (navigator.clipboard && navigator.clipboard.writeText) {{
+      navigator.clipboard.writeText(refText).then(() => setStamp(`Copied handle ${{refText}}`)).catch(() => setStamp(`Handle: ${{refText}}`));
+    }} else {{
+      setStamp(`Handle: ${{refText}}`);
+    }}
+    return;
+  }}
+
+  const toggleEnv = e.target.closest('[data-toggle-env-policy]');
+  if (toggleEnv) {{
+    postInternal({{
+      op: 'vault_env_toggle_policy',
+      alias: toggleEnv.dataset.toggleEnvPolicy,
+      policy: toggleEnv.dataset.envPolicyNext,
+    }});
+    return;
+  }}
+
+  const delEnv = e.target.closest('[data-del-env]');
+  if (delEnv) {{
+    postInternal({{ op: 'vault_env_delete', alias: delEnv.dataset.delEnv }});
+    return;
+  }}
+
+  const cycleUri = e.target.closest('[data-cycle-uri]');
+  if (cycleUri) {{
+    postInternal({{
+      op: 'vault_login_set_uri_mode',
+      id: cycleUri.dataset.cycleUri,
+      uri_match_mode: cycleUri.dataset.uriNext,
+    }});
+    return;
+  }}
+
+  const copyTotp = e.target.closest('[data-copy-totp]');
+  if (copyTotp) {{
+    postInternal({{ op: 'vault_login_copy_totp', id: copyTotp.dataset.copyTotp }});
+    return;
+  }}
+
+  const addTotp = e.target.closest('[data-add-totp]');
+  if (addTotp) {{
+    const seed = window.prompt('Paste Base32 TOTP secret or otpauth://totp/... URI (stored encrypted in Vault):');
+    if (seed && seed.trim()) {{
+      postInternal({{ op: 'vault_login_set_totp', id: addTotp.dataset.addTotp, secret: seed.trim() }});
+    }}
+    return;
+  }}
+
+  if (e.target.closest('#btnVaultImport')) {{
+    const inp = document.getElementById('vaultImportFile');
+    if (inp) inp.click();
+    return;
+  }}
+
   const delLogin = e.target.closest('[data-del-login]');
   if (delLogin) {{
     postInternal({{ op: 'vault_delete_login', id: delLogin.dataset.delLogin }});
@@ -6468,6 +6980,12 @@ mod tests {
         assert!(set_html.contains("Privacy & Security"));
         assert!(set_html.contains("Passwords & Vault"));
         assert!(set_html.contains("sec-vault"));
+        assert!(set_html.contains("envHandlesList"));
+        assert!(set_html.contains("vaultAuditList"));
+        assert!(set_html.contains("btnVaultKeyring"));
+        assert!(set_html.contains("btnSaveEnv"));
+        assert!(set_html.contains("btnVaultImport"));
+        assert!(!set_html.contains("<select"));
         assert!(!set_html.contains("side-foot"));
         assert!(set_html.contains("Obsidian Vermilion"));
         assert!(set_html.contains("searchSettings"));

@@ -648,7 +648,7 @@ pub const ZBROWSER_READ_ONLY_ACTIONS: &[&str] = &[
     "inspect_typography",
     "close",
 ];
-pub const ZBROWSER_BRIDGE_VERSION: u32 = 20;
+pub const ZBROWSER_BRIDGE_VERSION: u32 = 21;
 pub const ZBROWSER_BATCH_MAX_STEPS: usize = 16;
 pub const ZBROWSER_PARALLEL_FANOUT_MAX_URLS: usize = 6;
 pub const ZBROWSER_RECORDER_MAX_STEPS: usize = 32;
@@ -686,7 +686,22 @@ pub const ZBROWSER_SAVED_LOGINS_FILENAME: &str = "browser_logins.json";
 pub const ZBROWSER_LOGIN_NEVER_FILENAME: &str = "browser_login_never.json";
 pub const ZBROWSER_VAULT_ENC_FILENAME: &str = "vault.enc";
 pub const ZBROWSER_VAULT_KEY_FILENAME: &str = "vault.key";
+pub const ZBROWSER_VAULT_SHIELD_FILENAME: &str = "vault_shield.json";
+pub const ZBROWSER_VAULT_V2_FILENAME: &str = "browser_vault_v2.enc";
+pub const ZBROWSER_VAULT_AUDIT_FILENAME: &str = "browser_vault_audit.jsonl";
+pub const ZBROWSER_VAULT_KEYRING_SERVICE: &str = "ai.zenko.browser.vault";
+pub const ZBROWSER_VAULT_KEYRING_ACCOUNT: &str = "master_vault_key_v2";
+pub const ZBROWSER_VAULT_DISABLE_KEYRING_ENV: &str = "ZENKO_VAULT_DISABLE_KEYRING";
 pub const ZBROWSER_VAULT_MSG_HANDLER: &str = "zenkoVault";
+/// Bitwarden-grade Argon2id v1.3 defaults (64 MiB memory-hard, 3 iterations, 1 lane).
+pub const ZBROWSER_ARGON2_MEMORY_KIB: u32 = 65_536;
+pub const ZBROWSER_ARGON2_ITERATIONS: u32 = 3;
+pub const ZBROWSER_ARGON2_PARALLELISM: u32 = 1;
+/// KeePassXC/Bitwarden clipboard auto-clear window (seconds) after copying a secret.
+pub const ZBROWSER_CLIPBOARD_AUTOCLEAR_SECS: u32 = 25;
+pub const ZBROWSER_VAULT_AUDIT_MAX_ENTRIES: usize = 500;
+pub const ZBROWSER_TOTP_DEFAULT_PERIOD_SECS: u64 = 30;
+pub const ZBROWSER_TOTP_DEFAULT_DIGITS: u32 = 6;
 pub const ZBROWSER_INTERNAL_MSG_HANDLER: &str = "zenkoInternal";
 pub const ZBROWSER_SHIELD_MSG_HANDLER: &str = "zenkoShield";
 pub const ZBROWSER_ADBLOCK_CUSTOM_RULES_FILENAME: &str = "adblock_custom.txt";
@@ -846,9 +861,57 @@ pub const ZBROWSER_SCROLLBAR_THUMB_MAX_PX: u32 = 38;
 pub const ZBROWSER_URL_AUTOCOMPLETE_MAX: usize = 120;
 pub const ZBROWSER_VAULT_LOGIN_KEY_PREFIX: &str = "zbrowser_login:";
 pub const ZBROWSER_VAULT_POLICY_KEY_PREFIX: &str = "zbrowser_login_guard:";
+pub const ZBROWSER_VAULT_TOTP_KEY_PREFIX: &str = "zbrowser_login_totp:";
+pub const ZBROWSER_VAULT_ENV_KEY_PREFIX: &str = "zbrowser_env:";
 pub const ZBROWSER_HISTORY_MAX_ENTRIES: usize = 500;
 pub const ZBROWSER_BOOKMARK_OPS: &[&str] = &["list", "add", "remove", "open"];
-pub const ZBROWSER_CREDENTIAL_OPS: &[&str] = &["list", "save", "delete", "autofill"];
+pub const ZBROWSER_CREDENTIAL_OPS: &[&str] = &[
+    "list",
+    "save",
+    "delete",
+    "autofill",
+    "env_list",
+    "env_set",
+    "env_delete",
+    "totp",
+    "audit",
+    "status",
+    "lock",
+    "unlock",
+    "import",
+];
+/// Strictly sorted lowercase cookie-name tokens stripped from AI-agent cookie & session-state
+/// reads (Google SID/HSID/SSID/__Secure-1PSID, GitHub user_session, OAuth/JWT/CSRF/Remember-Me
+/// tokens) so browser sessions remain usable without exposing raw tokens to LLM context.
+pub const ZBROWSER_PROTECTED_AUTH_COOKIE_TOKENS: &[&str] = &[
+    "__host-",
+    "__secure-",
+    "_session",
+    "access_token",
+    "apisid",
+    "auth",
+    "csrf",
+    "hsid",
+    "id_token",
+    "jwt",
+    "logged_in",
+    "lsid",
+    "nid",
+    "oauth",
+    "osid",
+    "phpsessid",
+    "refresh_token",
+    "remember",
+    "sapisid",
+    "sess",
+    "session",
+    "sid",
+    "sidcc",
+    "ssid",
+    "token",
+    "user_session",
+    "xsrf",
+];
 pub const ZBROWSER_HISTORY_OPS: &[&str] = &["list", "search", "clear"];
 pub const ZBROWSER_HISTORY_SENSITIVE_QUERY_KEYS: &[&str] = &[
     "token",

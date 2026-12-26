@@ -410,6 +410,8 @@ pub struct WebKitApi {
     pub gtk_clipboard_set_text: Option<unsafe extern "C" fn(*mut c_void, *const c_char, c_int)>,
     pub gtk_clipboard_set_image: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub gtk_clipboard_store: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub gtk_clipboard_wait_for_text: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_char>,
+    pub gtk_clipboard_clear: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_toggle_button_new_with_label: Option<unsafe extern "C" fn(*const c_char) -> *mut c_void>,
     pub gtk_toggle_button_get_active: Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
     pub gtk_button_new_with_label: Option<unsafe extern "C" fn(*const c_char) -> *mut c_void>,
@@ -1130,6 +1132,8 @@ impl WebKitApi {
                 gtk_clipboard_set_text: load_opt_sym(gtk, "gtk_clipboard_set_text"),
                 gtk_clipboard_set_image: load_opt_sym(gtk, "gtk_clipboard_set_image"),
                 gtk_clipboard_store: load_opt_sym(gtk, "gtk_clipboard_store"),
+                gtk_clipboard_wait_for_text: load_opt_sym(gtk, "gtk_clipboard_wait_for_text"),
+                gtk_clipboard_clear: load_opt_sym(gtk, "gtk_clipboard_clear"),
                 gtk_toggle_button_new_with_label: load_opt_sym(
                     gtk,
                     "gtk_toggle_button_new_with_label",

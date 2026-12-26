@@ -51,15 +51,20 @@ use zenko_browser_core::{
     ZBROWSER_INSPECTOR_DEFAULT_LIMIT, ZBROWSER_INSPECTOR_MAX_LIMIT,
     ZBROWSER_MAX_ACTION_TIMEOUT_SECS, ZBROWSER_MAX_VIEWPORT, ZBROWSER_MIN_MAX_CHARS,
     ZBROWSER_MIN_VIEWPORT, ZBROWSER_PARALLEL_FANOUT_MAX_URLS, ZBROWSER_PROFILES_DIR_NAME,
-    ZBROWSER_RECORDER_MAX_STEPS, ZBROWSER_RESOURCE_POLICY_AGENT_DEFAULT_PATTERNS, ZBROWSER_RESOURCE_POLICY_TEXT_ONLY_PATTERNS,
+    ZBROWSER_PROTECTED_AUTH_COOKIE_TOKENS, ZBROWSER_RECORDER_MAX_STEPS,
+    ZBROWSER_RESOURCE_POLICY_AGENT_DEFAULT_PATTERNS, ZBROWSER_RESOURCE_POLICY_TEXT_ONLY_PATTERNS,
     ZBROWSER_SENSITIVE_ACTION_KEYWORDS, ZBROWSER_SENSITIVE_COOKIE_TOKENS, ZBROWSER_TASTE_VIEWPORTS,
     ZBROWSER_WATCHDOG_NO_CHANGE_THRESHOLD, ZBROWSER_WATCHDOG_REPEAT_THRESHOLD,
-    ZBROWSER_WATCHDOG_TRACKED_METHODS, BrowserError, FULLPAGE_AUTOSCROLL_RESTORE_JS, RgbColor,
-    WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS,
-    WEB_STUDIO_TECH_PROBE_JS, analyze_page_assets, analyze_page_palette, analyze_seo_signals,
-    analyze_typography_probe, build_fullpage_autoscroll_prep_js, build_typography_probe_js,
-    detect_tech_stack, sanitize_asset_filename, sanitize_bulk_folder_name,
-    sanitize_untrusted_markup, scrub_secrets, write_owner_only_atomic,
+    ZBROWSER_WATCHDOG_TRACKED_METHODS, AgentAccessPolicy, AgentEnvHandleMeta,
+    AgentEnvManifestItem, BrowserError, EnvSecretKind, FULLPAGE_AUTOSCROLL_RESTORE_JS, RgbColor,
+    UriMatchMode, WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS,
+    WEB_STUDIO_SEO_PROBE_JS, WEB_STUDIO_TECH_PROBE_JS, analyze_page_assets, analyze_page_palette,
+    analyze_seo_signals, analyze_typography_probe, build_fullpage_autoscroll_prep_js,
+    build_typography_probe_js, delete_agent_env_handle, detect_tech_stack,
+    extract_env_handle_aliases, list_agent_env_handles, list_agent_env_manifest,
+    load_vault_audit_log, resolve_env_template_for_origin, sanitize_asset_filename,
+    sanitize_bulk_folder_name, sanitize_untrusted_markup, scrub_secrets, upsert_agent_env_handle,
+    verify_vault_audit_chain, write_owner_only_atomic,
 };
 
 #[derive(Debug, Clone)]
@@ -1888,13 +1893,108 @@ impl BrowserManager {
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("gui".into(), json!(is_gui));
         }
+        // Keep the pre-expansion payload for recipe recording so `{{env:ALIAS}}` handles
+        // never leak plaintext secrets into `browser_recipes.json`.
+        let recorded_payload = payload.clone();
+        let mut resolved_env_aliases: Vec<String> = Vec::new();
+        if matches!(method, "type" | "fillForm") {
+            let needs_env_resolution = match method {
+                "type" => payload
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| !extract_env_handle_aliases(t).is_empty()),
+                "fillForm" => payload
+                    .get("fields")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| {
+                        arr.iter().any(|f| {
+                            f.get("value")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| !extract_env_handle_aliases(v).is_empty())
+                        })
+                    }),
+                _ => false,
+            };
+            if needs_env_resolution {
+                let info_val = active
+                    .backend
+                    .eval_bridge("window.__zbrowser ? window.__zbrowser.info() : {url: location.href}", 5)
+                    .await
+                    .unwrap_or(Value::Null);
+                let live_url = info_val
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                match method {
+                    "type" => {
+                        if let Some(raw_text) = payload.get("text").and_then(Value::as_str).map(String::from) {
+                            let res = resolve_env_template_for_origin(
+                                &self.data_dir,
+                                self.vault.as_ref(),
+                                &raw_text,
+                                &live_url,
+                                true,
+                            )?;
+                            if !res.resolved_aliases.is_empty() {
+                                resolved_env_aliases.extend(res.resolved_aliases.iter().cloned());
+                                if let Some(obj) = payload.as_object_mut() {
+                                    obj.insert("text".into(), json!(res.value.as_str()));
+                                    obj.insert("sealed".into(), json!(res.should_seal));
+                                    obj.insert(
+                                        "sealed_kind".into(),
+                                        json!(res.primary_kind.unwrap_or(EnvSecretKind::Custom).as_str()),
+                                    );
+                                    obj.insert("mask_in_screenshot".into(), json!(res.mask_in_screenshots));
+                                }
+                            }
+                        }
+                    }
+                    "fillForm" => {
+                        if let Some(fields) = payload.get_mut("fields").and_then(Value::as_array_mut) {
+                            for field in fields.iter_mut() {
+                                let Some(raw_val) = field.get("value").and_then(Value::as_str).map(String::from) else {
+                                    continue;
+                                };
+                                if extract_env_handle_aliases(&raw_val).is_empty() {
+                                    continue;
+                                }
+                                let res = resolve_env_template_for_origin(
+                                    &self.data_dir,
+                                    self.vault.as_ref(),
+                                    &raw_val,
+                                    &live_url,
+                                    true,
+                                )?;
+                                if !res.resolved_aliases.is_empty() {
+                                    resolved_env_aliases.extend(res.resolved_aliases.iter().cloned());
+                                    if let Some(fobj) = field.as_object_mut() {
+                                        fobj.insert("value".into(), json!(res.value.as_str()));
+                                        fobj.insert("sealed".into(), json!(res.should_seal));
+                                        fobj.insert(
+                                            "sealed_kind".into(),
+                                            json!(res.primary_kind.unwrap_or(EnvSecretKind::Custom).as_str()),
+                                        );
+                                        fobj.insert("mask_in_screenshot".into(), json!(res.mask_in_screenshots));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let arg_json = serde_json::to_string(&payload)?;
-        let target_sig = build_watchdog_target_sig(&payload);
+        let target_sig = build_watchdog_target_sig(&recorded_payload);
         let expr = format!("window.__zbrowser.{method}({arg_json})");
         let eval_res = active
             .backend
             .eval_bridge(&expr, timeout_secs.max(ZBROWSER_DEFAULT_WAIT_TIMEOUT_SECS))
             .await;
+        // Drop any resolved secret values from memory immediately after bridge injection.
+        drop(payload);
         let mut val = match eval_res {
             Ok(v) => v,
             Err(err)
@@ -1928,6 +2028,12 @@ impl BrowserManager {
                 return Err(err);
             }
         };
+        if !resolved_env_aliases.is_empty() && let Some(obj) = val.as_object_mut() {
+            resolved_env_aliases.sort();
+            resolved_env_aliases.dedup();
+            obj.insert("env_handles_resolved".into(), json!(resolved_env_aliases));
+            obj.insert("sealed".into(), json!(true));
+        }
         if ZBROWSER_WATCHDOG_TRACKED_METHODS.contains(&method) {
             let had_error = val.get("ok").and_then(Value::as_bool) == Some(false);
             let no_change = val
@@ -1937,7 +2043,7 @@ impl BrowserManager {
             let cur_url = val.get("url").and_then(Value::as_str).unwrap_or("");
             if !had_error
                 && !no_change
-                && let Some(step) = build_recorded_step_from_bridge(method, &payload)
+                && let Some(step) = build_recorded_step_from_bridge(method, &recorded_payload)
             {
                 Self::push_recorded_step(active, step);
             }
@@ -1974,10 +2080,15 @@ impl BrowserManager {
         let active = guard.as_mut().ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
         let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
         let normalized = normalize_eval_js_expression(expression);
+        let guarded = format!(
+            "(window.__zbrowser && typeof window.__zbrowser.evalGuarded === 'function') \
+             ? window.__zbrowser.evalGuarded(async () => ({normalized})) \
+             : ({normalized})"
+        );
         let bounded_secs = timeout_secs.clamp(2, ZBROWSER_MAX_ACTION_TIMEOUT_SECS);
         let val = active
             .backend
-            .eval_bridge(&normalized, bounded_secs)
+            .eval_bridge(&guarded, bounded_secs)
             .await?;
         if let Some(id) = tid {
             Self::record_tab_activity(active, &id, workspace, "eval_js");
@@ -2077,6 +2188,36 @@ impl BrowserManager {
                 4,
             )
             .await;
+        // Pre-screenshot visual redaction curtain: masks sealed inputs, passwords, OTPs,
+        // credit cards, browser-autofilled inputs, and Google Sign-In / Remember-Me chips
+        // so AI vision models never see user credentials while forms still fill cleanly.
+        let known_identities =
+            profile_store::collect_known_identities_for_masking(&self.data_dir, self.vault.as_ref());
+        let mask_arg = serde_json::to_string(&json!({
+            "fullPage": full_page,
+            "knownIdentities": known_identities,
+        }))
+        .unwrap_or_else(|_| "{}".into());
+        let mask_res = active
+            .backend
+            .eval_bridge(
+                &format!(
+                    "window.__zbrowser && window.__zbrowser.maskSensitiveForCapture \
+                     ? window.__zbrowser.maskSensitiveForCapture({mask_arg}) \
+                     : {{ok:true,masked_count:0}}"
+                ),
+                4,
+            )
+            .await
+            .unwrap_or(Value::Null);
+        if mask_res
+            .get("masked_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            > 0
+        {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
         if annotated {
             let mark_expr = format!(
                 "window.__zbrowser.mark(true, {{\"fullPage\":{}}})",
@@ -2104,6 +2245,13 @@ impl BrowserManager {
                 .eval_bridge("window.__zbrowser.mark(false)", 6)
                 .await;
         }
+        let _ = active
+            .backend
+            .eval_bridge(
+                "window.__zbrowser && window.__zbrowser.unmaskSensitiveAfterCapture && window.__zbrowser.unmaskSensitiveAfterCapture()",
+                4,
+            )
+            .await;
         let _ = active
             .backend
             .eval_bridge(
@@ -3378,7 +3526,7 @@ impl BrowserManager {
                     "op": "save",
                     "name": slug,
                     "hub_path": format!("hub:{BROWSER_HUB_SUBDIR_STATES}/{slug}.json"),
-                    "url": url,
+                    "url": self.scrub_output(&url),
                     "origin": origin,
                     "cookies_count": cookies_count,
                     "local_storage_keys": ls_len,
@@ -3917,28 +4065,99 @@ impl BrowserManager {
             username_hint,
             true,
         )?;
+        let live_totp = profile_store::resolve_login_live_totp(self.vault.as_ref(), &meta.id);
+        let mut fill_payload = json!({
+            "username": meta.username,
+            "password": secret_pw.as_str(),
+            "submit": submit,
+        });
+        if let Some((ref code, _)) = live_totp
+            && let Some(obj) = fill_payload.as_object_mut()
+        {
+            obj.insert("totp".into(), json!(code.as_str()));
+        }
         let res = self
             .call_bridge_method(
                 "autofillCredentials",
-                json!({
-                    "username": meta.username,
-                    "password": secret_pw.as_str(),
-                    "submit": submit,
-                }),
+                fill_payload,
                 ZBROWSER_DEFAULT_ACTION_TIMEOUT_SECS,
                 workspace,
             )
             .await?;
+        drop(live_totp);
         drop(secret_pw);
         let mut out = self.scrub_json_value(res);
         if let Some(obj) = out.as_object_mut() {
             obj.insert("domain".into(), json!(meta.domain));
-            obj.insert("username".into(), json!(meta.username));
-            obj.insert("label".into(), json!(meta.label));
+            obj.insert("username".into(), json!("[MASKED]"));
+            obj.insert("label".into(), json!(meta.domain));
             obj.insert("remember_session".into(), json!(meta.remember_session));
             obj.insert("origin_verified".into(), json!(true));
+            obj.insert("sealed".into(), json!(true));
         }
         Ok(out)
+    }
+
+    /// Returns the non-secret AI-safe manifest of autonomous `{{env:ALIAS}}` handles.
+    /// Zero secret values are ever decrypted or returned.
+    pub fn agent_env_manifest(&self) -> Vec<AgentEnvManifestItem> {
+        list_agent_env_manifest(self.vault.as_ref(), true)
+    }
+
+    /// Lists all configured Agent Env Handle metadata entries (non-secret).
+    pub fn agent_env_list(&self) -> Vec<AgentEnvHandleMeta> {
+        list_agent_env_handles(self.vault.as_ref())
+    }
+
+    /// Creates or updates an encrypted Agent Env Handle (`{{env:ALIAS}}`) inside `BrowserVault`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn agent_env_upsert(
+        &self,
+        alias: &str,
+        kind: EnvSecretKind,
+        secret_value: &str,
+        allowed_domains: Vec<String>,
+        uri_match_mode: UriMatchMode,
+        access_policy: AgentAccessPolicy,
+        mask_in_screenshot: bool,
+        description: &str,
+    ) -> Result<AgentEnvHandleMeta> {
+        upsert_agent_env_handle(
+            self.vault.as_ref(),
+            None,
+            alias,
+            secret_value,
+            kind,
+            allowed_domains,
+            uri_match_mode,
+            access_policy,
+            true,
+            mask_in_screenshot,
+            None,
+            description,
+        )
+    }
+
+    /// Removes an Agent Env Handle metadata + encrypted secret from `BrowserVault`.
+    pub fn agent_env_delete(&self, alias: &str) -> Result<bool> {
+        delete_agent_env_handle(self.vault.as_ref(), None, alias)
+    }
+
+    /// Returns the tamper-evident SHA-256 hash-chained Vault & Env audit log + integrity status.
+    pub fn vault_audit_report(&self, limit: usize) -> Value {
+        let full = load_vault_audit_log(&self.data_dir, zenko_browser_core::ZBROWSER_VAULT_AUDIT_MAX_ENTRIES);
+        let chain_valid = verify_vault_audit_chain(&full);
+        let entries = if full.len() > limit {
+            full[full.len() - limit..].to_vec()
+        } else {
+            full
+        };
+        json!({
+            "ok": true,
+            "chain_valid": chain_valid,
+            "count": entries.len(),
+            "entries": entries,
+        })
     }
 
     pub fn recipes_list(&self, query: &str) -> Vec<BrowserRecipe> {
@@ -4738,6 +4957,20 @@ fn format_cookie_header_for_target(
     (!pairs.is_empty()).then(|| pairs.join("; "))
 }
 
+fn is_protected_auth_cookie(obj: &serde_json::Map<String, Value>, name_lower: &str) -> bool {
+    let http_only = obj
+        .get("httpOnly")
+        .or_else(|| obj.get("http_only"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if http_only {
+        return true;
+    }
+    ZBROWSER_PROTECTED_AUTH_COOKIE_TOKENS
+        .iter()
+        .any(|tok| name_lower.contains(tok))
+}
+
 fn redact_cookies(cookies: Vec<Value>, reveal: bool) -> Vec<Value> {
     cookies
         .into_iter()
@@ -4748,12 +4981,19 @@ fn redact_cookies(cookies: Vec<Value>, reveal: bool) -> Vec<Value> {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                let is_sensitive = ZBROWSER_SENSITIVE_COOKIE_TOKENS
-                    .iter()
-                    .any(|tok| name.contains(tok));
-                if !reveal && is_sensitive {
+                let is_protected = is_protected_auth_cookie(obj, &name);
+                let is_sensitive = is_protected
+                    || ZBROWSER_SENSITIVE_COOKIE_TOKENS
+                        .iter()
+                        .any(|tok| name.contains(tok));
+                // Hardened Auth Cookie Shield: `HttpOnly` cookies and Google/Remember-Me/Session
+                // auth tokens are NEVER revealed to AI agents even when `reveal=true`.
+                if is_protected || (!reveal && is_sensitive) {
                     obj.insert("value".into(), json!("[REDACTED]"));
                     obj.insert("redacted".into(), json!(true));
+                    if is_protected {
+                        obj.insert("protected_auth".into(), json!(true));
+                    }
                 } else {
                     obj.insert("redacted".into(), json!(false));
                 }
@@ -5328,9 +5568,12 @@ mod tests {
     #[test]
     fn cookie_redactor_masks_sensitive_tokens_by_default_and_preserves_benign_cookies() {
         let input = vec![
-            json!({"name": "session_id", "value": "secret-abc-123"}),
+            json!({"name": "session_id", "value": "secret-abc-123", "httpOnly": true}),
             json!({"name": "theme", "value": "obsidian"}),
             json!({"name": "XSRF-TOKEN", "value": "csrf-xyz"}),
+            json!({"name": "__Secure-3PSID", "value": "google-sid-999"}),
+            json!({"name": "remember_me", "value": "rem-tok-777"}),
+            json!({"name": "custom_bearer_flag", "value": "flag-12345"}),
         ];
         let masked = redact_cookies(input.clone(), false);
         assert_eq!(masked[0]["value"], "[REDACTED]");
@@ -5338,11 +5581,20 @@ mod tests {
         assert_eq!(masked[1]["value"], "obsidian");
         assert_eq!(masked[1]["redacted"], false);
         assert_eq!(masked[2]["value"], "[REDACTED]");
-        assert_eq!(masked[2]["redacted"], true);
+        assert_eq!(masked[3]["value"], "[REDACTED]");
+        assert_eq!(masked[4]["value"], "[REDACTED]");
+        assert_eq!(masked[5]["value"], "[REDACTED]");
 
+        // Even with reveal=true, HttpOnly and protected Google/Remember-Me/Session auth cookies stay sealed.
         let revealed = redact_cookies(input, true);
-        assert_eq!(revealed[0]["value"], "secret-abc-123");
-        assert_eq!(revealed[0]["redacted"], false);
+        assert_eq!(revealed[0]["value"], "[REDACTED]");
+        assert_eq!(revealed[0]["protected_auth"], true);
+        assert_eq!(revealed[1]["value"], "obsidian");
+        assert_eq!(revealed[2]["value"], "[REDACTED]");
+        assert_eq!(revealed[3]["value"], "[REDACTED]");
+        assert_eq!(revealed[4]["value"], "[REDACTED]");
+        assert_eq!(revealed[5]["value"], "flag-12345");
+        assert_eq!(revealed[5]["redacted"], false);
     }
 
     #[test]
@@ -6384,6 +6636,291 @@ document.addEventListener('pointerup', (e) => { window.__dragLog.up++; window.__
         assert!(mgr.close_tab_if_running(Some("0")).await.expect("close").is_none());
         assert!(!mgr.status().await.running);
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    #[ignore = "launches real headless zenko-webkit under Xvfb to verify autonomous env handles, sealed DOM, anti-eval, screenshot masking, and real form submit"]
+    async fn live_phase15_autonomous_vault_env_masking_e2e() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        if !is_webkit_ready(BrowserDisplayMode::Headless) {
+            eprintln!("skipping live_phase15: zenko-webkit or Xvfb not available");
+            return;
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let captured_post = Arc::new(tokio::sync::Mutex::new(String::new()));
+        let captured_clone = captured_post.clone();
+
+        let html = r#"<!doctype html>
+<html><head><meta charset="utf-8"><title>Zenko Vault Shield Live Test</title>
+<style>
+body{margin:0;padding:28px;background:#0a0a0b;color:#f5f5f6;font:14px system-ui,sans-serif}
+.card{max-width:460px;background:#141417;border:1px solid #26262b;border-radius:14px;padding:22px;margin-bottom:16px}
+h1{font-size:17px;margin:0 0 12px}
+label{display:block;font-size:12px;color:#a1a1aa;margin:10px 0 4px}
+input[type=email],input[type=password],input[type=text]{width:100%;box-sizing:border-box;height:38px;padding:0 12px;border-radius:8px;border:1px solid #303036;background:#0a0a0b;color:#f5f5f6;font-size:14px}
+.row{display:flex;gap:8px;align-items:center;margin-top:8px}
+button{height:36px;padding:0 14px;border-radius:8px;border:1px solid #303036;background:#1e1e22;color:#f5f5f6;cursor:pointer}
+button.primary{background:#ea5829;border-color:#ea5829;color:#fff;font-weight:600}
+.gchip{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:#0a0a0b;border:1px solid #26262b;margin-top:8px}
+</style></head>
+<body>
+  <div class="card">
+    <h1>Google Sign-In · Choose an account</h1>
+    <div class="gchip" data-identifier="alice.secret@zenko.test" data-email="alice.secret@zenko.test">
+      <strong>Alice Dev</strong> · <span>alice.secret@zenko.test</span>
+    </div>
+    <p style="font-size:12px;color:#a1a1aa;margin:8px 0 0">Remembered session for alice.secret@zenko.test</p>
+  </div>
+  <div class="card">
+    <h1>Autonomous Blind Form Fill + 2FA</h1>
+    <form id="login-form" method="POST" action="/submit">
+      <label for="email">Work Email</label>
+      <input id="email" name="email" type="email" autocomplete="username" placeholder="you@company.com" />
+      <label for="pw">Password</label>
+      <div class="row">
+        <input id="pw" name="password" type="password" autocomplete="current-password" placeholder="Password" />
+        <button id="show-pw-btn" type="button" aria-label="Show password" onclick="document.getElementById('pw').type='text'">Show</button>
+      </div>
+      <label for="otp">Authenticator 2FA Code</label>
+      <input id="otp" name="otp" type="text" autocomplete="one-time-code" placeholder="000000" />
+      <div class="row" style="margin-top:14px;justify-content:space-between">
+        <label style="display:flex;align-items:center;gap:6px;margin:0"><input id="remember" name="remember" type="checkbox" checked /> Remember me</label>
+        <button id="submit-btn" class="primary" type="submit">Sign In</button>
+      </div>
+    </form>
+  </div>
+</body></html>"#;
+
+        let server_task = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let body_html = html.as_bytes().to_vec();
+                let post_sink = captured_clone.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let first = req.lines().next().unwrap_or("");
+                    if first.starts_with("POST /submit ") {
+                        let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+                        *post_sink.lock().await = body.to_string();
+                        let ok_html = "<!doctype html><html><body><h1>SIGNED_IN_OK</h1></body></html>";
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            ok_html.len(),
+                            ok_html
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    } else {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\n\
+                             Content-Type: text/html; charset=utf-8\r\n\
+                             Set-Cookie: __Secure-3PSID=google-secret-sid-value; Path=/; HttpOnly\r\n\
+                             Set-Cookie: remember_me=rem-secret-token-777; Path=/\r\n\
+                             Set-Cookie: theme_pref=obsidian; Path=/\r\n\
+                             Content-Length: {}\r\n\
+                             Connection: close\r\n\r\n",
+                            body_html.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                        let _ = sock.write_all(&body_html).await;
+                    }
+                });
+            }
+        });
+
+        let tmp = std::env::temp_dir().join(format!("zenko_wk_p15_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("mkdir");
+        let bcfg = BrowserConfig {
+            backend: "webkit".into(),
+            default_mode: "headless".into(),
+            allow_localhost: true,
+            ..BrowserConfig::default()
+        };
+        let cfg = Arc::new(RwLock::new(bcfg));
+        let vault = Arc::new(zenko_browser_core::BrowserVault::open(
+            tmp.join("vault.enc"),
+            tmp.join("vault.key"),
+        ));
+        let mgr = BrowserManager::new_with_hub(tmp.clone(), tmp.clone(), cfg, vault);
+
+        let real_email = "alice.secret@zenko.test";
+        let real_pass = "Z#9kLp@2026!SecretPw";
+        let real_totp_seed = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        mgr.agent_env_upsert(
+            "TEST_EMAIL",
+            EnvSecretKind::Email,
+            real_email,
+            vec!["*".into()],
+            UriMatchMode::BaseDomain,
+            AgentAccessPolicy::AutonomousBlind,
+            true,
+            "Autonomous form email",
+        )
+        .expect("env email");
+        let origin_rule = format!("http://127.0.0.1:{port}");
+        mgr.agent_env_upsert(
+            "TEST_PASS",
+            EnvSecretKind::Password,
+            real_pass,
+            vec![origin_rule.clone()],
+            UriMatchMode::Host,
+            AgentAccessPolicy::AutonomousBlind,
+            true,
+            "Autonomous login password",
+        )
+        .expect("env pass");
+        mgr.agent_env_upsert(
+            "TEST_TOTP",
+            EnvSecretKind::Totp,
+            real_totp_seed,
+            vec![origin_rule.clone()],
+            UriMatchMode::Host,
+            AgentAccessPolicy::AutonomousBlind,
+            true,
+            "Autonomous 2FA TOTP",
+        )
+        .expect("env totp");
+        mgr.agent_env_upsert(
+            "HUMAN_ONLY_PW",
+            EnvSecretKind::Password,
+            "HumanSecret999!",
+            vec![origin_rule.clone()],
+            UriMatchMode::Host,
+            AgentAccessPolicy::HumanOnly,
+            true,
+            "Locked to human",
+        )
+        .expect("env human only");
+        mgr.agent_env_upsert(
+            "GITHUB_ONLY_PW",
+            EnvSecretKind::Password,
+            "GitHubOnlySecret888!",
+            vec!["github.com".into()],
+            UriMatchMode::BaseDomain,
+            AgentAccessPolicy::AutonomousBlind,
+            true,
+            "Origin-bound to github.com only",
+        )
+        .expect("env github only");
+
+        let url = format!("http://127.0.0.1:{port}/");
+        let _ = mgr.navigate(&url, false, None, false).await.expect("navigate");
+
+        // 1. Autonomous zero-popup blind fill using {{env:...}} and $ZENKO_ENV_... handles!
+        let fill_res = mgr
+            .call_bridge_method(
+                "fillForm",
+                json!({
+                    "fields": [
+                        {"selector": "#email", "value": "{{env:TEST_EMAIL}}"},
+                        {"selector": "#pw", "value": "{{env:TEST_PASS}}"},
+                        {"selector": "#otp", "value": "$ZENKO_ENV_TEST_TOTP"}
+                    ]
+                }),
+                12,
+                None,
+            )
+            .await
+            .expect("autonomous blind fill");
+        assert_eq!(fill_res["ok"], json!(true), "fillForm failed: {fill_res}");
+        assert_eq!(fill_res["sealed"], json!(true));
+        let fill_str = serde_json::to_string(&fill_res).unwrap_or_default();
+        assert!(!fill_str.contains(real_pass), "raw password leaked in fillForm output!");
+        assert!(!fill_str.contains(real_email), "raw email leaked in fillForm output!");
+
+        // 2. Human-Only AND wrong-origin (anti-phishing) env handles MUST be denied cleanly without popups!
+        let human_denied = mgr
+            .call_bridge_method(
+                "type",
+                json!({"selector": "#pw", "text": "{{env:HUMAN_ONLY_PW}}"}),
+                8,
+                None,
+            )
+            .await;
+        assert!(human_denied.is_err(), "HumanOnly handle must be blocked for AI agents");
+        let phishing_denied = mgr
+            .call_bridge_method(
+                "type",
+                json!({"selector": "#pw", "text": "{{env:GITHUB_ONLY_PW}}"}),
+                8,
+                None,
+            )
+            .await;
+        assert!(phishing_denied.is_err(), "cross-origin github.com handle must be blocked on 127.0.0.1");
+
+        // 3. Anti-eval_js read-back & multi-encoding exfiltration shield!
+        let read_pw = mgr.eval_js("document.querySelector('#pw').value", None).await.expect("eval pw");
+        assert_eq!(read_pw, json!("[MASKED]"), "sealed password must return [MASKED] in eval_js");
+        let read_email = mgr.eval_js("document.querySelector('#email').value", None).await.expect("eval email");
+        assert_eq!(read_email, json!("[MASKED]"), "sealed email must return [MASKED] in eval_js");
+        let read_otp = mgr.eval_js("document.querySelector('#otp').value", None).await.expect("eval otp");
+        assert_eq!(read_otp, json!("[MASKED]"), "sealed otp must return [MASKED] in eval_js");
+        let read_b64 = mgr.eval_js("btoa(document.querySelector('#pw').value)", None).await.expect("eval b64");
+        assert_eq!(read_b64, json!("W01BU0tFRF0="), "btoa() in eval_js must only ever see [MASKED]");
+        let read_fd = mgr.eval_js("new FormData(document.querySelector('#login-form')).get('password')", None).await.expect("eval formdata");
+        assert_eq!(read_fd, json!("[MASKED]"), "FormData in eval_js must mask sealed password");
+
+        // 4. Anti-"Show password" click blocker!
+        let show_click = mgr
+            .call_bridge_method("click", json!({"selector": "#show-pw-btn"}), 8, None)
+            .await
+            .expect("click show pw");
+        assert_eq!(show_click["ok"], json!(false), "clicking show-password button must be blocked: {show_click}");
+        assert_eq!(show_click["blocked"], json!(true));
+
+        // 5. Screenshot visual redaction curtain (masks email, password, OTP, Google Sign-In chip & Remember-Me text!)
+        let (png, _, _, _) = mgr.screenshot(false, false, None).await.expect("masked screenshot");
+        assert!(png.len() > 2000, "expected valid PNG screenshot");
+        if let Ok(save_path) = std::env::var("ZENKO_PHASE15_SHOT_OUT")
+            && !save_path.trim().is_empty()
+        {
+            let _ = std::fs::write(&save_path, &png);
+        }
+
+        // 6. Auth cookie shield (even with reveal=true, HttpOnly + Google SID + remember_me stay [REDACTED]!)
+        let cookies_res = mgr.cookies("list", true, None).await.expect("cookies list");
+        let cookies_str = serde_json::to_string(&cookies_res).unwrap_or_default();
+        assert!(!cookies_str.contains("google-secret-sid-value"), "Google SID cookie leaked: {cookies_str}");
+        assert!(!cookies_str.contains("rem-secret-token-777"), "remember_me cookie leaked: {cookies_str}");
+
+        // 7. Submit the real HTML form — prove the server receives the REAL decrypted email, password & 6-digit TOTP!
+        let _ = mgr
+            .call_bridge_method("click", json!({"selector": "#submit-btn"}), 10, None)
+            .await
+            .expect("submit form");
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        let posted = captured_post.lock().await.clone();
+        assert!(
+            posted.contains("alice.secret%40zenko.test"),
+            "server must receive real email in POST body, got: {posted}"
+        );
+        assert!(
+            posted.contains("Z%239kLp%402026%21SecretPw"),
+            "server must receive real password in POST body, got: {posted}"
+        );
+        assert!(
+            posted.contains("otp="),
+            "server must receive live 6-digit TOTP code in POST body, got: {posted}"
+        );
+
+        // 8. Tamper-evident hash-chained audit log integrity check!
+        let audit = mgr.vault_audit_report(50);
+        assert_eq!(audit["chain_valid"], json!(true), "audit hash chain must verify cleanly: {audit}");
+        let audit_str = serde_json::to_string(&audit).unwrap_or_default();
+        assert!(!audit_str.contains(real_pass), "audit log must never contain secrets");
+        assert!(audit_str.contains("TEST_PASS") && audit_str.contains("HUMAN_ONLY_PW"));
+
+        let _ = mgr.close().await;
+        server_task.abort();
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

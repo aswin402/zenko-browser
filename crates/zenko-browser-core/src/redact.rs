@@ -2,6 +2,8 @@
 //! for browser network traces, console logs, DOM trees, and HAR exports.
 
 use crate::constants::BROWSER_REDACTED_PLACEHOLDER;
+use crate::crypto::hex_encode_lower;
+use base64::Engine as _;
 use serde_json::Value;
 
 const BROWSER_SECRET_TOKEN_PREFIXES: &[&str] = &[
@@ -199,18 +201,76 @@ fn match_pem_private_key(work: &str, start: usize) -> Option<usize> {
     }
 }
 
+fn percent_encode_js_component(raw: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(raw.len());
+    for &b in raw.as_bytes() {
+        let unescaped = b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')');
+        if unescaped {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+fn expand_secret_exfiltration_variants(known_secrets: &[String]) -> Vec<String> {
+    let mut variants: Vec<String> = Vec::with_capacity(known_secrets.len() * 6);
+    for raw in known_secrets {
+        let trimmed = raw.trim();
+        if trimmed.len() < 6 {
+            continue;
+        }
+        variants.push(trimmed.to_string());
+        let bytes = trimmed.as_bytes();
+        let b64_std = base64::engine::general_purpose::STANDARD.encode(bytes);
+        if b64_std.len() >= 8 {
+            variants.push(b64_std);
+        }
+        let b64_nopad = base64::engine::general_purpose::STANDARD_NO_PAD.encode(bytes);
+        if b64_nopad.len() >= 8 {
+            variants.push(b64_nopad);
+        }
+        let b64_url = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+        if b64_url.len() >= 8 {
+            variants.push(b64_url);
+        }
+        let hex_lo = hex_encode_lower(bytes);
+        if hex_lo.len() >= 12 {
+            let hex_hi = hex_lo.to_ascii_uppercase();
+            variants.push(hex_lo);
+            variants.push(hex_hi);
+        }
+        let pct = percent_encode_js_component(trimmed);
+        if pct != trimmed && pct.len() >= 6 {
+            let pct_lo = pct.to_ascii_lowercase();
+            variants.push(pct);
+            if pct_lo != trimmed {
+                variants.push(pct_lo);
+            }
+        }
+        let rev: String = trimmed.chars().rev().collect();
+        if rev != trimmed && rev.len() >= 6 {
+            variants.push(rev);
+        }
+    }
+    variants.sort_unstable_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+    variants.dedup();
+    variants
+}
+
 /// Deterministic zero-regex scrubber for browser outputs, network traces, and HAR exports.
+/// Also neutralizes common prompt-injection exfiltration transforms (Base64, Base64URL,
+/// hex, URL percent-encoding, and reversed strings) of known vault secrets.
 pub fn scrub_secrets(input: &str, known_secrets: &[String]) -> String {
     let mut work = input.to_string();
-    let mut sorted_known: Vec<&str> = known_secrets
-        .iter()
-        .map(|s| s.trim())
-        .filter(|s| s.len() >= 6)
-        .collect();
-    sorted_known.sort_unstable_by(|a, b| b.len().cmp(&a.len()));
-    for trimmed in sorted_known {
-        if work.contains(trimmed) {
-            work = work.replace(trimmed, BROWSER_REDACTED_PLACEHOLDER);
+    for variant in expand_secret_exfiltration_variants(known_secrets) {
+        if work.contains(variant.as_str()) {
+            work = work.replace(variant.as_str(), BROWSER_REDACTED_PLACEHOLDER);
         }
     }
 
@@ -414,6 +474,22 @@ mod tests {
         assert_eq!(out["access_token"], "[REDACTED]");
         assert_eq!(out["prompt_tokens"], "1024");
         assert_eq!(out["nested"]["note"], "[REDACTED]");
+    }
+
+    #[test]
+    fn scrub_secrets_blocks_encoded_and_reversed_exfiltration_transforms() {
+        let secret = "Z#9kLp@2026!Secret".to_string();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(secret.as_bytes());
+        let hex = hex_encode_lower(secret.as_bytes());
+        let pct = percent_encode_js_component(&secret);
+        let rev: String = secret.chars().rev().collect();
+        let payload = format!("b64={b64} hex={hex} pct={pct} rev={rev}");
+        let scrubbed = scrub_secrets(&payload, &[secret]);
+        assert!(!scrubbed.contains(&b64));
+        assert!(!scrubbed.contains(&hex));
+        assert!(!scrubbed.contains(&pct));
+        assert!(!scrubbed.contains(&rev));
+        assert_eq!(scrubbed, "b64=[REDACTED] hex=[REDACTED] pct=[REDACTED] rev=[REDACTED]");
     }
 
     #[test]

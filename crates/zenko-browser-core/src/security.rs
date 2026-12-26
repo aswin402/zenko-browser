@@ -126,6 +126,45 @@ impl OriginMatchDecision {
     }
 }
 
+/// Bitwarden-style configurable URI match mode for per-credential and per-env-handle scope control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UriMatchMode {
+    /// Same non-shared registrable domain (`eTLD+1`) or exact tenant host for shared suffixes.
+    #[default]
+    BaseDomain,
+    /// Exact hostname + port match (`accounts.google.com` will NOT match `mail.google.com`).
+    Host,
+    /// Active URL must start with the saved URL prefix (origin + path prefix).
+    StartsWith,
+    /// Exact origin + path + query match (fragment ignored).
+    Exact,
+    /// Explicitly disabled — never autofills automatically.
+    Never,
+}
+
+impl UriMatchMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BaseDomain => "base_domain",
+            Self::Host => "host",
+            Self::StartsWith => "starts_with",
+            Self::Exact => "exact",
+            Self::Never => "never",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "host" | "exact_host" => Self::Host,
+            "starts_with" | "prefix" => Self::StartsWith,
+            "exact" | "exact_url" => Self::Exact,
+            "never" | "none" | "disabled" => Self::Never,
+            _ => Self::BaseDomain,
+        }
+    }
+}
+
 /// AEAD-authenticated per-credential policy stored inside `vault.enc` under
 /// `zbrowser_login_guard:<id>` so tampering with plaintext `browser_logins.json`
 /// can never redirect a saved credential to an attacker domain or escalate AI agent access.
@@ -140,6 +179,12 @@ pub struct VaultCredentialPolicy {
     pub agent_autofill_allowed: bool,
     #[serde(default = "default_true_sec")]
     pub require_https: bool,
+    #[serde(default)]
+    pub uri_match_mode: UriMatchMode,
+    #[serde(default)]
+    pub has_totp: bool,
+    #[serde(default)]
+    pub env_alias: String,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]
@@ -366,6 +411,84 @@ pub fn is_credential_origin_match(
     OriginMatchDecision::Denied(
         "active page domain does not match saved credential origin (anti-phishing guard)",
     )
+}
+
+/// Bitwarden-style URI match check supporting `BaseDomain`, `Host`, `StartsWith`, `Exact`, and `Never`
+/// (with IDN homograph rejection and HTTPS enforcement).
+pub fn match_credential_uri(
+    active_page_url: &str,
+    bound_origin_or_url: &str,
+    mode: UriMatchMode,
+    require_https: bool,
+) -> OriginMatchDecision {
+    if mode == UriMatchMode::Never {
+        return OriginMatchDecision::Denied("credential URI match mode is set to Never");
+    }
+    let Some(active) = canonical_origin(active_page_url) else {
+        return OriginMatchDecision::Denied("active page is not a valid http(s) origin");
+    };
+    if require_https && !active.is_secure_context {
+        return OriginMatchDecision::Denied(
+            "refused to autofill credentials on insecure plaintext HTTP page",
+        );
+    }
+    if detect_idn_spoof(&active.host).suspicious {
+        return OriginMatchDecision::Denied(
+            "blocked autofill on suspicious IDN/punycode homograph domain",
+        );
+    }
+    let base_decision = is_credential_origin_match(active_page_url, bound_origin_or_url, require_https);
+    match mode {
+        UriMatchMode::BaseDomain => base_decision,
+        UriMatchMode::Host => match base_decision {
+            OriginMatchDecision::ExactOrigin => OriginMatchDecision::ExactOrigin,
+            OriginMatchDecision::SameRegistrableDomain => OriginMatchDecision::Denied(
+                "URI match mode `host` requires exact hostname match",
+            ),
+            denied => denied,
+        },
+        UriMatchMode::StartsWith => {
+            if base_decision != OriginMatchDecision::ExactOrigin {
+                return OriginMatchDecision::Denied(
+                    "URI match mode `starts_with` requires exact origin match",
+                );
+            }
+            let a_clean = active_page_url.trim().split('#').next().unwrap_or("");
+            let b_clean = bound_origin_or_url.trim().split('#').next().unwrap_or("");
+            match a_clean.starts_with(b_clean) {
+                true => OriginMatchDecision::ExactOrigin,
+                false => OriginMatchDecision::Denied(
+                    "active URL does not match required `starts_with` prefix",
+                ),
+            }
+        }
+        UriMatchMode::Exact => {
+            if base_decision != OriginMatchDecision::ExactOrigin {
+                return OriginMatchDecision::Denied(
+                    "URI match mode `exact` requires exact origin match",
+                );
+            }
+            let a_clean = active_page_url
+                .trim()
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim_end_matches('/');
+            let b_clean = bound_origin_or_url
+                .trim()
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .trim_end_matches('/');
+            match a_clean == b_clean {
+                true => OriginMatchDecision::ExactOrigin,
+                false => OriginMatchDecision::Denied(
+                    "active URL does not exactly match bound credential URL",
+                ),
+            }
+        }
+        UriMatchMode::Never => OriginMatchDecision::Denied("credential URI match mode is Never"),
+    }
 }
 
 /// Strips query strings and fragments before persisting a URL into `SavedLoginMeta.url`.

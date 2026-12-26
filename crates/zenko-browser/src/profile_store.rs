@@ -13,13 +13,15 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use zenko_browser_core::{
     BrowserBookmark, BrowserConfig, BrowserDisplayMode, BrowserError, BrowserHistoryEntry,
-    BrowserRecipe, BrowserSecretStore, Result, SavedLoginMeta, VaultCredentialPolicy,
-    ZBROWSER_BATCH_MAX_STEPS, ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BRIDGE_VERSION,
-    ZBROWSER_HISTORY_FILENAME, ZBROWSER_RECIPES_FILENAME, ZBROWSER_SAVED_LOGINS_FILENAME,
-    ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES, ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
-    canonical_origin, find_browser_search_engine, is_credential_origin_match,
-    load_vault_credential_policy, remove_vault_credential_policy, sanitize_credential_meta_url,
-    save_vault_credential_policy, write_owner_only_atomic,
+    BrowserRecipe, BrowserSecretStore, EnvSecretKind, OriginMatchDecision, Result, SavedLoginMeta,
+    UriMatchMode, VaultCredentialPolicy, ZBROWSER_BATCH_MAX_STEPS, ZBROWSER_BOOKMARKS_FILENAME,
+    ZBROWSER_BRIDGE_VERSION, ZBROWSER_HISTORY_FILENAME, ZBROWSER_RECIPES_FILENAME,
+    ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES,
+    ZBROWSER_VAULT_LOGIN_KEY_PREFIX, append_vault_audit_event, canonical_origin,
+    find_browser_search_engine, generate_live_totp, is_credential_origin_match,
+    list_agent_env_handles, load_vault_credential_policy, match_credential_uri, parse_totp_spec,
+    remove_vault_credential_policy, sanitize_credential_meta_url, save_vault_credential_policy,
+    vault_env_key, vault_totp_key_for_login, write_owner_only_atomic,
 };
 use zeroize::Zeroizing;
 
@@ -344,6 +346,15 @@ pub fn save_encrypted_login_with_policy(
                 .map(|p| p.agent_autofill_allowed)
                 .unwrap_or(agent_autofill_allowed),
             require_https: true,
+            uri_match_mode: prev_pol
+                .as_ref()
+                .map(|p| p.uri_match_mode)
+                .unwrap_or(UriMatchMode::BaseDomain),
+            has_totp: prev_pol.as_ref().map(|p| p.has_totp).unwrap_or(false),
+            env_alias: prev_pol
+                .as_ref()
+                .map(|p| p.env_alias.clone())
+                .unwrap_or_default(),
             created_at: prev_pol
                 .as_ref()
                 .map(|p| p.created_at.clone())
@@ -373,6 +384,9 @@ pub fn save_encrypted_login_with_policy(
         username: clean_user.to_string(),
         agent_autofill_allowed,
         require_https: true,
+        uri_match_mode: UriMatchMode::BaseDomain,
+        has_totp: false,
+        env_alias: String::new(),
         created_at: now.clone(),
         last_used_at: String::new(),
         use_count: 0,
@@ -413,12 +427,80 @@ pub fn delete_saved_login(
     });
     for rid in &removed_ids {
         let _ = vault.remove_secret(&vault_key_for_login(rid));
+        let _ = vault.remove_secret(&vault_totp_key_for_login(rid));
         let _ = remove_vault_credential_policy(vault, rid);
     }
     if !removed_ids.is_empty() {
         save_login_metas(data_dir, &list)?;
     }
     Ok(!removed_ids.is_empty())
+}
+
+/// Validates and stores an encrypted RFC 6238 TOTP secret (`otpauth://` URI or raw Base32)
+/// linked to a saved login ID inside `BrowserVault`, updating the AEAD policy flag.
+pub fn set_login_totp_secret(
+    vault: &dyn BrowserSecretStore,
+    login_id: &str,
+    raw_totp_or_uri: &str,
+) -> Result<()> {
+    let trimmed = raw_totp_or_uri.trim();
+    if trimmed.is_empty() {
+        let _ = vault.remove_secret(&vault_totp_key_for_login(login_id));
+        if let Some(mut pol) = load_vault_credential_policy(vault, login_id) {
+            pol.has_totp = false;
+            let _ = save_vault_credential_policy(vault, login_id, &pol);
+        }
+        return Ok(());
+    }
+    let _ = parse_totp_spec(trimmed)?;
+    vault.set_secret(&vault_totp_key_for_login(login_id), trimmed)?;
+    if let Some(mut pol) = load_vault_credential_policy(vault, login_id) {
+        pol.has_totp = true;
+        save_vault_credential_policy(vault, login_id, &pol)?;
+    }
+    Ok(())
+}
+
+/// Computes a live RFC 6238 TOTP code for a saved login if one is enrolled.
+pub fn resolve_login_live_totp(
+    vault: &dyn BrowserSecretStore,
+    login_id: &str,
+) -> Option<(Zeroizing<String>, u64)> {
+    let raw = vault
+        .get_secret(&vault_totp_key_for_login(login_id))
+        .ok()
+        .flatten()?;
+    generate_live_totp(raw.as_str()).ok()
+}
+
+/// Collects non-empty saved usernames/emails & identity env handle values strictly for
+/// in-page pre-screenshot visual redaction (Google Sign-In / Remember-Me / account chips).
+/// Callers MUST NEVER return this list to LLM tool outputs or logs.
+pub fn collect_known_identities_for_masking(
+    data_dir: &Path,
+    vault: &dyn BrowserSecretStore,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in load_login_metas(data_dir) {
+        let u = m.username.trim();
+        if u.len() >= 5 && !out.iter().any(|x| x.eq_ignore_ascii_case(u)) {
+            out.push(u.to_string());
+        }
+    }
+    for h in list_agent_env_handles(vault) {
+        if !h.mask_in_screenshots {
+            continue;
+        }
+        if matches!(h.kind, EnvSecretKind::Email | EnvSecretKind::Username)
+            && let Ok(Some(val)) = vault.get_secret(&vault_env_key(&h.alias))
+        {
+            let trimmed = val.trim();
+            if trimmed.len() >= 5 && !out.iter().any(|x| x.eq_ignore_ascii_case(trimmed)) {
+                out.push(trimmed.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// Origin-bound, AEAD-policy-enforced credential resolution for BOTH AI agents and humans.
@@ -508,18 +590,43 @@ pub fn resolve_login_secret_for_origin(
     }
 
     // Verify AEAD-authenticated policy inside `vault.enc` (blocks plaintext `browser_logins.json` tampering!).
+    let actor = match for_agent {
+        true => "agent",
+        false => "human",
+    };
     if let Some(mut pol) = load_vault_credential_policy(vault, &matched.id) {
-        if let zenko_browser_core::OriginMatchDecision::Denied(reason) =
-            is_credential_origin_match(active_page_url, &pol.origin, pol.require_https)
-        {
+        if let OriginMatchDecision::Denied(reason) = match_credential_uri(
+            active_page_url,
+            &pol.origin,
+            pol.uri_match_mode,
+            pol.require_https,
+        ) {
+            let _ = append_vault_audit_event(
+                data_dir,
+                actor,
+                "login_autofill",
+                &matched.id,
+                &active_origin.origin,
+                "denied",
+                &reason,
+            );
             return Err(BrowserError::PolicyDenied(format!(
                 "blocked autofill (AEAD vault origin mismatch for `{}` on `{}`): {reason}",
                 pol.origin, active_origin.origin
             )));
         }
         if for_agent && !pol.agent_autofill_allowed {
+            let _ = append_vault_audit_event(
+                data_dir,
+                actor,
+                "login_autofill",
+                &matched.id,
+                &active_origin.origin,
+                "denied",
+                "credential locked to Human-Only",
+            );
             return Err(BrowserError::PolicyDenied(format!(
-                "credential `{}` ({}) is locked to Human-Only — enable 'Allow AI Agent' in zenko://settings -> Vault to permit agent autofill",
+                "credential `{}` ({}) is locked to Human-Only — enable 'Autonomous AI Blind Fill' in zenko://settings -> Vault to permit agent autofill",
                 matched.domain, matched.username
             )));
         }
@@ -536,6 +643,15 @@ pub fn resolve_login_secret_for_origin(
                 matched.domain, matched.username
             ))
         })?;
+    let _ = append_vault_audit_event(
+        data_dir,
+        actor,
+        "login_autofill",
+        &matched.id,
+        &active_origin.origin,
+        "allowed",
+        "origin-verified blind autofill",
+    );
     Ok((matched, secret))
 }
 
