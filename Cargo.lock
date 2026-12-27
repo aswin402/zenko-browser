@@ -3836,7 +3836,7 @@ dependencies = [
 
 [[package]]
 name = "zenko-browser"
-version = "0.1.30"
+version = "0.1.31"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3858,7 +3858,7 @@ dependencies = [
 
 [[package]]
 name = "zenko-browser-core"
-version = "0.1.30"
+version = "0.1.31"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -3875,7 +3875,7 @@ dependencies = [
 
 [[package]]
 name = "zenko-ui"
-version = "0.1.30"
+version = "0.1.31"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -3886,7 +3886,7 @@ dependencies = [
 
 [[package]]
 name = "zenko-webkit"
-version = "0.1.30"
+version = "0.1.31"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -3903,7 +3903,7 @@ dependencies = [
 
 [[package]]
 name = "zenko-webkit-ext"
-version = "0.1.30"
+version = "0.1.31"
 dependencies = [
  "libc",
  "zenko-browser-core",

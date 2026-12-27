@@ -31,7 +31,7 @@ use crate::png_diff::{decode_png_rgba, diff_png_bytes};
 use crate::ssrf::validate_browser_url;
 use crate::webkit::WebKitBackend;
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -56,14 +56,20 @@ use zenko_browser_core::{
     ZBROWSER_SENSITIVE_ACTION_KEYWORDS, ZBROWSER_SENSITIVE_COOKIE_TOKENS, ZBROWSER_TASTE_VIEWPORTS,
     ZBROWSER_WATCHDOG_NO_CHANGE_THRESHOLD, ZBROWSER_WATCHDOG_REPEAT_THRESHOLD,
     ZBROWSER_WATCHDOG_TRACKED_METHODS, AgentAccessPolicy, AgentEnvHandleMeta,
-    AgentEnvManifestItem, BrowserError, EnvSecretKind, FULLPAGE_AUTOSCROLL_RESTORE_JS, RgbColor,
-    UriMatchMode, WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS,
-    WEB_STUDIO_SEO_PROBE_JS, WEB_STUDIO_TECH_PROBE_JS, analyze_page_assets, analyze_page_palette,
-    analyze_seo_signals, analyze_typography_probe, build_fullpage_autoscroll_prep_js,
-    build_typography_probe_js, delete_agent_env_handle, detect_tech_stack,
-    extract_env_handle_aliases, list_agent_env_handles, list_agent_env_manifest,
-    load_vault_audit_log, resolve_env_template_for_origin, resolve_env_templates_batch_for_origin,
-    sanitize_asset_filename,
+    AgentEnvManifestItem, BrowserError, CanvasToolAction, EnvSecretKind,
+    FULLPAGE_AUTOSCROLL_RESTORE_JS, RedirectChainReport, RedirectHop, RgbColor, UriMatchMode,
+    WEB_STUDIO_A11Y_PROBE_JS, WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_JSON_PAGE_PROBE_JS,
+    WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS, WEB_STUDIO_SEO_PRO_PROBE_JS,
+    WEB_STUDIO_TECH_PROBE_JS, analyze_a11y_signals, analyze_page_assets, analyze_page_palette,
+    analyze_redirect_chain, analyze_seo_signals, analyze_typography_probe,
+    build_a11y_tab_order_overlay_js, build_fullpage_autoscroll_prep_js, build_seo_pro_report,
+    build_typography_probe_js, build_visbug_toolkit_js, build_vision_simulator_js,
+    build_webdev_action_js, delete_agent_env_handle, detect_tech_stack, detect_tech_stack_v2,
+    extract_env_handle_aliases, extract_meta_refresh_target, flatten_json_table,
+    generate_json_schema, generate_rust_serde_structs, generate_typescript_interfaces,
+    infer_json_semantic_hint, json_table_to_csv, list_agent_env_handles, list_agent_env_manifest,
+    load_vault_audit_log, query_jsonpath, resolve_env_template_for_origin,
+    resolve_env_templates_batch_for_origin, resolve_redirect_location, sanitize_asset_filename,
     sanitize_bulk_folder_name, sanitize_untrusted_markup, scrub_secrets, upsert_agent_env_handle,
     verify_vault_audit_chain, write_owner_only_atomic,
 };
@@ -2604,6 +2610,488 @@ impl BrowserManager {
         drop(guard);
         self.touch_activity();
         Ok(self.scrub_json_value(analyzed))
+    }
+
+    /// Runs the native Rust WCAG 2.2 AA/AAA + APCA (WCAG 3) Accessibility Auditor (`axe-core` /
+    /// WAVE / IBM Equal Access parity) on the active tab, returning `violations`, `needs_review`,
+    /// suggested accessible HEX colors, ARIA landmarks, and keyboard tab stops.
+    pub async fn audit_a11y(&self, workspace: Option<&str>) -> Result<Value> {
+        self.ensure_running().await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+        let raw = active
+            .backend
+            .eval_bridge(WEB_STUDIO_A11Y_PROBE_JS, 12)
+            .await?;
+        let report = analyze_a11y_signals(&raw);
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "audit_a11y");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(serde_json::to_value(report)?))
+    }
+
+    /// Toggles the IBM Equal Access-inspired numbered SVG Keyboard Tab-Order map on the active page.
+    pub async fn toggle_a11y_tab_order(
+        &self,
+        enable: bool,
+        workspace: Option<&str>,
+    ) -> Result<Value> {
+        self.ensure_running().await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+        let accent = BrowserThemeColors::default().accent;
+        let js = build_a11y_tab_order_overlay_js(enable, &accent);
+        let res = active.backend.eval_bridge(&js, 10).await?;
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "toggle_a11y_tab_order");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(res))
+    }
+
+    /// Applies an SVG `feColorMatrix` vision deficiency / low-vision simulation filter on the active
+    /// page (`none`, `protanopia`, `deuteranopia`, `tritanopia`, `achromatopsia`, `blur`).
+    pub async fn set_vision_simulator(
+        &self,
+        mode: &str,
+        workspace: Option<&str>,
+    ) -> Result<Value> {
+        self.ensure_running().await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+        let js = build_vision_simulator_js(mode);
+        let res = active.backend.eval_bridge(&js, 10).await?;
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "set_vision_simulator");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(res))
+    }
+
+    /// Internal SSRF-guarded hop-by-hop HTTP + `<meta http-equiv="refresh">` redirect tracer.
+    async fn trace_redirects_report(&self, url: &str) -> Result<RedirectChainReport> {
+        let cfg_snapshot = self.config.read().map(|g| g.clone()).unwrap_or_default();
+        let start = url.trim().to_string();
+        validate_browser_url(&start, &cfg_snapshot).await?;
+
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(8))
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent("ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)")
+            .build()
+            .map_err(|e| BrowserError::Tool(format!("redirect tracer client error: {e}")))?;
+
+        let mut hops: Vec<RedirectHop> = Vec::new();
+        let mut visited: HashSet<String> = HashSet::new();
+        let mut current = start.clone();
+
+        for idx in 1..=10usize {
+            if !visited.insert(current.to_ascii_lowercase()) {
+                hops.push(RedirectHop {
+                    index: idx,
+                    url: current.clone(),
+                    status: 0,
+                    hop_kind: "loop".into(),
+                    location: None,
+                    headers: BTreeMap::new(),
+                });
+                break;
+            }
+            if validate_browser_url(&current, &cfg_snapshot).await.is_err() {
+                hops.push(RedirectHop {
+                    index: idx,
+                    url: current.clone(),
+                    status: 0,
+                    hop_kind: "blocked_ssrf".into(),
+                    location: None,
+                    headers: BTreeMap::new(),
+                });
+                break;
+            }
+            let resp = match client
+                .get(&current)
+                .header(reqwest::header::RANGE, "bytes=0-12287")
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => {
+                    hops.push(RedirectHop {
+                        index: idx,
+                        url: current.clone(),
+                        status: 0,
+                        hop_kind: "error".into(),
+                        location: None,
+                        headers: BTreeMap::new(),
+                    });
+                    break;
+                }
+            };
+
+            let raw_status = resp.status().as_u16();
+            let logical_status = match raw_status {
+                206 => 200,
+                other => other,
+            };
+            let mut headers: BTreeMap<String, String> = BTreeMap::new();
+            let mut location: Option<String> = None;
+            for (k, v) in resp.headers() {
+                let k_str = k.as_str();
+                if k_str.eq_ignore_ascii_case("set-cookie") {
+                    continue;
+                }
+                if let Ok(v_str) = v.to_str() {
+                    if k_str.eq_ignore_ascii_case("location") {
+                        location = Some(v_str.trim().to_string());
+                    }
+                    if headers.len() < 48 {
+                        headers.insert(k_str.to_string(), v_str.chars().take(240).collect());
+                    }
+                }
+            }
+
+            if matches!(logical_status, 301 | 302 | 303 | 307 | 308)
+                && let Some(loc_raw) = location.as_deref()
+                && let Some(next_url) = resolve_redirect_location(&current, loc_raw)
+            {
+                hops.push(RedirectHop {
+                    index: idx,
+                    url: current.clone(),
+                    status: logical_status,
+                    hop_kind: format!("http_{logical_status}"),
+                    location: Some(next_url.clone()),
+                    headers,
+                });
+                current = next_url;
+                continue;
+            }
+
+            if logical_status == 200
+                && let Ok(body_bytes) = resp.bytes().await
+            {
+                let prefix = String::from_utf8_lossy(
+                    body_bytes.get(..16_384).unwrap_or(body_bytes.as_ref()),
+                );
+                if let Some(meta_raw) = extract_meta_refresh_target(&prefix)
+                    && let Some(next_url) = resolve_redirect_location(&current, &meta_raw)
+                    && next_url != current
+                {
+                    hops.push(RedirectHop {
+                        index: idx,
+                        url: current.clone(),
+                        status: logical_status,
+                        hop_kind: "meta_refresh".into(),
+                        location: Some(next_url.clone()),
+                        headers,
+                    });
+                    current = next_url;
+                    continue;
+                }
+            }
+
+            hops.push(RedirectHop {
+                index: idx,
+                url: current.clone(),
+                status: logical_status,
+                hop_kind: "final".into(),
+                location,
+                headers,
+            });
+            break;
+        }
+
+        Ok(analyze_redirect_chain(&start, hops))
+    }
+
+    /// Traces the full HTTP redirect path (301/302/307/308 + `<meta refresh>`), loop diagnostics,
+    /// and final HTTP Security Headers grade (`A+`–`F`) for `url` (SSRF-guarded on every hop).
+    pub async fn trace_redirects(&self, url: &str) -> Result<Value> {
+        let report = self.trace_redirects_report(url).await?;
+        Ok(self.scrub_json_value(serde_json::to_value(report)?))
+    }
+
+    /// Tech Stack v2 (`enthec/webappanalyzer`-grade): combines DOM/JS/Meta signals with live HTTP
+    /// response headers, cookie names (never values), Wappalyzer-style technology implication graph,
+    /// version extraction, and Security Headers `A+`–`F` audit.
+    pub async fn detect_tech_v2(&self, workspace: Option<&str>) -> Result<Value> {
+        self.ensure_running().await?;
+        let (dom_raw, cookie_names) = {
+            let mut guard = self.session.lock().await;
+            let active = guard
+                .as_mut()
+                .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+            let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+            let dom_raw = active
+                .backend
+                .eval_bridge(WEB_STUDIO_TECH_PROBE_JS, 10)
+                .await?;
+            let cookie_val = active
+                .backend
+                .eval_bridge(
+                    "(() => (document.cookie||'').split(';').map(s=>s.split('=')[0].trim()).filter(Boolean))()",
+                    5,
+                )
+                .await
+                .unwrap_or_else(|_| json!([]));
+            let names: Vec<String> = cookie_val
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(id) = tid {
+                Self::record_tab_activity(active, &id, workspace, "detect_tech_v2");
+            }
+            (dom_raw, names)
+        };
+        let url = dom_raw
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let headers = if url.starts_with("http://") || url.starts_with("https://") {
+            self.trace_redirects_report(&url)
+                .await
+                .ok()
+                .and_then(|r| r.hops.into_iter().last())
+                .map(|h| h.headers)
+                .unwrap_or_default()
+        } else {
+            BTreeMap::new()
+        };
+        let report = detect_tech_stack_v2(&dom_raw, &headers, &cookie_names);
+        self.touch_activity();
+        Ok(self.scrub_json_value(serde_json::to_value(report)?))
+    }
+
+    /// Runs the full Technical SEO Pro + Keyword Density & Flesch-Kincaid Readability + Schema.org
+    /// JSON-LD Validator + Core Web Vitals + SERP pixel-width preview audit on the active tab.
+    pub async fn seo_audit_pro(
+        &self,
+        include_redirects: bool,
+        workspace: Option<&str>,
+    ) -> Result<Value> {
+        self.ensure_running().await?;
+        let (base_raw, pro_raw) = {
+            let mut guard = self.session.lock().await;
+            let active = guard
+                .as_mut()
+                .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+            let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+            let base_raw = active
+                .backend
+                .eval_bridge(WEB_STUDIO_SEO_PROBE_JS, 10)
+                .await?;
+            let pro_raw = active
+                .backend
+                .eval_bridge(WEB_STUDIO_SEO_PRO_PROBE_JS, 10)
+                .await?;
+            if let Some(id) = tid {
+                Self::record_tab_activity(active, &id, workspace, "seo_audit_pro");
+            }
+            (base_raw, pro_raw)
+        };
+        let url = pro_raw
+            .get("url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let redirects = if include_redirects
+            && (url.starts_with("http://") || url.starts_with("https://"))
+        {
+            self.trace_redirects_report(&url).await.ok()
+        } else {
+            None
+        };
+        let report = build_seo_pro_report(&base_raw, &pro_raw, redirects.as_ref());
+        self.touch_activity();
+        Ok(self.scrub_json_value(report))
+    }
+
+    /// Native Rust JSON Studio for AI agents & humans: parses provided `raw_json` OR live JSON from
+    /// the active tab, evaluates optional JSONPath (`$..id`, `$.items[?(@.price > 20)]`), flattens
+    /// arrays into Table/CSV, infers semantic types (JWT/URL/Color/UUID/Date), and generates
+    /// TypeScript Interfaces, Rust `serde` structs, and JSON Schema Draft 2020-12.
+    pub async fn inspect_json(
+        &self,
+        raw_json: Option<&str>,
+        jsonpath: Option<&str>,
+        codegen: Option<&str>,
+        workspace: Option<&str>,
+    ) -> Result<Value> {
+        let (source, url, raw_str) = if let Some(raw) = raw_json {
+            ("input".to_string(), String::new(), raw.to_string())
+        } else {
+            self.ensure_running().await?;
+            let mut guard = self.session.lock().await;
+            let active = guard
+                .as_mut()
+                .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+            let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+            let probe = active
+                .backend
+                .eval_bridge(WEB_STUDIO_JSON_PAGE_PROBE_JS, 10)
+                .await?;
+            if let Some(id) = tid {
+                Self::record_tab_activity(active, &id, workspace, "inspect_json");
+            }
+            drop(guard);
+            self.touch_activity();
+            if probe.get("ok").and_then(Value::as_bool) != Some(true) {
+                return Err(BrowserError::Tool(
+                    "no JSON document or JSON script block detected on active tab".into(),
+                ));
+            }
+            (
+                probe
+                    .get("source")
+                    .and_then(Value::as_str)
+                    .unwrap_or("page")
+                    .to_string(),
+                probe
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                probe
+                    .get("raw")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            )
+        };
+
+        let parsed: Value = serde_json::from_str(&raw_str)
+            .map_err(|e| BrowserError::Tool(format!("invalid JSON: {e}")))?;
+        let matches = match jsonpath.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(expr) => Some(query_jsonpath(&parsed, expr)?),
+            None => None,
+        };
+        let table = flatten_json_table(&parsed, 200);
+        let csv = table.as_ref().map(json_table_to_csv);
+
+        let mut semantic_hints: Vec<Value> = Vec::new();
+        fn collect_hints(v: &Value, path: &str, out: &mut Vec<Value>) {
+            if out.len() >= 24 {
+                return;
+            }
+            match v {
+                Value::String(s) => {
+                    if let Some(h) = infer_json_semantic_hint(s) {
+                        out.push(json!({ "path": path, "value": s.chars().take(120).collect::<String>(), "hint": h }));
+                    }
+                }
+                Value::Array(arr) => {
+                    for (i, item) in arr.iter().take(40).enumerate() {
+                        collect_hints(item, &format!("{path}[{i}]"), out);
+                    }
+                }
+                Value::Object(map) => {
+                    for (k, val) in map.iter().take(60) {
+                        collect_hints(val, &format!("{path}.{k}"), out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        collect_hints(&parsed, "$", &mut semantic_hints);
+
+        let cg_mode = codegen.unwrap_or("all").trim().to_ascii_lowercase();
+        let mut cg_obj = serde_json::Map::new();
+        if raw_str.len() <= 131_072 {
+            if matches!(cg_mode.as_str(), "all" | "ts" | "typescript") {
+                cg_obj.insert(
+                    "typescript".into(),
+                    json!(generate_typescript_interfaces(&parsed, "Root")),
+                );
+            }
+            if matches!(cg_mode.as_str(), "all" | "rust" | "rs") {
+                cg_obj.insert(
+                    "rust".into(),
+                    json!(generate_rust_serde_structs(&parsed, "Root")),
+                );
+            }
+            if matches!(cg_mode.as_str(), "all" | "schema" | "json_schema") {
+                cg_obj.insert("json_schema".into(), generate_json_schema(&parsed));
+            }
+        }
+
+        let kind = match &parsed {
+            Value::Object(_) => "object",
+            Value::Array(_) => "array",
+            Value::String(_) => "string",
+            Value::Number(_) => "number",
+            Value::Bool(_) => "boolean",
+            Value::Null => "null",
+        };
+        Ok(self.scrub_json_value(json!({
+            "ok": true,
+            "source": source,
+            "url": url,
+            "size_bytes": raw_str.len(),
+            "root_type": kind,
+            "matches": matches,
+            "table": table,
+            "csv": csv,
+            "semantic_hints": semantic_hints,
+            "codegen": cg_obj,
+        })))
+    }
+
+    /// Executes a VisBug or Chris Pederick Web Developer diagnostic canvas tool on the active page
+    /// (`visbug_toggle`, `disable_css`, `outline_headings`, `outline_blocks`, `show_ids_classes`,
+    /// `image_alt_overlay`, `highlight_links`, `fill_dummy_forms`, `reset_all`).
+    pub async fn run_canvas_tool(
+        &self,
+        action: &str,
+        workspace: Option<&str>,
+    ) -> Result<Value> {
+        let act = CanvasToolAction::from_str_lossy(action).ok_or_else(|| {
+            BrowserError::Tool(format!(
+                "unknown canvas tool `{action}` (expected visbug_toggle, disable_css, outline_headings, outline_blocks, show_ids_classes, image_alt_overlay, highlight_links, fill_dummy_forms, reset_all)"
+            ))
+        })?;
+        self.ensure_running().await?;
+        let mut guard = self.session.lock().await;
+        let active = guard
+            .as_mut()
+            .ok_or_else(|| BrowserError::Tool("browser closed".into()))?;
+        let tid = Self::ensure_workspace_tab_locked(active, workspace).await?;
+        let theme = BrowserThemeColors::default();
+        let js = match act {
+            CanvasToolAction::VisbugToggle => build_visbug_toolkit_js(
+                &theme.bg,
+                &theme.surface,
+                &theme.border,
+                &theme.text,
+                &theme.muted,
+                &theme.accent,
+            ),
+            other => build_webdev_action_js(other, &theme.accent),
+        };
+        let res = active.backend.eval_bridge(&js, 10).await?;
+        if let Some(id) = tid {
+            Self::record_tab_activity(active, &id, workspace, "run_canvas_tool");
+        }
+        drop(guard);
+        self.touch_activity();
+        Ok(self.scrub_json_value(res))
     }
 
     /// Builds an HTTP `Cookie:` header string for `target_url` from the live browser session's

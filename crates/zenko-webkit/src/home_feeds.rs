@@ -957,6 +957,196 @@ pub fn prefetch_local_cdn_core_pack(data_dir: &Path) -> (usize, usize) {
     (cached.load(std::sync::atomic::Ordering::Relaxed), total)
 }
 
+/// Traces an HTTP(S) redirect chain hop-by-hop (up to 10 hops, zero `Referer`, zero `Cookie`,
+/// blocks cloud metadata `169.254.169.254` and non-HTTP schemes), capturing status codes,
+/// `Location` targets, full HTTP response headers, and `<meta http-equiv="refresh">` client redirects.
+pub fn trace_redirect_chain_desktop(
+    start_url: &str,
+    allow_local: bool,
+) -> zenko_browser_core::RedirectChainReport {
+    let trimmed = start_url.trim();
+    let mut hops: Vec<zenko_browser_core::RedirectHop> = Vec::new();
+    let is_allowed_hop = |u: &str| -> bool {
+        let low = u.trim().to_ascii_lowercase();
+        if !(low.starts_with("http://") || low.starts_with("https://")) {
+            return false;
+        }
+        if low.contains("169.254.169.254") || low.contains("metadata.google.internal") {
+            return false;
+        }
+        allow_local || is_safe_remote_image_url(u)
+    };
+
+    if !is_allowed_hop(trimmed) {
+        return zenko_browser_core::analyze_redirect_chain(
+            trimmed,
+            vec![zenko_browser_core::RedirectHop {
+                index: 1,
+                url: trimmed.to_string(),
+                status: 0,
+                hop_kind: "error".into(),
+                location: None,
+                headers: std::collections::BTreeMap::new(),
+            }],
+        );
+    }
+
+    let mut current = trimmed.to_string();
+    let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for idx in 1..=10usize {
+        if !visited.insert(current.to_ascii_lowercase()) {
+            hops.push(zenko_browser_core::RedirectHop {
+                index: idx,
+                url: current.clone(),
+                status: 0,
+                hop_kind: "loop".into(),
+                location: None,
+                headers: std::collections::BTreeMap::new(),
+            });
+            break;
+        }
+
+        let out = Command::new("curl")
+            .args([
+                "-sS",
+                "--proto",
+                "=http,https",
+                "--max-time",
+                "6",
+                "-i",
+                "--range",
+                "0-8191",
+                "-H",
+                "Referer:",
+                "-H",
+                "Cookie:",
+                "-A",
+                "ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)",
+                &current,
+            ])
+            .output();
+
+        let Ok(res) = out else {
+            hops.push(zenko_browser_core::RedirectHop {
+                index: idx,
+                url: current.clone(),
+                status: 0,
+                hop_kind: "error".into(),
+                location: None,
+                headers: std::collections::BTreeMap::new(),
+            });
+            break;
+        };
+
+        let raw = String::from_utf8_lossy(&res.stdout);
+        let (head_block, body_prefix) = raw
+            .split_once("\r\n\r\n")
+            .or_else(|| raw.split_once("\n\n"))
+            .unwrap_or((raw.as_ref(), ""));
+        let mut lines = head_block.lines();
+        let status_line = lines.next().unwrap_or("");
+        let status: u16 = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+
+        let mut headers: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        let mut location: Option<String> = None;
+        for line in lines {
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim();
+                let val = v.trim();
+                if key.is_empty() {
+                    continue;
+                }
+                if key.eq_ignore_ascii_case("location") {
+                    location = Some(val.to_string());
+                }
+                if !key.eq_ignore_ascii_case("set-cookie") && headers.len() < 48 {
+                    headers.insert(key.to_string(), val.chars().take(240).collect());
+                }
+            }
+        }
+
+        // Handle 206 Partial Content from `--range 0-8191` as 200 OK logically for SEO auditing.
+        let logical_status = match status {
+            206 => 200,
+            other => other,
+        };
+
+        if matches!(logical_status, 301 | 302 | 303 | 307 | 308)
+            && let Some(loc_raw) = location.as_deref()
+            && let Some(next_url) = zenko_browser_core::resolve_redirect_location(&current, loc_raw)
+        {
+            hops.push(zenko_browser_core::RedirectHop {
+                index: idx,
+                url: current.clone(),
+                status: logical_status,
+                hop_kind: format!("http_{logical_status}"),
+                location: Some(next_url.clone()),
+                headers,
+            });
+            if !is_allowed_hop(&next_url) {
+                break;
+            }
+            current = next_url;
+            continue;
+        }
+
+        if logical_status == 200
+            && let Some(meta_raw) = zenko_browser_core::extract_meta_refresh_target(body_prefix)
+            && let Some(next_url) =
+                zenko_browser_core::resolve_redirect_location(&current, &meta_raw)
+            && next_url != current
+        {
+            hops.push(zenko_browser_core::RedirectHop {
+                index: idx,
+                url: current.clone(),
+                status: logical_status,
+                hop_kind: "meta_refresh".into(),
+                location: Some(next_url.clone()),
+                headers,
+            });
+            if !is_allowed_hop(&next_url) {
+                break;
+            }
+            current = next_url;
+            continue;
+        }
+
+        hops.push(zenko_browser_core::RedirectHop {
+            index: idx,
+            url: current.clone(),
+            status: logical_status,
+            hop_kind: if logical_status == 0 {
+                "error".into()
+            } else {
+                "final".into()
+            },
+            location,
+            headers,
+        });
+        break;
+    }
+
+    zenko_browser_core::analyze_redirect_chain(trimmed, hops)
+}
+
+/// Fetches final HTTP response headers for `url` cleanly (reusing `trace_redirect_chain_desktop`).
+pub fn fetch_response_headers_desktop(
+    url: &str,
+    allow_local: bool,
+) -> std::collections::BTreeMap<String, String> {
+    trace_redirect_chain_desktop(url, allow_local)
+        .hops
+        .pop()
+        .map(|h| h.headers)
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

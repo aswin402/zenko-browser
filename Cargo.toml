@@ -10,7 +10,7 @@ members = [
 default-members = ["crates/zenko-webkit"]
 
 [workspace.package]
-version = "0.1.30"
+version = "0.1.31"
 edition = "2024"
 license = "MIT"
 authors = ["Aswin <aswin402>"]

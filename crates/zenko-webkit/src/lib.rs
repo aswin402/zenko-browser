@@ -87,7 +87,7 @@ fn print_help(default_standalone: bool) {
     };
     println!(
         "{ZBROWSER_APP_NAME} v{} — Ultra-light native cross-platform browser powered by Zenko\n\n\
-USAGE:\n  {bin} [OPTIONS] [URL ...]\n  {bin} customize [--json '<json>' | --file <path> | status | image-import <src> | widget-list | ...]\n  {bin} env <manifest|list|set|delete|status|audit|enable-keyring|import-bitwarden|import-csv> [OPTIONS]\n\n\
+USAGE:\n  {bin} [OPTIONS] [URL ...]\n  {bin} customize [--json '<json>' | --file <path> | status | image-import <src> | widget-list | ...]\n  {bin} env <manifest|list|set|delete|status|audit|enable-keyring|import-bitwarden|import-csv> [OPTIONS]\n  {bin} audit <redirects|json|a11y|seo|tech|canvas> [OPTIONS]\n\n\
 OPTIONS:\n  \
   --standalone            Launch as standalone desktop browser (default for zenko-browser)\n  \
   --rpc                   Launch in stdin/stdout NDJSON sidecar mode (default for zenko-webkit)\n  \
@@ -854,6 +854,203 @@ fn run_localcdn_cli(args: &[String]) -> i32 {
     }
 }
 
+fn run_audit_cli(raw_args: &[String]) -> i32 {
+    let sub = raw_args.first().map(String::as_str).unwrap_or("--help");
+    if matches!(sub, "-h" | "--help" | "help") {
+        println!(
+            "zenko-browser audit — Native Web Studio CLI (A11y, SEO Pro, Tech v2, Redirect Path, JSON Studio, Canvas)\n\n\
+USAGE:\n  \
+  zenko-browser audit redirects <url> [--allow-local]\n  \
+  zenko-browser audit json <file|-> [--path '$.items[*]'] [--ts|--rust|--schema|--csv] [--name Root]\n  \
+  zenko-browser audit a11y [--socket <path>]          (queries active desktop tab)\n  \
+  zenko-browser audit seo [--socket <path>]           (queries active desktop tab)\n  \
+  zenko-browser audit tech [--socket <path>]          (queries active desktop tab)\n  \
+  zenko-browser audit canvas <action> [--socket <path>]\n\n\
+CANVAS ACTIONS:\n  \
+  visbug_toggle | disable_css | outline_headings | outline_blocks | show_ids_classes |\n  \
+  image_alt_overlay | highlight_links | fill_dummy_forms | reset_all"
+        );
+        return 0;
+    }
+
+    let mut socket_override: Option<PathBuf> = None;
+    let mut allow_local = false;
+    let mut jsonpath: Option<String> = None;
+    let mut codegen_mode: Option<&'static str> = None;
+    let mut root_name = "Root".to_string();
+    let mut pos: Vec<String> = Vec::new();
+
+    let mut i = 1usize;
+    while i < raw_args.len() {
+        match raw_args[i].as_str() {
+            "--socket" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    socket_override = Some(PathBuf::from(v));
+                    i += 1;
+                }
+            }
+            "--allow-local" => allow_local = true,
+            "--path" | "--jsonpath" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    jsonpath = Some(v.clone());
+                    i += 1;
+                }
+            }
+            "--name" => {
+                if let Some(v) = raw_args.get(i + 1) {
+                    root_name = v.clone();
+                    i += 1;
+                }
+            }
+            "--ts" | "--typescript" => codegen_mode = Some("ts"),
+            "--rust" | "--rs" => codegen_mode = Some("rust"),
+            "--schema" => codegen_mode = Some("schema"),
+            "--csv" => codegen_mode = Some("csv"),
+            other => pos.push(other.to_string()),
+        }
+        i += 1;
+    }
+
+    match sub {
+        "redirects" | "redirect" => {
+            let Some(url) = pos.first() else {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "missing <url>" }));
+                return 1;
+            };
+            let report = home_feeds::trace_redirect_chain_desktop(url, allow_local);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
+            );
+            0
+        }
+        "json" => {
+            let src = pos.first().map(String::as_str).unwrap_or("-");
+            let raw = if src == "-" {
+                use std::io::Read;
+                let mut buf = String::new();
+                match std::io::stdin().read_to_string(&mut buf) {
+                    Ok(_) => buf,
+                    Err(e) => {
+                        eprintln!("{}", serde_json::json!({ "ok": false, "error": e.to_string() }));
+                        return 1;
+                    }
+                }
+            } else {
+                match std::fs::read_to_string(src) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("{}", serde_json::json!({ "ok": false, "error": e.to_string() }));
+                        return 1;
+                    }
+                }
+            };
+            let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": format!("invalid JSON: {e}") }));
+                    return 1;
+                }
+            };
+            match codegen_mode {
+                Some("ts") => {
+                    print!("{}", zenko_browser_core::generate_typescript_interfaces(&parsed, &root_name));
+                    return 0;
+                }
+                Some("rust") => {
+                    print!("{}", zenko_browser_core::generate_rust_serde_structs(&parsed, &root_name));
+                    return 0;
+                }
+                Some("schema") => {
+                    let s = zenko_browser_core::generate_json_schema(&parsed);
+                    println!("{}", serde_json::to_string_pretty(&s).unwrap_or_else(|_| "{}".into()));
+                    return 0;
+                }
+                Some("csv") => {
+                    match zenko_browser_core::flatten_json_table(&parsed, 1000) {
+                        Some(tbl) => {
+                            print!("{}", zenko_browser_core::json_table_to_csv(&tbl));
+                            return 0;
+                        }
+                        None => {
+                            eprintln!("{}", serde_json::json!({ "ok": false, "error": "no array of objects found for CSV export" }));
+                            return 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let matches = match jsonpath.as_deref() {
+                Some(expr) => match zenko_browser_core::query_jsonpath(&parsed, expr) {
+                    Ok(h) => Some(h),
+                    Err(e) => {
+                        eprintln!("{}", serde_json::json!({ "ok": false, "error": e.to_string() }));
+                        return 1;
+                    }
+                },
+                None => None,
+            };
+            let table = zenko_browser_core::flatten_json_table(&parsed, 200);
+            let out = serde_json::json!({
+                "ok": true,
+                "size_bytes": raw.len(),
+                "matches": matches,
+                "table_rows": table.as_ref().map(|t| t.rows.len()).unwrap_or(0),
+                "table_columns": table.as_ref().map(|t| t.columns.clone()).unwrap_or_default(),
+            });
+            println!("{}", serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".into()));
+            0
+        }
+        "a11y" | "seo" | "tech" | "canvas" => {
+            let zcfg = StandaloneBrowserSettings::load_or_default(
+                &StandaloneBrowserSettings::default_config_path(),
+            );
+            let sock_path = socket_override
+                .unwrap_or_else(|| zcfg.resolved_data_dir().join(ZBROWSER_IPC_SOCKET_NAME));
+            let (method, params) = match sub {
+                "a11y" => ("audit_a11y", serde_json::json!({})),
+                "seo" => ("seo_audit_pro", serde_json::json!({})),
+                "tech" => ("detect_tech_v2", serde_json::json!({})),
+                "canvas" => (
+                    "canvas_tool",
+                    serde_json::json!({ "action": pos.first().cloned().unwrap_or_else(|| "visbug_toggle".into()) }),
+                ),
+                _ => unreachable!(),
+            };
+            match ipc::try_send_rpc_to_existing_instance(&sock_path, method, &params) {
+                Ok(Some(reply)) => {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&reply).unwrap_or_else(|_| "{}".into())
+                    );
+                    if reply.get("error").is_some() { 1 } else { 0 }
+                }
+                Ok(None) => {
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({
+                            "ok": false,
+                            "error": format!("no running zenko-browser instance listening on {}", sock_path.display())
+                        })
+                    );
+                    1
+                }
+                Err(e) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": e.to_string() }));
+                    1
+                }
+            }
+        }
+        other => {
+            eprintln!(
+                "{}",
+                serde_json::json!({ "ok": false, "error": format!("unknown audit subcommand `{other}` (use `zenko-browser audit --help`)") })
+            );
+            1
+        }
+    }
+}
+
 pub fn run_cli(default_standalone: bool) {
     // Hardens process memory against ptrace & core-dump credential harvesting (Linux PR_SET_DUMPABLE=0).
     harden_process_memory();
@@ -869,6 +1066,9 @@ pub fn run_cli(default_standalone: bool) {
     }
     if raw_args.first().map(String::as_str) == Some("localcdn") {
         std::process::exit(run_localcdn_cli(&raw_args[1..]));
+    }
+    if raw_args.first().map(String::as_str) == Some("audit") {
+        std::process::exit(run_audit_cli(&raw_args[1..]));
     }
     let mut args = raw_args.into_iter();
     let mut standalone = default_standalone;

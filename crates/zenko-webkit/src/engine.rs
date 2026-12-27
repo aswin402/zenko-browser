@@ -73,13 +73,15 @@ use crate::ffi::{
     WEBKIT_SCRIPT_DIALOG_CONFIRM, WEBKIT_SCRIPT_DIALOG_PROMPT, WEBKIT_SNAPSHOT_OPTIONS_NONE,
     WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT, WEBKIT_SNAPSHOT_REGION_VISIBLE,
     WEBKIT_TLS_ERRORS_POLICY_FAIL, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
-    WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+    WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
+    WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
     WEBKIT_USER_STYLE_LEVEL_USER, WEBKIT_WEBSITE_DATA_MEMORY_CACHE, WebKitApi,
 };
 use crate::customize::{CustomizeApplyEffect, execute_customize_op};
 use crate::home_feeds::{
     cached_shell_bg_remote_path, fetch_and_cache_shell_bg_remote, fetch_enabled_home_feeds,
-    geocode_weather_city, import_remote_image_to_asset, materialize_shell_bg_data_url,
+    fetch_response_headers_desktop, geocode_weather_city, import_remote_image_to_asset,
+    materialize_shell_bg_data_url, trace_redirect_chain_desktop,
 };
 use crate::icons::{
     ChromeIcon, IconPackStyle, build_custom_fonts_face_css, icon_inner_svg,
@@ -105,7 +107,7 @@ use base64::Engine;
 use libc::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use serde_json::{Value, json};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{self, BufRead};
 use std::path::{Path, PathBuf};
 use std::ptr;
@@ -121,8 +123,9 @@ use zenko_browser_core::{
     HomeWidgetsData,
     NavigationPrivacyOptions, NetworkProxySpec, RgbColor, SavedLoginMeta, ShellAnimLayer,
     ShellBackgroundConfig, SiteCategory, StandaloneBrowserSettings, UriMatchMode,
-    VaultCredentialPolicy,
-    WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS,
+    VaultCredentialPolicy, CanvasToolAction,
+    WEB_STUDIO_A11Y_PROBE_JS, WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_JSON_PAGE_PROBE_JS,
+    WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS, WEB_STUDIO_SEO_PRO_PROBE_JS,
     WEB_STUDIO_TECH_PROBE_JS, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_ASSET_URI_PREFIX,
     ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
     ZBROWSER_BOOKMARKS_FILENAME, ZBROWSER_BOOKMARKS_PAGE_URI, ZBROWSER_BRIDGE_VERSION,
@@ -158,16 +161,21 @@ use zenko_browser_core::{
     ZBROWSER_WEBKIT_RAM_LIMIT_MB, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
     ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV,
     ZBROWSER_WEBKIT_SANDBOX_ENV, FULLPAGE_AUTOSCROLL_RESTORE_JS, ZoomMemoryStore,
-    add_bookmark_separator, analyze_page_assets, analyze_page_palette, analyze_seo_signals,
-    analyze_typography_probe, append_vault_audit_event, apply_bookmark_bulk_action,
-    apply_bookmark_redirect_fix, asset_mime_for_path, build_eyedropper_promise_js,
+    add_bookmark_separator, analyze_a11y_signals, analyze_page_assets, analyze_page_palette,
+    analyze_seo_signals, analyze_typography_probe, append_vault_audit_event,
+    apply_bookmark_bulk_action, apply_bookmark_redirect_fix, asset_mime_for_path,
+    build_a11y_tab_order_overlay_js, build_auto_json_viewer_js, build_eyedropper_promise_js,
     build_fullpage_autoscroll_prep_js, build_hover_inspector_toggle_js,
-    build_picked_color_popover_js, build_reverse_image_search_url, build_typography_probe_js,
-    canonical_origin, classify_download_filename, compute_effective_memory_budget,
-    create_bookmark_category, current_utc_rfc3339, deduplicate_bookmarks, delete_agent_env_handle,
-    delete_bookmark_category, delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut,
-    detect_idn_spoof, detect_tech_stack, expand_local_asset_path, extract_url_host,
-    find_browser_search_engine, find_container_preset, find_memory_saver_preset,
+    build_picked_color_popover_js, build_reverse_image_search_url, build_seo_pro_report,
+    build_typography_probe_js, build_visbug_toolkit_js, build_vision_simulator_js,
+    build_webdev_action_js, canonical_origin, classify_download_filename,
+    compute_effective_memory_budget, create_bookmark_category, current_utc_rfc3339,
+    deduplicate_bookmarks, delete_agent_env_handle, delete_bookmark_category, delete_bookmark_item,
+    delete_custom_bang, delete_pinned_shortcut, detect_idn_spoof, detect_tech_stack,
+    detect_tech_stack_v2, expand_local_asset_path, extract_url_host, find_browser_search_engine,
+    find_container_preset, find_memory_saver_preset, flatten_json_table, generate_json_schema,
+    generate_rust_serde_structs, generate_typescript_interfaces, infer_json_semantic_hint,
+    json_table_to_csv, query_jsonpath,
     generate_default_strong_password, generate_live_totp, generate_session_farble_seed,
     import_image_asset_from_data_url, import_image_asset_from_local_path,
     is_credential_origin_match, is_domain_in_list, is_local_or_private_host,
@@ -5216,13 +5224,133 @@ fn push_js_to_devtools_view(api: WebKitApi, dt_view: *mut c_void, body: &str) {
 
 enum RpcStudioKind {
     Tech,
+    TechV2,
     Seo,
+    SeoPro,
+    A11y,
+    Json {
+        jsonpath: Option<String>,
+    },
     Palette,
     Assets {
         format_filter: Option<String>,
         min_width: u32,
     },
     Typography,
+    RawValue,
+}
+
+fn build_json_studio_payload(raw_str: &str, jsonpath: Option<&str>, include_raw: bool) -> Value {
+    let trimmed = raw_str.trim();
+    if trimmed.is_empty() {
+        return json!({ "ok": false, "error": "No JSON content found on page. Paste JSON above and click Run." });
+    }
+    let parsed: Value = match serde_json::from_str(trimmed) {
+        Ok(v) => v,
+        Err(e) => return json!({ "ok": false, "error": format!("Invalid JSON: {e}") }),
+    };
+    let matches = match jsonpath.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(expr) => match query_jsonpath(&parsed, expr) {
+            Ok(hits) => Some(hits),
+            Err(e) => return json!({ "ok": false, "error": format!("JSONPath error: {e}") }),
+        },
+        None => None,
+    };
+    let table = flatten_json_table(&parsed, 200);
+    let csv = table.as_ref().map(json_table_to_csv);
+    let mut semantic_hints: Vec<Value> = Vec::new();
+    fn walk_hints(v: &Value, path: &str, out: &mut Vec<Value>) {
+        if out.len() >= 24 {
+            return;
+        }
+        match v {
+            Value::String(s) => {
+                if let Some(h) = infer_json_semantic_hint(s) {
+                    out.push(json!({
+                        "path": path,
+                        "value": s.chars().take(120).collect::<String>(),
+                        "hint": h
+                    }));
+                }
+            }
+            Value::Array(arr) => {
+                for (i, it) in arr.iter().take(40).enumerate() {
+                    walk_hints(it, &format!("{path}[{i}]"), out);
+                }
+            }
+            Value::Object(map) => {
+                for (k, val) in map.iter().take(60) {
+                    walk_hints(val, &format!("{path}.{k}"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk_hints(&parsed, "$", &mut semantic_hints);
+
+    let pretty = serde_json::to_string_pretty(&parsed)
+        .unwrap_or_else(|_| trimmed.to_string())
+        .chars()
+        .take(160_000)
+        .collect::<String>();
+    let codegen = if trimmed.len() <= 131_072 {
+        json!({
+            "typescript": generate_typescript_interfaces(&parsed, "Root"),
+            "rust": generate_rust_serde_structs(&parsed, "Root"),
+            "json_schema": generate_json_schema(&parsed),
+        })
+    } else {
+        json!({})
+    };
+    let mut out = json!({
+        "ok": true,
+        "size_bytes": trimmed.len(),
+        "pretty": pretty,
+        "matches": matches,
+        "table": table,
+        "csv": csv,
+        "semantic_hints": semantic_hints,
+        "codegen": codegen,
+    });
+    if include_raw && let Some(obj) = out.as_object_mut() {
+        obj.insert(
+            "raw".into(),
+            json!(trimmed.chars().take(200_000).collect::<String>()),
+        );
+    }
+    out
+}
+
+extern "C" fn on_devtools_async_studio_idle(user_data: *mut c_void) -> GBoolean {
+    if user_data.is_null() {
+        return 0;
+    }
+    let (kind, payload) = unsafe { *Box::from_raw(user_data as *mut (String, Value)) };
+    ENGINE.with(|cell| {
+        if let Ok(borrow) = cell.try_borrow()
+            && let Some(state) = borrow.as_ref()
+            && state.devtools_open
+            && !state.devtools_view.is_null()
+        {
+            let k_js = safe_json_for_script(&json!(kind));
+            let p_js = safe_json_for_script(&payload);
+            let picked_js = safe_json_for_script(&json!(state.picked_colors));
+            let js = format!(
+                "window.__zenkoDevtoolsStudio && window.__zenkoDevtoolsStudio({k_js}, {p_js}, {picked_js});"
+            );
+            push_js_to_devtools_view(state.api, state.devtools_view, &js);
+        }
+    });
+    0
+}
+
+extern "C" fn on_rpc_async_result_idle(user_data: *mut c_void) -> GBoolean {
+    if user_data.is_null() {
+        return 0;
+    }
+    let (req_id, payload) = unsafe { *Box::from_raw(user_data as *mut (u64, Value)) };
+    send_response(RpcResponse::ok(req_id, payload));
+    0
 }
 
 enum DevToolsProbeKind {
@@ -5706,8 +5834,46 @@ extern "C" fn on_devtools_probe_done(
                     RpcStudioKind::Tech => {
                         serde_json::to_value(detect_tech_stack(&raw_val)).unwrap_or(Value::Null)
                     }
+                    RpcStudioKind::TechV2 => {
+                        let dom = raw_val.get("dom").cloned().unwrap_or_else(|| raw_val.clone());
+                        let cookies: Vec<String> = raw_val
+                            .get("cookies")
+                            .and_then(Value::as_array)
+                            .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                            .unwrap_or_default();
+                        let url = dom
+                            .get("url")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        if url.starts_with("http://") || url.starts_with("https://") {
+                            let idle_fn = state.api.g_idle_add;
+                            std::thread::spawn(move || {
+                                let hdrs = fetch_response_headers_desktop(&url, true);
+                                let rep = detect_tech_stack_v2(&dom, &hdrs, &cookies);
+                                let val = serde_json::to_value(rep).unwrap_or(Value::Null);
+                                let ptr = Box::into_raw(Box::new((req_id, val))) as *mut c_void;
+                                unsafe { (idle_fn)(on_rpc_async_result_idle, ptr) };
+                            });
+                            return;
+                        }
+                        serde_json::to_value(detect_tech_stack_v2(&dom, &BTreeMap::new(), &cookies))
+                            .unwrap_or(Value::Null)
+                    }
                     RpcStudioKind::Seo => {
                         serde_json::to_value(analyze_seo_signals(&raw_val)).unwrap_or(Value::Null)
+                    }
+                    RpcStudioKind::SeoPro => {
+                        let base = raw_val.get("base").unwrap_or(&Value::Null);
+                        let pro = raw_val.get("pro").unwrap_or(&Value::Null);
+                        build_seo_pro_report(base, pro, None)
+                    }
+                    RpcStudioKind::A11y => {
+                        serde_json::to_value(analyze_a11y_signals(&raw_val)).unwrap_or(Value::Null)
+                    }
+                    RpcStudioKind::Json { jsonpath } => {
+                        let raw_s = raw_val.get("raw").and_then(Value::as_str).unwrap_or("");
+                        build_json_studio_payload(raw_s, jsonpath.as_deref(), false)
                     }
                     RpcStudioKind::Palette => {
                         serde_json::to_value(analyze_page_palette(&raw_val)).unwrap_or(Value::Null)
@@ -5722,6 +5888,7 @@ extern "C" fn on_devtools_probe_done(
                     ))
                     .unwrap_or(Value::Null),
                     RpcStudioKind::Typography => analyze_typography_probe(&raw_val),
+                    RpcStudioKind::RawValue => raw_val,
                 };
                 send_response(RpcResponse::ok(req_id, out));
                 return;
@@ -5829,9 +5996,49 @@ extern "C" fn on_devtools_probe_done(
                     .as_deref()
                     .and_then(|s| serde_json::from_str(s).ok())
                     .unwrap_or_else(|| json!({}));
+                if kind == "tech" {
+                    let dom = raw_val.get("dom").cloned().unwrap_or_else(|| raw_val.clone());
+                    let cookies: Vec<String> = raw_val
+                        .get("cookies")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                        .unwrap_or_default();
+                    let url = dom
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    if url.starts_with("http://") || url.starts_with("https://") {
+                        let idle_fn = state.api.g_idle_add;
+                        std::thread::spawn(move || {
+                            let hdrs = fetch_response_headers_desktop(&url, true);
+                            let rep = detect_tech_stack_v2(&dom, &hdrs, &cookies);
+                            let val = serde_json::to_value(rep).unwrap_or(Value::Null);
+                            let ptr =
+                                Box::into_raw(Box::new(("tech".to_string(), val))) as *mut c_void;
+                            unsafe { (idle_fn)(on_devtools_async_studio_idle, ptr) };
+                        });
+                        return;
+                    }
+                }
                 let analyzed = match kind.as_str() {
-                    "tech" => serde_json::to_value(detect_tech_stack(&raw_val)).unwrap_or(Value::Null),
-                    "seo" => serde_json::to_value(analyze_seo_signals(&raw_val)).unwrap_or(Value::Null),
+                    "tech" => {
+                        let dom = raw_val.get("dom").unwrap_or(&raw_val);
+                        serde_json::to_value(detect_tech_stack_v2(dom, &BTreeMap::new(), &[]))
+                            .unwrap_or(Value::Null)
+                    }
+                    "seo" => {
+                        let base = raw_val.get("base").unwrap_or(&Value::Null);
+                        let pro = raw_val.get("pro").unwrap_or(&Value::Null);
+                        build_seo_pro_report(base, pro, None)
+                    }
+                    "a11y" => {
+                        serde_json::to_value(analyze_a11y_signals(&raw_val)).unwrap_or(Value::Null)
+                    }
+                    "json" => {
+                        let raw_s = raw_val.get("raw").and_then(Value::as_str).unwrap_or("");
+                        build_json_studio_payload(raw_s, None, true)
+                    }
                     "palette" => {
                         serde_json::to_value(analyze_page_palette(&raw_val)).unwrap_or(Value::Null)
                     }
@@ -5908,6 +6115,83 @@ extern "C" fn on_devtools_script_message(
             "devtools_studio_scan" => {
                 let kind = obj.get("kind").and_then(Value::as_str).unwrap_or("").trim();
                 state.run_devtools_studio_scan(kind);
+            }
+            "devtools_a11y_tab_order" => {
+                let enable = obj.get("enable").and_then(Value::as_bool).unwrap_or(true);
+                if let Some(av) = state.active_view() {
+                    let js = build_a11y_tab_order_overlay_js(enable, &state.theme.accent);
+                    push_js_to_devtools_view(state.api, av, &js);
+                }
+            }
+            "devtools_vision_sim" => {
+                let mode = obj.get("mode").and_then(Value::as_str).unwrap_or("none");
+                if let Some(av) = state.active_view() {
+                    let js = build_vision_simulator_js(mode);
+                    push_js_to_devtools_view(state.api, av, &js);
+                }
+            }
+            "devtools_highlight_selector" => {
+                let sel = obj.get("selector").and_then(Value::as_str).unwrap_or("").trim();
+                if !sel.is_empty()
+                    && let Some(av) = state.active_view()
+                {
+                    let sel_js = serde_json::to_string(sel).unwrap_or_else(|_| "\"\"".into());
+                    let acc_js =
+                        serde_json::to_string(&state.theme.accent).unwrap_or_else(|_| "\"#ea5829\"".into());
+                    let js = format!(
+                        "(() => {{ try {{ var el = document.querySelector({sel_js}); if (!el) return; el.scrollIntoView({{ behavior:'smooth', block:'center' }}); var prev = el.style.outline; el.style.outline = '2px solid ' + {acc_js}; setTimeout(function(){{ el.style.outline = prev; }}, 2200); }} catch(_) {{}} }})();"
+                    );
+                    push_js_to_devtools_view(state.api, av, &js);
+                }
+            }
+            "devtools_json_op" => {
+                let raw = obj.get("raw").and_then(Value::as_str).unwrap_or("");
+                let jp = obj.get("jsonpath").and_then(Value::as_str);
+                let payload = build_json_studio_payload(raw, jp, false);
+                let p_js = safe_json_for_script(&payload);
+                let js = format!(
+                    "window.__zenkoDevtoolsStudio && window.__zenkoDevtoolsStudio('json', {p_js}, null);"
+                );
+                push_js_to_devtools_view(state.api, state.devtools_view, &js);
+            }
+            "devtools_trace_redirects" => {
+                let requested = obj.get("url").and_then(Value::as_str).unwrap_or("").trim();
+                let target_url = if !requested.is_empty() {
+                    requested.to_string()
+                } else {
+                    state
+                        .tabs
+                        .get(state.active_idx)
+                        .map(|t| state.tab_effective_url_and_title(t).0)
+                        .unwrap_or_default()
+                };
+                let idle_fn = state.api.g_idle_add;
+                std::thread::spawn(move || {
+                    let rep = trace_redirect_chain_desktop(&target_url, true);
+                    let val = serde_json::to_value(rep).unwrap_or(Value::Null);
+                    let ptr =
+                        Box::into_raw(Box::new(("redirects".to_string(), val))) as *mut c_void;
+                    unsafe { (idle_fn)(on_devtools_async_studio_idle, ptr) };
+                });
+            }
+            "devtools_canvas_tool" => {
+                let action_str = obj.get("action").and_then(Value::as_str).unwrap_or("");
+                if let Some(act) = CanvasToolAction::from_str_lossy(action_str)
+                    && let Some(av) = state.active_view()
+                {
+                    let js = match act {
+                        CanvasToolAction::VisbugToggle => build_visbug_toolkit_js(
+                            &state.theme.bg,
+                            &state.theme.surface,
+                            &state.theme.border,
+                            &state.theme.text,
+                            &state.theme.muted,
+                            &state.theme.accent,
+                        ),
+                        other => build_webdev_action_js(other, &state.theme.accent),
+                    };
+                    push_js_to_devtools_view(state.api, av, &js);
+                }
             }
             "devtools_hover_inspector" => {
                 state.toggle_hover_inspector();
@@ -8036,6 +8320,7 @@ unsafe fn apply_ucm_user_scripts(
     ucm: *mut c_void,
     bridge_mode: BridgeInjectionMode,
     shield_script: Option<&str>,
+    theme: &BrowserThemeColors,
 ) {
     if ucm.is_null() {
         return;
@@ -8077,6 +8362,27 @@ unsafe fn apply_ucm_user_scripts(
             (api.webkit_user_content_manager_add_script)(ucm, sc);
             (api.webkit_user_script_unref)(sc);
         }
+
+        // Auto JSON Studio: upgrades raw `application/json` pages to a sleek 60/30/10
+        // collapsible Tree / Table / Raw viewer at DOCUMENT_END (O(1) no-op on HTML pages).
+        let json_viewer_src = build_auto_json_viewer_js(
+            &theme.bg,
+            &theme.surface,
+            &theme.border,
+            &theme.text,
+            &theme.muted,
+            &theme.accent,
+        );
+        let jv_c = WebKitApi::cstring(&json_viewer_src);
+        let jv_script = (api.webkit_user_script_new)(
+            jv_c.as_ptr(),
+            WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
+            ptr::null(),
+            ptr::null(),
+        );
+        (api.webkit_user_content_manager_add_script)(ucm, jv_script);
+        (api.webkit_user_script_unref)(jv_script);
     }
 }
 
@@ -8090,7 +8396,7 @@ unsafe fn create_bridge_ucm(
 ) -> *mut c_void {
     let ucm = unsafe { (api.webkit_user_content_manager_new)() };
     unsafe {
-        apply_ucm_user_scripts(api, ucm, bridge_mode, shield_script);
+        apply_ucm_user_scripts(api, ucm, bridge_mode, shield_script, theme);
         apply_scrollbar_user_stylesheet(api, ucm, theme);
         if let Some(reg_fn) = api.webkit_user_content_manager_register_script_message_handler {
             let h_name = WebKitApi::cstring(ZBROWSER_VAULT_MSG_HANDLER);
@@ -8487,7 +8793,13 @@ impl EngineState {
             false => None,
         };
         unsafe {
-            apply_ucm_user_scripts(&self.api, self.user_content, self.bridge_mode, active_script);
+            apply_ucm_user_scripts(
+                &self.api,
+                self.user_content,
+                self.bridge_mode,
+                active_script,
+                &self.theme,
+            );
             for tab in &self.tabs {
                 if !tab.ephemeral_ucm.is_null() {
                     apply_ucm_user_scripts(
@@ -8495,12 +8807,19 @@ impl EngineState {
                         tab.ephemeral_ucm,
                         self.bridge_mode,
                         active_script,
+                        &self.theme,
                     );
                 }
             }
             for crt in self.containers.values() {
                 if !crt.ucm.is_null() {
-                    apply_ucm_user_scripts(&self.api, crt.ucm, self.bridge_mode, active_script);
+                    apply_ucm_user_scripts(
+                        &self.api,
+                        crt.ucm,
+                        self.bridge_mode,
+                        active_script,
+                        &self.theme,
+                    );
                 }
             }
         }
@@ -8637,7 +8956,13 @@ impl EngineState {
                 false => None,
             };
         unsafe {
-            apply_ucm_user_scripts(&self.api, self.user_content, self.bridge_mode, active_script);
+            apply_ucm_user_scripts(
+                &self.api,
+                self.user_content,
+                self.bridge_mode,
+                active_script,
+                &self.theme,
+            );
             for tab in &self.tabs {
                 if !tab.ephemeral_ucm.is_null() {
                     apply_ucm_user_scripts(
@@ -8645,12 +8970,19 @@ impl EngineState {
                         tab.ephemeral_ucm,
                         self.bridge_mode,
                         active_script,
+                        &self.theme,
                     );
                 }
             }
             for crt in self.containers.values() {
                 if !crt.ucm.is_null() {
-                    apply_ucm_user_scripts(&self.api, crt.ucm, self.bridge_mode, active_script);
+                    apply_ucm_user_scripts(
+                        &self.api,
+                        crt.ucm,
+                        self.bridge_mode,
+                        active_script,
+                        &self.theme,
+                    );
                 }
             }
         }
@@ -12491,14 +12823,19 @@ impl EngineState {
         let Some(av) = self.active_view() else {
             return;
         };
-        let probe = match kind {
-            "tech" => WEB_STUDIO_TECH_PROBE_JS,
-            "seo" => WEB_STUDIO_SEO_PROBE_JS,
-            "palette" => WEB_STUDIO_PALETTE_PROBE_JS,
-            "assets" => WEB_STUDIO_ASSETS_PROBE_JS,
+        let body = match kind {
+            "tech" => format!(
+                "return ({{ dom: ({WEB_STUDIO_TECH_PROBE_JS}), cookies: (document.cookie||'').split(';').map(function(s){{return s.split('=')[0].trim();}}).filter(Boolean) }});"
+            ),
+            "seo" => format!(
+                "return ({{ base: ({WEB_STUDIO_SEO_PROBE_JS}), pro: ({WEB_STUDIO_SEO_PRO_PROBE_JS}) }});"
+            ),
+            "a11y" => format!("return ({WEB_STUDIO_A11Y_PROBE_JS});"),
+            "json" => format!("return ({WEB_STUDIO_JSON_PAGE_PROBE_JS});"),
+            "palette" => format!("return ({WEB_STUDIO_PALETTE_PROBE_JS});"),
+            "assets" => format!("return ({WEB_STUDIO_ASSETS_PROBE_JS});"),
             _ => return,
         };
-        let body = format!("return ({probe});");
         run_devtools_probe_async(
             self.api,
             av,
@@ -15734,6 +16071,177 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 DevToolsProbeKind::RpcStudio {
                     req_id: id,
                     kind: RpcStudioKind::Typography,
+                },
+            );
+        }
+        "audit_a11y" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let body = format!("return ({WEB_STUDIO_A11Y_PROBE_JS});");
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::A11y,
+                },
+            );
+        }
+        "seo_audit_pro" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let body = format!(
+                "return ({{ base: ({WEB_STUDIO_SEO_PROBE_JS}), pro: ({WEB_STUDIO_SEO_PRO_PROBE_JS}) }});"
+            );
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::SeoPro,
+                },
+            );
+        }
+        "detect_tech_v2" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let body = format!(
+                "return ({{ dom: ({WEB_STUDIO_TECH_PROBE_JS}), cookies: (document.cookie||'').split(';').map(function(s){{return s.split('=')[0].trim();}}).filter(Boolean) }});"
+            );
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::TechV2,
+                },
+            );
+        }
+        "trace_redirects" => {
+            let url = params
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .unwrap_or_else(|| {
+                    state
+                        .tabs
+                        .get(state.active_idx)
+                        .map(|t| state.tab_effective_url_and_title(t).0)
+                        .unwrap_or_default()
+                });
+            let idle_fn = state.api.g_idle_add;
+            std::thread::spawn(move || {
+                let rep = trace_redirect_chain_desktop(&url, true);
+                let val = serde_json::to_value(rep).unwrap_or(Value::Null);
+                let ptr = Box::into_raw(Box::new((id, val))) as *mut c_void;
+                unsafe { (idle_fn)(on_rpc_async_result_idle, ptr) };
+            });
+        }
+        "inspect_json" => {
+            let jsonpath = params
+                .get("jsonpath")
+                .and_then(Value::as_str)
+                .map(String::from);
+            if let Some(raw) = params.get("raw").and_then(Value::as_str) {
+                let out = build_json_studio_payload(raw, jsonpath.as_deref(), false);
+                send_response(RpcResponse::ok(id, out));
+                return;
+            }
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let body = format!("return ({WEB_STUDIO_JSON_PAGE_PROBE_JS});");
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::Json { jsonpath },
+                },
+            );
+        }
+        "canvas_tool" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let action_str = params.get("action").and_then(Value::as_str).unwrap_or("");
+            let Some(act) = CanvasToolAction::from_str_lossy(action_str) else {
+                send_response(RpcResponse::err(id, "unknown canvas_tool action"));
+                return;
+            };
+            let js = match act {
+                CanvasToolAction::VisbugToggle => build_visbug_toolkit_js(
+                    &state.theme.bg,
+                    &state.theme.surface,
+                    &state.theme.border,
+                    &state.theme.text,
+                    &state.theme.muted,
+                    &state.theme.accent,
+                ),
+                other => build_webdev_action_js(other, &state.theme.accent),
+            };
+            let body = format!("return ({js});");
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::RawValue,
+                },
+            );
+        }
+        "a11y_tab_order" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let enable = params.get("enable").and_then(Value::as_bool).unwrap_or(true);
+            let body = format!(
+                "return ({});",
+                build_a11y_tab_order_overlay_js(enable, &state.theme.accent)
+            );
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::RawValue,
+                },
+            );
+        }
+        "vision_simulator" => {
+            let Some(view) = state.active_view() else {
+                send_response(RpcResponse::err(id, "no active tab"));
+                return;
+            };
+            let mode = params
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("none");
+            let body = format!("return ({});", build_vision_simulator_js(mode));
+            run_devtools_probe_async(
+                state.api,
+                view,
+                &body,
+                DevToolsProbeKind::RpcStudio {
+                    req_id: id,
+                    kind: RpcStudioKind::RawValue,
                 },
             );
         }
