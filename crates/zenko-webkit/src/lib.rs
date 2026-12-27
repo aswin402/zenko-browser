@@ -645,6 +645,215 @@ SUBCOMMANDS:\n  \
     }
 }
 
+fn run_focus_cli(args: &[String]) -> i32 {
+    let mut data_dir = StandaloneBrowserSettings::default_config_path()
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(".zenko"));
+    let mut filtered: Vec<String> = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--data-dir" && i + 1 < args.len() {
+            data_dir = PathBuf::from(&args[i + 1]);
+            i += 2;
+        } else {
+            filtered.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let sub = filtered.first().map(String::as_str).unwrap_or("status");
+    let now = zenko_browser_core::now_unix_secs();
+    match sub {
+        "status" | "report" => {
+            let period = filtered
+                .get(1)
+                .map(|s| zenko_browser_core::TimePeriod::from_str_lossy(s))
+                .unwrap_or(zenko_browser_core::TimePeriod::Today);
+            let sort = filtered
+                .get(2)
+                .map(|s| zenko_browser_core::TimeSortOrder::from_str_lossy(s))
+                .unwrap_or(zenko_browser_core::TimeSortOrder::TimeDesc);
+            let store = zenko_browser_core::load_time_tracker_store(&data_dir);
+            let rep = zenko_browser_core::build_time_report(&store, period, sort, 12, now);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rep).unwrap_or_else(|_| "{}".into())
+            );
+            0
+        }
+        "start" => {
+            let mins = filtered
+                .get(1)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(zenko_browser_core::ZBROWSER_FOCUS_SESSION_DEFAULT_MINS);
+            let label = filtered.get(2).map(String::as_str).unwrap_or("Deep Focus");
+            match zenko_browser_core::start_focus_session(
+                &data_dir,
+                mins,
+                label,
+                Vec::new(),
+                "",
+                now,
+            ) {
+                Ok(sess) => {
+                    println!("{}", serde_json::json!({ "ok": true, "session": sess }));
+                    0
+                }
+                Err(err) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                    1
+                }
+            }
+        }
+        "stop" => match zenko_browser_core::stop_focus_session(&data_dir) {
+            Ok(()) => {
+                println!("{}", serde_json::json!({ "ok": true, "stopped": true }));
+                0
+            }
+            Err(err) => {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                1
+            }
+        },
+        "block" => {
+            let Some(dom) = filtered.get(1).map(String::as_str) else {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "usage: zenko-browser focus block <domain> [daily_limit_mins] [redirect_url]" }));
+                return 1;
+            };
+            let mins = filtered
+                .get(2)
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+            let redir = filtered.get(3).map(String::as_str).unwrap_or("");
+            match zenko_browser_core::upsert_focus_block_rule(&data_dir, dom, mins, redir, true) {
+                Ok(rule) => {
+                    println!("{}", serde_json::json!({ "ok": true, "rule": rule }));
+                    0
+                }
+                Err(err) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                    1
+                }
+            }
+        }
+        "unblock" => {
+            let Some(dom) = filtered.get(1).map(String::as_str) else {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "usage: zenko-browser focus unblock <domain>" }));
+                return 1;
+            };
+            match zenko_browser_core::remove_focus_block_rule(&data_dir, dom) {
+                Ok(removed) => {
+                    println!("{}", serde_json::json!({ "ok": true, "removed": removed }));
+                    0
+                }
+                Err(err) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                    1
+                }
+            }
+        }
+        "recat" => {
+            let (Some(dom), Some(cat_s)) = (filtered.get(1), filtered.get(2)) else {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "usage: zenko-browser focus recat <domain> <work|dev|learning|social|entertainment|news|shopping|other>" }));
+                return 1;
+            };
+            let cat = zenko_browser_core::SiteCategory::from_str_lossy(cat_s);
+            match zenko_browser_core::set_domain_category_override(&data_dir, dom, cat) {
+                Ok(norm) => {
+                    println!("{}", serde_json::json!({ "ok": true, "domain": norm, "category": cat.as_str() }));
+                    0
+                }
+                Err(err) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                    1
+                }
+            }
+        }
+        "export" => match zenko_browser_core::export_time_tracker_json(&data_dir) {
+            Ok(json) => {
+                println!("{json}");
+                0
+            }
+            Err(err) => {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                1
+            }
+        },
+        "clear" => {
+            let all = filtered.iter().any(|a| a == "--all");
+            match zenko_browser_core::clear_time_tracker_history(&data_dir, all) {
+                Ok(()) => {
+                    println!("{}", serde_json::json!({ "ok": true, "cleared_rules": all }));
+                    0
+                }
+                Err(err) => {
+                    eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                    1
+                }
+            }
+        }
+        other => {
+            eprintln!("{}", serde_json::json!({ "ok": false, "error": format!("unknown focus subcommand `{other}`") }));
+            1
+        }
+    }
+}
+
+fn run_localcdn_cli(args: &[String]) -> i32 {
+    let mut data_dir = StandaloneBrowserSettings::default_config_path()
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from(".zenko"));
+    let mut filtered: Vec<String> = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--data-dir" && i + 1 < args.len() {
+            data_dir = PathBuf::from(&args[i + 1]);
+            i += 2;
+        } else {
+            filtered.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let sub = filtered.first().map(String::as_str).unwrap_or("status");
+    match sub {
+        "status" => {
+            let stats = zenko_browser_core::load_local_cdn_stats(&data_dir);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&stats).unwrap_or_else(|_| "{}".into())
+            );
+            0
+        }
+        "prefetch" => {
+            let (cached, total) = crate::home_feeds::prefetch_local_cdn_core_pack(&data_dir);
+            let stats = zenko_browser_core::load_local_cdn_stats(&data_dir);
+            println!(
+                "{}",
+                serde_json::json!({ "ok": true, "newly_cached": cached, "pack_total": total, "stats": stats })
+            );
+            0
+        }
+        "clear" => match zenko_browser_core::clear_local_cdn_cache(&data_dir) {
+            Ok((removed, freed)) => {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": true, "removed_files": removed, "freed_bytes": freed })
+                );
+                0
+            }
+            Err(err) => {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": err.to_string() }));
+                1
+            }
+        },
+        other => {
+            eprintln!("{}", serde_json::json!({ "ok": false, "error": format!("unknown localcdn subcommand `{other}`") }));
+            1
+        }
+    }
+}
+
 pub fn run_cli(default_standalone: bool) {
     // Hardens process memory against ptrace & core-dump credential harvesting (Linux PR_SET_DUMPABLE=0).
     harden_process_memory();
@@ -654,6 +863,12 @@ pub fn run_cli(default_standalone: bool) {
     }
     if raw_args.first().map(String::as_str) == Some("env") {
         std::process::exit(run_env_cli(&raw_args[1..]));
+    }
+    if raw_args.first().map(String::as_str) == Some("focus") {
+        std::process::exit(run_focus_cli(&raw_args[1..]));
+    }
+    if raw_args.first().map(String::as_str) == Some("localcdn") {
+        std::process::exit(run_localcdn_cli(&raw_args[1..]));
     }
     let mut args = raw_args.into_iter();
     let mut standalone = default_standalone;
@@ -1064,6 +1279,9 @@ pub fn run_cli(default_standalone: bool) {
         let debounce_redirects = zcfg.browser.debounce_redirects;
         let https_first = zcfg.browser.https_first;
         let fingerprint_farbling = zcfg.browser.fingerprint_farbling;
+        let local_cdn_enabled = zcfg.browser.local_cdn_enabled;
+        let local_cdn_strip_metadata = zcfg.browser.local_cdn_strip_metadata;
+        let google_fonts_mode = zcfg.browser.google_fonts_mode.clone();
         let compact_mode = zcfg.browser.compact_mode;
         let forgetful_domains = zcfg.browser.forgetful_domains.clone();
         let https_http_allowlist = zcfg.browser.https_http_allowlist.clone();
@@ -1096,6 +1314,9 @@ pub fn run_cli(default_standalone: bool) {
             debounce_redirects,
             https_first,
             fingerprint_farbling,
+            local_cdn_enabled,
+            local_cdn_strip_metadata,
+            google_fonts_mode,
             compact_mode,
             forgetful_domains,
             https_http_allowlist,

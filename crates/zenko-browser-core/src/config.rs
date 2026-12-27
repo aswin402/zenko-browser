@@ -571,6 +571,15 @@ pub struct BrowserConfig {
     /// Enable Brave-style per-session, per-origin Fingerprint Protection ("Farbling").
     #[serde(default = "default_true")]
     pub fingerprint_farbling: bool,
+    /// Enable Native LocalCDN emulation (serve cached public CDN JS/CSS libraries locally via `zenko-cdn://`).
+    #[serde(default = "default_true")]
+    pub local_cdn_enabled: bool,
+    /// Strip `Referer`, `Origin`, and `Cookie` metadata on fallback uncached public CDN requests.
+    #[serde(default = "default_true")]
+    pub local_cdn_strip_metadata: bool,
+    /// Google Fonts privacy posture (`local_cache` | `block` | `allow`).
+    #[serde(default = "default_google_fonts_mode")]
+    pub google_fonts_mode: String,
     /// Enable Zen-style Compact Mode (auto-hide sidebar & topbar for distraction-free viewport).
     #[serde(default)]
     pub compact_mode: bool,
@@ -694,6 +703,9 @@ impl Default for BrowserConfig {
             debounce_redirects: true,
             https_first: true,
             fingerprint_farbling: true,
+            local_cdn_enabled: true,
+            local_cdn_strip_metadata: true,
+            google_fonts_mode: default_google_fonts_mode(),
             compact_mode: false,
             forgetful_domains: Vec::new(),
             https_http_allowlist: Vec::new(),
@@ -780,6 +792,9 @@ fn default_adblock_level() -> String {
 }
 fn default_memory_saver_mode() -> String {
     ZBROWSER_DEFAULT_MEMORY_SAVER_MODE.to_string()
+}
+fn default_google_fonts_mode() -> String {
+    ZBROWSER_DEFAULT_GOOGLE_FONTS_MODE.to_string()
 }
 
 /// Atomically updates `[browser]` and `[browser_theme]` sections inside `zenko.toml` while

@@ -272,6 +272,7 @@ pub struct WebKitApi {
     pub g_set_prgname: Option<unsafe extern "C" fn(*const c_char)>,
     pub g_set_application_name: Option<unsafe extern "C" fn(*const c_char)>,
     pub g_bytes_new: Option<unsafe extern "C" fn(*const c_void, usize) -> *mut c_void>,
+    pub g_variant_new_string: Option<unsafe extern "C" fn(*const c_char) -> *mut c_void>,
     pub g_bytes_unref: Option<unsafe extern "C" fn(*mut c_void)>,
     pub g_list_free: Option<unsafe extern "C" fn(*mut GList)>,
     pub g_list_free_full: Option<unsafe extern "C" fn(*mut GList, *const c_void)>,
@@ -928,6 +929,12 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub webkit_security_manager_register_uri_scheme_as_local:
         Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub webkit_security_manager_register_uri_scheme_as_cors_enabled:
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub webkit_web_context_set_web_extensions_directory:
+        Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
+    pub webkit_web_context_set_web_extensions_initialization_user_data:
+        Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub webkit_uri_scheme_request_get_uri:
         Option<unsafe extern "C" fn(*mut c_void) -> *const c_char>,
     pub webkit_uri_scheme_request_finish:
@@ -994,6 +1001,7 @@ impl WebKitApi {
                 g_set_prgname: load_opt_sym(glib, "g_set_prgname"),
                 g_set_application_name: load_opt_sym(glib, "g_set_application_name"),
                 g_bytes_new: load_opt_sym(glib, "g_bytes_new"),
+                g_variant_new_string: load_opt_sym(glib, "g_variant_new_string"),
                 g_bytes_unref: load_opt_sym(glib, "g_bytes_unref"),
                 g_list_free: load_opt_sym(glib, "g_list_free"),
                 g_list_free_full: load_opt_sym(glib, "g_list_free_full"),
@@ -1833,6 +1841,18 @@ impl WebKitApi {
                 webkit_security_manager_register_uri_scheme_as_local: load_opt_sym(
                     wk,
                     "webkit_security_manager_register_uri_scheme_as_local",
+                ),
+                webkit_security_manager_register_uri_scheme_as_cors_enabled: load_opt_sym(
+                    wk,
+                    "webkit_security_manager_register_uri_scheme_as_cors_enabled",
+                ),
+                webkit_web_context_set_web_extensions_directory: load_opt_sym(
+                    wk,
+                    "webkit_web_context_set_web_extensions_directory",
+                ),
+                webkit_web_context_set_web_extensions_initialization_user_data: load_opt_sym(
+                    wk,
+                    "webkit_web_context_set_web_extensions_initialization_user_data",
                 ),
                 webkit_uri_scheme_request_get_uri: load_opt_sym(
                     wk,

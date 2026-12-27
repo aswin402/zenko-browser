@@ -285,8 +285,142 @@ impl BrowserAction {
     }
 }
 
-/// Persistent human + AI bookmark entry stored in `browser_bookmarks.json`.
+/// Bookmark item discriminator (`Link` or visual horizontal `Separator`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BookmarkKind {
+    #[default]
+    Link,
+    Separator,
+}
+
+/// Deterministic bookmark list sort modes inspired by Bookmark Sidebar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BookmarkSortMode {
+    #[default]
+    Manual,
+    TitleAsc,
+    MostVisited,
+    Newest,
+}
+
+impl BookmarkSortMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::TitleAsc => "title_asc",
+            Self::MostVisited => "most_visited",
+            Self::Newest => "newest",
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "Manual",
+            Self::TitleAsc => "A–Z",
+            Self::MostVisited => "Most Visited",
+            Self::Newest => "Newest",
+        }
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Manual => Self::TitleAsc,
+            Self::TitleAsc => Self::MostVisited,
+            Self::MostVisited => Self::Newest,
+            Self::Newest => Self::Manual,
+        }
+    }
+
+    #[must_use]
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "title_asc" | "title" | "az" | "a-z" => Self::TitleAsc,
+            "most_visited" | "visited" | "visits" => Self::MostVisited,
+            "newest" | "recent" | "date" => Self::Newest,
+            _ => Self::Manual,
+        }
+    }
+}
+
+/// Multi-select bulk operation for Bookmark Sidebar and AI agents.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum BookmarkBulkAction {
+    Delete,
+    Pin,
+    Unpin,
+    Hide,
+    Unhide,
+    MoveToFolder { folder: String },
+}
+
+/// Canonical duplicate bookmark group produced by `find_duplicate_bookmarks`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookmarkDuplicateGroup {
+    pub canonical_url: String,
+    pub keep_id: String,
+    pub duplicate_ids: Vec<String>,
+}
+
+/// Health state discovered by Zenko's native Rust bookmark link checker.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BookmarkLinkStatus {
+    #[default]
+    Unchecked,
+    Ok,
+    Redirect,
+    Broken,
+    Skipped,
+}
+
+impl BookmarkLinkStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unchecked => "",
+            Self::Ok => "ok",
+            Self::Redirect => "redirect",
+            Self::Broken => "broken",
+            Self::Skipped => "skipped",
+        }
+    }
+}
+
+/// Per-bookmark link check result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookmarkLinkCheckResult {
+    pub id: String,
+    pub url: String,
+    pub status: BookmarkLinkStatus,
+    #[serde(default)]
+    pub http_status: u16,
+    #[serde(default)]
+    pub redirected_url: Option<String>,
+    #[serde(default)]
+    pub detail: String,
+}
+
+/// Aggregate summary returned by the native Rust bookmark health & duplicate checker.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookmarkHealthReport {
+    pub checked_at: String,
+    pub total_links: usize,
+    pub ok_count: usize,
+    pub redirect_count: usize,
+    pub broken_count: usize,
+    pub skipped_count: usize,
+    pub duplicate_groups: Vec<BookmarkDuplicateGroup>,
+    pub results: Vec<BookmarkLinkCheckResult>,
+}
+
+/// Persistent human + AI bookmark entry stored in `browser_bookmarks.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrowserBookmark {
     pub id: String,
     pub title: String,
@@ -296,6 +430,78 @@ pub struct BrowserBookmark {
     #[serde(default)]
     pub tags: Vec<String>,
     pub created_at: String,
+    #[serde(default)]
+    pub kind: BookmarkKind,
+    #[serde(default)]
+    pub position: i64,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub visit_count: u32,
+    #[serde(default)]
+    pub last_opened_at: String,
+    #[serde(default)]
+    pub health_status: String,
+    #[serde(default)]
+    pub health_detail: String,
+}
+
+impl BrowserBookmark {
+    /// Constructs a standard link bookmark with backward-compatible defaults.
+    #[must_use]
+    pub fn new_link(
+        id: String,
+        title: String,
+        url: String,
+        folder: String,
+        tags: Vec<String>,
+        created_at: String,
+    ) -> Self {
+        Self {
+            id,
+            title,
+            url,
+            folder,
+            tags,
+            created_at,
+            kind: BookmarkKind::Link,
+            position: 0,
+            pinned: false,
+            hidden: false,
+            visit_count: 0,
+            last_opened_at: String::new(),
+            health_status: String::new(),
+            health_detail: String::new(),
+        }
+    }
+
+    /// Constructs a visual horizontal separator entry inside a bookmark folder.
+    #[must_use]
+    pub fn new_separator(id: String, folder: String, position: i64, created_at: String) -> Self {
+        Self {
+            id,
+            title: String::new(),
+            url: String::new(),
+            folder,
+            tags: Vec::new(),
+            created_at,
+            kind: BookmarkKind::Separator,
+            position,
+            pinned: false,
+            hidden: false,
+            visit_count: 0,
+            last_opened_at: String::new(),
+            health_status: String::new(),
+            health_detail: String::new(),
+        }
+    }
+
+    #[must_use]
+    pub const fn is_separator(&self) -> bool {
+        matches!(self.kind, BookmarkKind::Separator)
+    }
 }
 
 /// Persistent browsing history entry stored in `browser_history.json` (sensitive query tokens stripped).

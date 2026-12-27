@@ -37,9 +37,9 @@ use crate::chrome::{
     update_header_title, update_reload_button_loading, update_shield_badge, update_zoom_pill,
 };
 use crate::content_filter::{
-    build_shield_bundle_cached, build_shield_bundle_full, create_filter_store,
-    headless_asset_filter_spec, load_or_compile_filter_async, load_or_compile_filter_async_lazy,
-    update_community_filter_lists,
+    append_local_cdn_script, apply_google_fonts_block_rule, build_shield_bundle_cached,
+    build_shield_bundle_full, create_filter_store, headless_asset_filter_spec,
+    load_or_compile_filter_async, load_or_compile_filter_async_lazy, update_community_filter_lists,
 };
 use crate::devtools::{
     ZENKO_DEVTOOLS_SNAPSHOT_JS, build_element_at_point_path_js, build_element_picker_promise_js,
@@ -91,7 +91,8 @@ use crate::input::{
 };
 use crate::internal_pages::{
     build_bookmarks_state_payload, build_settings_state_payload_with_vault,
-    render_bookmarks_page_html, render_crash_recovery_html, render_load_error_html,
+    render_bookmarks_page_html, render_crash_recovery_html, render_focus_guard_page_html,
+    render_load_error_html,
     render_settings_page_html_with_vault, safe_json_for_script,
 };
 use crate::palette::{
@@ -112,12 +113,15 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Instant;
 use zenko_browser_core::{
-    AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, AgentAccessPolicy,
-    BROWSER_DIR_MODE_OWNER_ONLY, BROWSER_FILE_MODE_OWNER_ONLY, BrowserBookmark, BrowserConfig,
+    ActiveTabTimer, AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, AgentAccessPolicy,
+    BROWSER_DIR_MODE_OWNER_ONLY, BROWSER_FILE_MODE_OWNER_ONLY, BookmarkBulkAction,
+    BookmarkSortMode, BrowserBookmark, BrowserConfig,
     BrowserThemeColors, BrowserVault, ColorBreakdown, CustomBang, DownloadRisk,
-    EffectiveMemoryBudget, EnvSecretKind, HomePageConfig, HomeWidgetsData,
+    EffectiveMemoryBudget, EnvSecretKind, FocusDecision, GoogleFontsMode, HomePageConfig,
+    HomeWidgetsData,
     NavigationPrivacyOptions, NetworkProxySpec, RgbColor, SavedLoginMeta, ShellAnimLayer,
-    ShellBackgroundConfig, StandaloneBrowserSettings, UriMatchMode, VaultCredentialPolicy,
+    ShellBackgroundConfig, SiteCategory, StandaloneBrowserSettings, UriMatchMode,
+    VaultCredentialPolicy,
     WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS,
     WEB_STUDIO_TECH_PROBE_JS, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_ASSET_URI_PREFIX,
     ZBROWSER_AUX_VIEW_IDLE_REAP_MAX_SAVER_SECS, ZBROWSER_AUX_VIEW_IDLE_REAP_SECS,
@@ -125,9 +129,12 @@ use zenko_browser_core::{
     ZBROWSER_CLIPBOARD_AUTOCLEAR_SECS, ZBROWSER_CLOSED_TABS_MAX, ZBROWSER_CONTAINERS_DIR_NAME,
     ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS, ZBROWSER_DEVTOOLS_ANIM_OPEN_MS,
     ZBROWSER_DEVTOOLS_MIN_PANE_PX, ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX, ZBROWSER_DEVTOOLS_PAGE_URI,
-    ZBROWSER_ERROR_PAGE_URI, ZBROWSER_HISTORY_FILENAME, ZBROWSER_HISTORY_FLUSH_DEBOUNCE_MS,
+    ZBROWSER_ERROR_PAGE_URI, ZBROWSER_FOCUS_PAGE_URI, ZBROWSER_HISTORY_FILENAME,
+    ZBROWSER_HISTORY_FLUSH_DEBOUNCE_MS,
     ZBROWSER_HOVER_PRECONNECT_MAX_CACHE, ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER,
-    ZBROWSER_INTERNAL_SCHEME, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME,
+    ZBROWSER_INTERNAL_SCHEME, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOCAL_CDN_SCHEME,
+    ZBROWSER_LOCAL_CDN_URI_PREFIX, ZBROWSER_LOCAL_CDN_WEBEXT_BASENAME,
+    ZBROWSER_LOGIN_NEVER_FILENAME,
     ZBROWSER_NAV_PROGRESS_FADE_MS, ZBROWSER_NAV_PROGRESS_INITIAL,
     ZBROWSER_NAV_PROGRESS_REDIRECT_FLOOR, ZBROWSER_NAV_PROGRESS_SMOOTH_ALPHA,
     ZBROWSER_NAV_TAB_VEIL_START, ZBROWSER_NAV_TRANSITION_MS, ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
@@ -151,12 +158,13 @@ use zenko_browser_core::{
     ZBROWSER_WEBKIT_RAM_LIMIT_MB, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
     ZBROWSER_WEBKIT_RAM_STRICT_HEADLESS, ZBROWSER_WEBKIT_RESPECT_HOST_DPI_ENV,
     ZBROWSER_WEBKIT_SANDBOX_ENV, FULLPAGE_AUTOSCROLL_RESTORE_JS, ZoomMemoryStore,
-    analyze_page_assets, analyze_page_palette, analyze_seo_signals, analyze_typography_probe,
-    append_vault_audit_event, asset_mime_for_path, build_eyedropper_promise_js,
+    add_bookmark_separator, analyze_page_assets, analyze_page_palette, analyze_seo_signals,
+    analyze_typography_probe, append_vault_audit_event, apply_bookmark_bulk_action,
+    apply_bookmark_redirect_fix, asset_mime_for_path, build_eyedropper_promise_js,
     build_fullpage_autoscroll_prep_js, build_hover_inspector_toggle_js,
     build_picked_color_popover_js, build_reverse_image_search_url, build_typography_probe_js,
     canonical_origin, classify_download_filename, compute_effective_memory_budget,
-    create_bookmark_category, current_utc_rfc3339, delete_agent_env_handle,
+    create_bookmark_category, current_utc_rfc3339, deduplicate_bookmarks, delete_agent_env_handle,
     delete_bookmark_category, delete_bookmark_item, delete_custom_bang, delete_pinned_shortcut,
     detect_idn_spoof, detect_tech_stack, expand_local_asset_path, extract_url_host,
     find_browser_search_engine, find_container_preset, find_memory_saver_preset,
@@ -222,6 +230,9 @@ pub struct SidecarLaunchConfig {
     pub debounce_redirects: bool,
     pub https_first: bool,
     pub fingerprint_farbling: bool,
+    pub local_cdn_enabled: bool,
+    pub local_cdn_strip_metadata: bool,
+    pub google_fonts_mode: String,
     pub compact_mode: bool,
     pub forgetful_domains: Vec<String>,
     pub https_http_allowlist: Vec<String>,
@@ -530,6 +541,10 @@ struct EngineState {
     debounce_redirects: bool,
     https_first: bool,
     fingerprint_farbling: bool,
+    local_cdn_enabled: bool,
+    local_cdn_strip_metadata: bool,
+    google_fonts_mode: String,
+    local_cdn_warmed: HashSet<String>,
     farble_seed: u64,
     compact_mode: bool,
     forgetful_domains: Vec<String>,
@@ -631,6 +646,9 @@ struct EngineState {
     sidebar_bm_query: String,
     sidebar_bm_expanded: HashSet<String>,
     sidebar_bm_renaming_cat: Option<String>,
+    sidebar_bm_sort: BookmarkSortMode,
+    sidebar_bm_show_hidden: bool,
+    active_tab_timer: ActiveTabTimer,
     font_preset: String,
     icon_pack: String,
     theme_preset: String,
@@ -863,6 +881,189 @@ unsafe fn register_zenko_uri_scheme(api: &WebKitApi, web_context: *mut c_void) -
         }
     }
     true
+}
+
+struct WebExtInitCtx {
+    api: WebKitApi,
+    ext_dir: String,
+    init_payload: String,
+}
+
+fn discover_local_cdn_webext_dir() -> Option<PathBuf> {
+    let so = ZBROWSER_LOCAL_CDN_WEBEXT_BASENAME;
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        if dir.join(so).is_file() {
+            return Some(dir.to_path_buf());
+        }
+        for anc in dir.ancestors().take(5) {
+            for profile in ["release", "debug"] {
+                let cand = anc.join("target").join(profile);
+                if cand.join(so).is_file() {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        let installed = home.join(".local").join("lib").join("zenko-browser");
+        if installed.join(so).is_file() {
+            return Some(installed);
+        }
+    }
+    None
+}
+
+extern "C" fn on_initialize_web_extensions(web_context: *mut c_void, user_data: *mut c_void) {
+    if web_context.is_null() || user_data.is_null() {
+        return;
+    }
+    let ctx = unsafe { &*(user_data as *const WebExtInitCtx) };
+    if let Some(set_dir) = ctx.api.webkit_web_context_set_web_extensions_directory {
+        let c_dir = WebKitApi::cstring(&ctx.ext_dir);
+        unsafe { set_dir(web_context, c_dir.as_ptr()) };
+    }
+    if let (Some(set_ud), Some(var_str)) = (
+        ctx.api.webkit_web_context_set_web_extensions_initialization_user_data,
+        ctx.api.g_variant_new_string,
+    ) {
+        let c_payload = WebKitApi::cstring(&ctx.init_payload);
+        unsafe {
+            let var = var_str(c_payload.as_ptr());
+            if !var.is_null() {
+                set_ud(web_context, var);
+            }
+        }
+    }
+}
+
+extern "C" fn on_zenko_cdn_uri_scheme_request(request: *mut c_void, _user_data: *mut c_void) {
+    if request.is_null() {
+        return;
+    }
+    let resolved: Option<(WebKitApi, Vec<u8>, &'static str)> = ENGINE.with(|cell| {
+        let borrow = cell.try_borrow().ok()?;
+        let state = borrow.as_ref()?;
+        let get_uri = state.api.webkit_uri_scheme_request_get_uri?;
+        let uri = unsafe { WebKitApi::cstr_to_string(get_uri(request)) };
+        let key = uri
+            .strip_prefix(ZBROWSER_LOCAL_CDN_URI_PREFIX)?
+            .split(['?', '#'])
+            .next()?
+            .trim();
+        let path = zenko_browser_core::local_cdn_cache_path(&state.data_dir, key)?;
+        let bytes = std::fs::read(&path).ok()?;
+        let mime = zenko_browser_core::local_cdn_mime_for_key(key);
+        let _ = zenko_browser_core::record_local_cdn_telemetry(
+            &state.data_dir,
+            1,
+            bytes.len() as u64,
+            0,
+        );
+        Some((state.api, bytes, mime))
+    });
+    let Some((api, raw, content_type)) = resolved else {
+        return;
+    };
+    let (Some(finish), Some(bytes_new), Some(bytes_unref), Some(mem_stream)) = (
+        api.webkit_uri_scheme_request_finish,
+        api.g_bytes_new,
+        api.g_bytes_unref,
+        api.g_memory_input_stream_new_from_bytes,
+    ) else {
+        return;
+    };
+    let mime = WebKitApi::cstring(content_type);
+    unsafe {
+        let gbytes = bytes_new(raw.as_ptr() as *const c_void, raw.len());
+        if gbytes.is_null() {
+            return;
+        }
+        let stream = mem_stream(gbytes);
+        if !stream.is_null() {
+            finish(request, stream, raw.len() as i64, mime.as_ptr());
+            (api.g_object_unref)(stream);
+        }
+        bytes_unref(gbytes);
+    }
+}
+
+/// Registers `zenko-cdn://` (secure + CORS-enabled) and attaches the pure-Rust `libzenko_webext.so`
+/// WebExtension with strictly read-only `bwrap` sandbox access to `<data_dir>/localcdn/`.
+unsafe fn register_local_cdn_on_context(
+    api: &WebKitApi,
+    web_context: *mut c_void,
+    data_dir: &Path,
+    enabled: bool,
+    strip_metadata: bool,
+    google_fonts_mode: &str,
+) {
+    if web_context.is_null() {
+        return;
+    }
+    if let Some(reg_scheme) = api.webkit_web_context_register_uri_scheme {
+        let scheme_c = WebKitApi::cstring(ZBROWSER_LOCAL_CDN_SCHEME);
+        unsafe {
+            reg_scheme(
+                web_context,
+                scheme_c.as_ptr(),
+                on_zenko_cdn_uri_scheme_request as *const c_void,
+                ptr::null_mut(),
+                ptr::null(),
+            );
+            if let Some(get_sm) = api.webkit_web_context_get_security_manager {
+                let sm = get_sm(web_context);
+                if !sm.is_null() {
+                    if let Some(as_sec) = api.webkit_security_manager_register_uri_scheme_as_secure {
+                        as_sec(sm, scheme_c.as_ptr());
+                    }
+                    if let Some(as_cors) =
+                        api.webkit_security_manager_register_uri_scheme_as_cors_enabled
+                    {
+                        as_cors(sm, scheme_c.as_ptr());
+                    }
+                }
+            }
+        }
+    }
+
+    let cdn_dir = zenko_browser_core::local_cdn_cache_dir(data_dir);
+    let _ = std::fs::create_dir_all(&cdn_dir);
+    if let Some(add_sb) = api.webkit_web_context_add_path_to_sandbox {
+        let c_cdn = WebKitApi::cstring(&cdn_dir.to_string_lossy());
+        unsafe { add_sb(web_context, c_cdn.as_ptr(), 1) };
+    }
+
+    if let Some(ext_dir) = discover_local_cdn_webext_dir() {
+        if let Some(add_sb) = api.webkit_web_context_add_path_to_sandbox {
+            let c_ext = WebKitApi::cstring(&ext_dir.to_string_lossy());
+            unsafe { add_sb(web_context, c_ext.as_ptr(), 1) };
+        }
+        let payload = format!(
+            "enabled={}\nstrip={}\ngfonts={}\ndata_dir={}",
+            u8::from(enabled),
+            u8::from(strip_metadata),
+            GoogleFontsMode::from_str_lossy(google_fonts_mode).as_str(),
+            data_dir.to_string_lossy()
+        );
+        let ctx = Box::new(WebExtInitCtx {
+            api: *api,
+            ext_dir: ext_dir.to_string_lossy().to_string(),
+            init_payload: payload,
+        });
+        let sig = WebKitApi::cstring("initialize-web-extensions");
+        unsafe {
+            (api.g_signal_connect_data)(
+                web_context,
+                sig.as_ptr(),
+                on_initialize_web_extensions as *const c_void,
+                Box::into_raw(ctx) as *mut c_void,
+                ptr::null(),
+                0,
+            );
+        }
+    }
 }
 
 extern "C" fn on_idle_tab_hibernate_tick(_user_data: *mut c_void) -> GBoolean {
@@ -1482,14 +1683,20 @@ fn toggle_active_tab_bookmark(state: &mut EngineState) {
         };
         list.insert(
             0,
-            BrowserBookmark {
-                id: format!("bm_{}", zenko_browser_core::new_id()),
-                title: clean_title,
-                url: trimmed.to_string(),
-                folder: String::new(),
-                tags: Vec::new(),
-                created_at: format!("{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)),
-            },
+            BrowserBookmark::new_link(
+                format!("bm_{}", zenko_browser_core::new_id()),
+                clean_title,
+                trimmed.to_string(),
+                String::new(),
+                Vec::new(),
+                format!(
+                    "{}",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0)
+                ),
+            ),
         );
         true
     };
@@ -1617,6 +1824,35 @@ fn on_chrome_nav_action(action: &'static str) {
             }
             "bm_add_current" => {
                 state.bookmark_active_tab_into_category("");
+                return;
+            }
+            "bm_add_separator" => {
+                let _ = add_bookmark_separator(&state.data_dir, "", None);
+                state.sidebar_bm_expanded.insert(String::new());
+                state.sync_sidebar_bookmarks_tree_ui();
+                return;
+            }
+            "bm_cycle_sort" => {
+                state.sidebar_bm_sort = state.sidebar_bm_sort.next();
+                state.sync_sidebar_bookmarks_tree_ui();
+                return;
+            }
+            "bm_toggle_hidden_view" => {
+                state.sidebar_bm_show_hidden = !state.sidebar_bm_show_hidden;
+                state.sync_sidebar_bookmarks_tree_ui();
+                return;
+            }
+            "bm_check_links" => {
+                let _ = deduplicate_bookmarks(&state.data_dir);
+                let data_dir = state.data_dir.clone();
+                let api = state.api;
+                std::thread::spawn(move || {
+                    let _ = crate::home_feeds::check_bookmarks_health_desktop(&data_dir);
+                    unsafe {
+                        (api.g_idle_add)(on_sidebar_bm_health_refresh_idle, ptr::null_mut());
+                    }
+                });
+                state.sync_sidebar_bookmarks_tree_ui();
                 return;
             }
             "bm_new_folder" => {
@@ -2570,6 +2806,35 @@ extern "C" fn on_view_decide_policy(
         let privacy_opts = state.navigation_privacy_options();
         let clean_uri = sanitize_navigation_url(&uri, &privacy_opts);
 
+        // 0. Native Focus Guard (distraction block list, daily quotas & Deep Focus sessions)
+        if view != state.glance_view
+            && let Some(tab) = state.tabs.iter_mut().find(|t| t.view == view)
+            && should_rewrite_navigation_policy(
+                nav_type,
+                is_user_gesture,
+                is_redirect,
+                &frame_name,
+                tab.main_frame_committed,
+            )
+        {
+            let tt_store = zenko_browser_core::load_time_tracker_store(&state.data_dir);
+            if let FocusDecision::Redirect { target_url, .. } =
+                zenko_browser_core::evaluate_focus_guard(
+                    &tt_store,
+                    &clean_uri,
+                    zenko_browser_core::now_unix_secs(),
+                )
+            {
+                tab.main_frame_committed = false;
+                unsafe {
+                    ignore_fn(decision);
+                    let c_redir = WebKitApi::cstring(&target_url);
+                    (state.api.webkit_web_view_load_uri)(view, c_redir.as_ptr());
+                }
+                return 1;
+            }
+        }
+
         // 1. Glance (`Alt + Left Click` on a link)
         if state.gui
             && view != state.glance_view
@@ -2830,6 +3095,111 @@ fn on_sidebar_bm_delete_item(bm_id: &str) {
     });
 }
 
+fn on_sidebar_bm_open_url(url: &str) {
+    ENGINE.with(|cell| {
+        if let Ok(borrow) = cell.try_borrow()
+            && let Some(state) = borrow.as_ref()
+        {
+            let _ = zenko_browser_core::record_bookmark_visit(&state.data_dir, url);
+        }
+    });
+    on_chrome_url_submit(url);
+}
+
+fn on_sidebar_bm_toggle_pin(bm_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let _ = zenko_browser_core::toggle_bookmark_pin(&state.data_dir, bm_id);
+        state.sidebar_bm_expanded.insert("__pinned__".to_string());
+        state.sync_sidebar_bookmarks_tree_ui();
+    });
+}
+
+fn on_sidebar_bm_toggle_hidden(bm_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let _ = zenko_browser_core::toggle_bookmark_hidden(&state.data_dir, bm_id);
+        state.sync_sidebar_bookmarks_tree_ui();
+    });
+}
+
+fn on_sidebar_bm_move_up(bm_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if zenko_browser_core::move_bookmark_step(&state.data_dir, bm_id, -1).unwrap_or(false) {
+            state.sync_sidebar_bookmarks_tree_ui();
+        }
+    });
+}
+
+fn on_sidebar_bm_move_down(bm_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if zenko_browser_core::move_bookmark_step(&state.data_dir, bm_id, 1).unwrap_or(false) {
+            state.sync_sidebar_bookmarks_tree_ui();
+        }
+    });
+}
+
+extern "C" fn on_sidebar_bm_health_refresh_idle(_: *mut c_void) -> GBoolean {
+    ENGINE.with(|cell| {
+        if let Ok(borrow) = cell.try_borrow()
+            && let Some(state) = borrow.as_ref()
+        {
+            state.sync_sidebar_bookmarks_tree_ui();
+            if let Some(view) = state.active_view() {
+                let (url, _) = state.tab_url_and_title(view);
+                if url.starts_with(ZBROWSER_BOOKMARKS_PAGE_URI) {
+                    state.push_bookmarks_sync(view, Some("Bookmark link check complete"));
+                }
+            }
+        }
+    });
+    G_SOURCE_REMOVE
+}
+
+extern "C" fn on_local_cdn_refresh_idle(_: *mut c_void) -> GBoolean {
+    ENGINE.with(|cell| {
+        if let Ok(borrow) = cell.try_borrow()
+            && let Some(state) = borrow.as_ref()
+            && let Some(view) = state.active_view()
+        {
+            let (url, _) = state.tab_url_and_title(view);
+            if url.starts_with(ZBROWSER_SETTINGS_PAGE_URI) {
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(
+                    view,
+                    &loaded.browser,
+                    Some("LocalCDN core libraries cached locally"),
+                );
+            }
+        }
+    });
+    G_SOURCE_REMOVE
+}
+
 fn apply_viewport_corners(
     api: WebKitApi,
     view: *mut c_void,
@@ -2874,6 +3244,7 @@ fn on_chrome_url_submit(raw: &str) {
         if raw_target == ZBROWSER_START_PAGE_URI
             || raw_target == ZBROWSER_BOOKMARKS_PAGE_URI
             || raw_target == ZBROWSER_SETTINGS_PAGE_URI
+            || raw_target.starts_with(ZBROWSER_FOCUS_PAGE_URI)
             || raw_target.starts_with(ZBROWSER_CRASH_PAGE_URI)
         {
             state.load_internal_page_on_active(&raw_target);
@@ -4817,6 +5188,7 @@ fn is_trusted_internal_uri(uri: &str) -> bool {
         || trimmed.starts_with(ZBROWSER_CRASH_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_ERROR_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_READER_PAGE_URI)
+        || trimmed.starts_with(ZBROWSER_FOCUS_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_DEVTOOLS_PAGE_URI)
 }
 
@@ -5700,24 +6072,51 @@ extern "C" fn on_shield_script_message(
         let Some(get_val) = state.api.webkit_javascript_result_get_js_value else {
             return;
         };
-        let count = unsafe {
+        let payload = unsafe {
             let jsc_val = get_val(js_result);
             if jsc_val.is_null() || (state.api.jsc_value_is_undefined)(jsc_val) != 0 {
-                0
+                None
             } else {
                 let raw_ptr = (state.api.jsc_value_to_json)(jsc_val, 0);
                 if raw_ptr.is_null() {
-                    0
+                    None
                 } else {
                     let s = WebKitApi::cstr_to_string(raw_ptr);
                     (state.api.g_free)(raw_ptr as *mut c_void);
-                    serde_json::from_str::<Value>(&s)
-                        .ok()
-                        .and_then(|v| v.get("count").and_then(Value::as_u64))
-                        .unwrap_or(0)
+                    serde_json::from_str::<Value>(&s).ok()
                 }
             }
         };
+        let Some(val) = payload else {
+            return;
+        };
+        if val.get("op").and_then(Value::as_str) == Some("local_cdn_warm") {
+            if !state.local_cdn_enabled {
+                return;
+            }
+            let gfonts = GoogleFontsMode::from_str_lossy(&state.google_fonts_mode);
+            let mut to_warm: Vec<String> = Vec::new();
+            if let Some(arr) = val.get("urls").and_then(Value::as_array) {
+                for u in arr.iter().filter_map(Value::as_str).take(16) {
+                    if state.local_cdn_warmed.len() >= 256 {
+                        break;
+                    }
+                    if state.local_cdn_warmed.insert(u.to_string()) {
+                        to_warm.push(u.to_string());
+                    }
+                }
+            }
+            if !to_warm.is_empty() {
+                let dir = state.data_dir.clone();
+                std::thread::spawn(move || {
+                    for u in to_warm {
+                        let _ = crate::home_feeds::warm_local_cdn_url(&dir, &u, gfonts);
+                    }
+                });
+            }
+            return;
+        }
+        let count = val.get("count").and_then(Value::as_u64).unwrap_or(0);
         if count > 0 {
             state.shield_blocked_count = state.shield_blocked_count.saturating_add(count.min(256));
             state.sync_shield_badge_ui();
@@ -6113,6 +6512,241 @@ extern "C" fn on_internal_script_message(
                 state.sync_sidebar_bookmarks_tree_ui();
                 state.push_bookmarks_sync(active_view, Some(toast));
             }
+            "bookmark_toggle_pin" => {
+                let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+                let toast = match zenko_browser_core::toggle_bookmark_pin(&state.data_dir, id) {
+                    Ok(bm) if bm.pinned => "Bookmark pinned",
+                    Ok(_) => "Bookmark unpinned",
+                    Err(_) => "Bookmark not found",
+                };
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some(toast));
+            }
+            "bookmark_toggle_hidden" => {
+                let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+                let toast = match zenko_browser_core::toggle_bookmark_hidden(&state.data_dir, id) {
+                    Ok(bm) if bm.hidden => "Bookmark hidden",
+                    Ok(_) => "Bookmark restored",
+                    Err(_) => "Bookmark not found",
+                };
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some(toast));
+            }
+            "bookmark_add_separator" => {
+                let folder = obj.get("category").and_then(Value::as_str).unwrap_or("");
+                let _ = add_bookmark_separator(&state.data_dir, folder, None);
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some("Separator added"));
+            }
+            "bookmark_reorder" => {
+                let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+                let folder = obj.get("folder").and_then(Value::as_str);
+                let before_id = obj.get("before_id").and_then(Value::as_str);
+                let _ = zenko_browser_core::reorder_bookmark(&state.data_dir, id, folder, before_id);
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, None);
+            }
+            "bookmark_bulk" => {
+                let ids: Vec<String> = obj
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default();
+                let act = obj
+                    .get("action")
+                    .and_then(|v| serde_json::from_value::<BookmarkBulkAction>(v.clone()).ok());
+                if let Some(action) = act {
+                    let count = apply_bookmark_bulk_action(&state.data_dir, &ids, &action).unwrap_or(0);
+                    state.reload_bookmarked_urls_cache();
+                    state.sync_sidebar_bookmarks_tree_ui();
+                    state.push_bookmarks_sync(
+                        active_view,
+                        Some(&format!("Updated {count} bookmark(s)")),
+                    );
+                }
+            }
+            "bookmark_dedupe" => {
+                let removed = deduplicate_bookmarks(&state.data_dir).unwrap_or(0);
+                state.reload_bookmarked_urls_cache();
+                state.sync_sidebar_bookmarks_tree_ui();
+                let msg = match removed {
+                    0 => "No duplicate bookmarks found".to_string(),
+                    n => format!("Merged & removed {n} duplicate(s)"),
+                };
+                state.push_bookmarks_sync(active_view, Some(&msg));
+            }
+            "bookmark_check_links" => {
+                let data_dir = state.data_dir.clone();
+                let api = state.api;
+                std::thread::spawn(move || {
+                    let _ = crate::home_feeds::check_bookmarks_health_desktop(&data_dir);
+                    unsafe {
+                        (api.g_idle_add)(on_sidebar_bm_health_refresh_idle, ptr::null_mut());
+                    }
+                });
+                state.push_bookmarks_sync(active_view, Some("Checking bookmark links…"));
+            }
+            "bookmark_apply_redirect" => {
+                let id = obj.get("id").and_then(Value::as_str).unwrap_or("");
+                let new_url = obj.get("new_url").and_then(Value::as_str).unwrap_or("");
+                let toast = match apply_bookmark_redirect_fix(&state.data_dir, id, new_url) {
+                    Ok(_) => "Bookmark URL updated",
+                    Err(_) => "Could not update redirect URL",
+                };
+                state.reload_bookmarked_urls_cache();
+                state.sync_sidebar_bookmarks_tree_ui();
+                state.push_bookmarks_sync(active_view, Some(toast));
+            }
+            "focus_tracking_toggle" => {
+                let en = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                let _ = zenko_browser_core::set_time_tracking_enabled(&state.data_dir, en);
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(
+                    active_view,
+                    &loaded.browser,
+                    Some(match en {
+                        true => "Time tracking enabled",
+                        false => "Time tracking paused",
+                    }),
+                );
+            }
+            "focus_recategorize" => {
+                let dom = obj.get("domain").and_then(Value::as_str).unwrap_or("");
+                let cat = SiteCategory::from_str_lossy(
+                    obj.get("category").and_then(Value::as_str).unwrap_or("other"),
+                );
+                let _ = zenko_browser_core::set_domain_category_override(&state.data_dir, dom, cat);
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(
+                    active_view,
+                    &loaded.browser,
+                    Some("Category updated retroactively"),
+                );
+            }
+            "focus_rule_upsert" => {
+                let dom = obj.get("domain").and_then(Value::as_str).unwrap_or("");
+                let mins = obj.get("daily_limit_mins").and_then(Value::as_u64).unwrap_or(0);
+                let redir = obj.get("redirect_url").and_then(Value::as_str).unwrap_or("");
+                let en = obj.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+                let toast = match zenko_browser_core::upsert_focus_block_rule(
+                    &state.data_dir,
+                    dom,
+                    mins,
+                    redir,
+                    en,
+                ) {
+                    Ok(_) => "Focus rule saved",
+                    Err(_) => "Invalid domain for focus rule",
+                };
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &loaded.browser, Some(toast));
+            }
+            "focus_rule_delete" => {
+                let dom = obj.get("domain").and_then(Value::as_str).unwrap_or("");
+                let _ = zenko_browser_core::remove_focus_block_rule(&state.data_dir, dom);
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(active_view, &loaded.browser, Some("Focus rule removed"));
+            }
+            "focus_session_start" => {
+                let mins = obj.get("minutes").and_then(Value::as_u64).unwrap_or(25);
+                let label = obj.get("label").and_then(Value::as_str).unwrap_or("Deep Focus");
+                let _ = zenko_browser_core::start_focus_session(
+                    &state.data_dir,
+                    mins,
+                    label,
+                    Vec::new(),
+                    "",
+                    zenko_browser_core::now_unix_secs(),
+                );
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(
+                    active_view,
+                    &loaded.browser,
+                    Some("Deep Focus session started"),
+                );
+            }
+            "focus_session_stop" => {
+                let _ = zenko_browser_core::stop_focus_session(&state.data_dir);
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(
+                    active_view,
+                    &loaded.browser,
+                    Some("Focus session stopped"),
+                );
+            }
+            "focus_snooze" => {
+                let dom = obj.get("domain").and_then(Value::as_str).unwrap_or("");
+                let mins = obj.get("minutes").and_then(Value::as_u64).unwrap_or(5);
+                if zenko_browser_core::snooze_focus_domain(
+                    &state.data_dir,
+                    dom,
+                    mins,
+                    zenko_browser_core::now_unix_secs(),
+                )
+                .is_ok()
+                {
+                    let clean = zenko_browser_core::normalize_tracker_domain(dom);
+                    if !clean.is_empty() {
+                        let c_url = WebKitApi::cstring(&format!("https://{clean}/"));
+                        unsafe { (state.api.webkit_web_view_load_uri)(active_view, c_url.as_ptr()) };
+                    }
+                }
+            }
+            "focus_clear_history" => {
+                let clear_rules = obj.get("clear_rules").and_then(Value::as_bool).unwrap_or(false);
+                let _ = zenko_browser_core::clear_time_tracker_history(&state.data_dir, clear_rules);
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(
+                    active_view,
+                    &loaded.browser,
+                    Some("Time tracker history cleared"),
+                );
+            }
+            "local_cdn_prefetch_core" => {
+                let dir = state.data_dir.clone();
+                let api = state.api;
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                state.push_settings_sync(
+                    active_view,
+                    &loaded.browser,
+                    Some("Pre-fetching core LocalCDN libraries…"),
+                );
+                std::thread::spawn(move || {
+                    let _ = crate::home_feeds::prefetch_local_cdn_core_pack(&dir);
+                    unsafe {
+                        (api.g_idle_add)(on_local_cdn_refresh_idle, ptr::null_mut());
+                    }
+                });
+            }
+            "local_cdn_clear_cache" => {
+                let (removed, freed) =
+                    zenko_browser_core::clear_local_cdn_cache(&state.data_dir).unwrap_or((0, 0));
+                state.local_cdn_warmed.clear();
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &StandaloneBrowserSettings::default_config_path(),
+                );
+                let msg = format!(
+                    "Cleared {removed} LocalCDN asset(s) ({} KB freed)",
+                    freed / 1024
+                );
+                state.push_settings_sync(active_view, &loaded.browser, Some(&msg));
+            }
             "settings_save" => {
                 let Some(patch) = obj.get("patch").and_then(Value::as_object) else {
                     return;
@@ -6226,6 +6860,25 @@ extern "C" fn on_internal_script_message(
                     bcfg.fingerprint_farbling = v;
                     if state.fingerprint_farbling != v {
                         state.fingerprint_farbling = v;
+                        shield_changed = true;
+                    }
+                }
+                if let Some(v) = patch.get("local_cdn_enabled").and_then(Value::as_bool) {
+                    bcfg.local_cdn_enabled = v;
+                    if state.local_cdn_enabled != v {
+                        state.local_cdn_enabled = v;
+                        shield_changed = true;
+                    }
+                }
+                if let Some(v) = patch.get("local_cdn_strip_metadata").and_then(Value::as_bool) {
+                    bcfg.local_cdn_strip_metadata = v;
+                    state.local_cdn_strip_metadata = v;
+                }
+                if let Some(raw_gf) = patch.get("google_fonts_mode").and_then(Value::as_str) {
+                    let norm_gf = GoogleFontsMode::from_str_lossy(raw_gf).as_str().to_string();
+                    bcfg.google_fonts_mode = norm_gf.clone();
+                    if state.google_fonts_mode != norm_gf {
+                        state.google_fonts_mode = norm_gf;
                         shield_changed = true;
                     }
                 }
@@ -7698,6 +8351,9 @@ impl EngineState {
                 loaded.browser.debounce_redirects = self.debounce_redirects;
                 loaded.browser.https_first = self.https_first;
                 loaded.browser.fingerprint_farbling = self.fingerprint_farbling;
+                loaded.browser.local_cdn_enabled = self.local_cdn_enabled;
+                loaded.browser.local_cdn_strip_metadata = self.local_cdn_strip_metadata;
+                loaded.browser.google_fonts_mode = self.google_fonts_mode.clone();
                 loaded.browser.compact_mode = self.compact_mode;
                 loaded.browser.forgetful_domains = self.forgetful_domains.clone();
                 loaded.browser.https_http_allowlist = self.https_http_allowlist.clone();
@@ -7722,6 +8378,22 @@ impl EngineState {
                         Some(&self.vault),
                     ),
                     ZBROWSER_SETTINGS_PAGE_URI,
+                )
+            }
+            "focus" => {
+                let dom = parse_zenko_query_param(uri, "domain").unwrap_or_default();
+                let reason = parse_zenko_query_param(uri, "reason")
+                    .map(|s| s.replace('+', " "))
+                    .unwrap_or_default();
+                let spent = parse_zenko_query_param(uri, "spent")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                let limit = parse_zenko_query_param(uri, "limit")
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+                (
+                    render_focus_guard_page_html(&dom, &reason, spent, limit, &self.theme),
+                    ZBROWSER_FOCUS_PAGE_URI,
                 )
             }
             "crash" => {
@@ -7932,7 +8604,8 @@ impl EngineState {
                 }
             }
         }
-        let bundle = build_shield_bundle_cached(
+        let gfonts_mode = GoogleFontsMode::from_str_lossy(&self.google_fonts_mode);
+        let mut bundle = build_shield_bundle_cached(
             &self.profile_dir,
             &self.data_dir,
             self.adblock_level,
@@ -7942,15 +8615,27 @@ impl EngineState {
             self.farble_seed,
             &self.adblock_allowlist,
         );
+        if gfonts_mode == GoogleFontsMode::Block {
+            bundle.filter_id.push_str("-gfblk");
+            bundle.rules_json = bundle
+                .rules_json
+                .map(|j| apply_google_fonts_block_rule(j, gfonts_mode));
+        }
+        bundle.shield_script_js = append_local_cdn_script(
+            bundle.shield_script_js,
+            self.local_cdn_enabled,
+            gfonts_mode,
+        );
         self.preconnect_adblock = None;
         self.compiled_filter_id = bundle.filter_id.clone();
         self.shield_script_js = bundle.shield_script_js;
         self.shield_stats = bundle.stats;
 
-        let active_script = match self.block_trackers || self.fingerprint_farbling {
-            true => Some(self.shield_script_js.as_str()),
-            false => None,
-        };
+        let active_script =
+            match self.block_trackers || self.fingerprint_farbling || self.local_cdn_enabled {
+                true => Some(self.shield_script_js.as_str()),
+                false => None,
+            };
         unsafe {
             apply_ucm_user_scripts(&self.api, self.user_content, self.bridge_mode, active_script);
             for tab in &self.tabs {
@@ -7981,7 +8666,7 @@ impl EngineState {
                 bundle.filter_id,
                 bundle.rules_json,
                 Some(Box::new(move || {
-                    build_shield_bundle_full(
+                    let base = build_shield_bundle_full(
                         &fb_data_dir,
                         fb_level,
                         fb_yt,
@@ -7991,7 +8676,8 @@ impl EngineState {
                         &fb_allow,
                     )
                     .rules_json
-                    .unwrap_or_else(|| "[]".to_string())
+                    .unwrap_or_else(|| "[]".to_string());
+                    apply_google_fonts_block_rule(base, gfonts_mode)
                 })),
                 on_tracker_filter_ready,
             );
@@ -9750,6 +10436,17 @@ impl EngineState {
     }
 
     fn flush_pending_history_sync(&mut self) {
+        if !self.private_mode
+            && let Some((dom, secs)) =
+                self.active_tab_timer.checkpoint(zenko_browser_core::now_unix_secs())
+        {
+            let _ = zenko_browser_core::record_domain_time(
+                &self.data_dir,
+                &dom,
+                secs,
+                zenko_browser_core::now_unix_secs(),
+            );
+        }
         if self.history_flush_timer != 0 {
             unsafe { (self.api.g_source_remove)(self.history_flush_timer) };
             self.history_flush_timer = 0;
@@ -10884,6 +11581,14 @@ impl EngineState {
             }
             let _ = harden_webkit_context(&self.api, wdm, ctx, &self.downloads_dir);
             let _ = register_zenko_uri_scheme(&self.api, ctx);
+            register_local_cdn_on_context(
+                &self.api,
+                ctx,
+                &self.data_dir,
+                self.local_cdn_enabled,
+                self.local_cdn_strip_metadata,
+                &self.google_fonts_mode,
+            );
             (self.api.webkit_web_context_set_cache_model)(ctx, WEBKIT_CACHE_MODEL_WEB_BROWSER);
             if let Some(set_fav) = self.api.webkit_web_context_set_favicon_database_directory {
                 let c_fav = WebKitApi::cstring(&fav_dir.to_string_lossy());
@@ -11188,6 +11893,8 @@ impl EngineState {
             &bookmarks,
             &self.sidebar_bm_expanded,
             &self.sidebar_bm_query,
+            self.sidebar_bm_sort,
+            self.sidebar_bm_show_hidden,
             &self.theme,
             &self.icon_pack,
             SidebarBookmarksCallbacks {
@@ -11195,9 +11902,13 @@ impl EngineState {
                 on_add_to_folder: on_sidebar_bm_add_to_folder,
                 on_rename_folder: on_sidebar_bm_rename_folder,
                 on_delete_folder: on_sidebar_bm_delete_folder,
-                on_open_url: on_chrome_url_submit,
+                on_open_url: on_sidebar_bm_open_url,
                 on_cycle_category: on_sidebar_bm_cycle_category,
                 on_delete_bookmark: on_sidebar_bm_delete_item,
+                on_toggle_pin: on_sidebar_bm_toggle_pin,
+                on_toggle_hidden: on_sidebar_bm_toggle_hidden,
+                on_move_up: on_sidebar_bm_move_up,
+                on_move_down: on_sidebar_bm_move_down,
             },
         );
     }
@@ -11208,6 +11919,18 @@ impl EngineState {
         }
         if let Some(view) = self.active_view() {
             let (url, title) = self.tab_url_and_title(view);
+            let is_isolated_tab = self
+                .tabs
+                .get(self.active_idx)
+                .is_some_and(|t| t.isolated);
+            let now_u = zenko_browser_core::now_unix_secs();
+            let track_dom = match !self.private_mode && !is_isolated_tab {
+                true => Some(url.clone()),
+                false => None,
+            };
+            if let Some((prev_dom, secs)) = self.active_tab_timer.switch_domain(track_dom, now_u) {
+                let _ = zenko_browser_core::record_domain_time(&self.data_dir, &prev_dom, secs, now_u);
+            }
             self.expire_stale_vault_prompt(&url);
             let display_title = match extract_url_host(&url)
                 .map(|h| detect_idn_spoof(&h).suspicious)
@@ -12767,6 +13490,14 @@ impl EngineState {
                         let _ = harden_webkit_context(&self.api, dm, ectx, &self.downloads_dir);
                         apply_network_proxy_to_wdm(&self.api, dm, &self.proxy_url);
                         let _ = register_zenko_uri_scheme(&self.api, ectx);
+                        register_local_cdn_on_context(
+                            &self.api,
+                            ectx,
+                            &self.data_dir,
+                            self.local_cdn_enabled,
+                            self.local_cdn_strip_metadata,
+                            &self.google_fonts_mode,
+                        );
                     }
                     (self.api.g_object_unref)(dm);
                     if !ectx.is_null() {
@@ -15533,6 +16264,14 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             create_web_context_with_memory_diet(&api, wdm, cfg.gui, &cfg.memory_saver_mode);
         let webkit_sandbox_active = harden_webkit_context(&api, wdm, web_context, &cfg.downloads_dir);
         let native_zenko_scheme = register_zenko_uri_scheme(&api, web_context);
+        register_local_cdn_on_context(
+            &api,
+            web_context,
+            &cfg.data_dir,
+            cfg.local_cdn_enabled,
+            cfg.local_cdn_strip_metadata,
+            &cfg.google_fonts_mode,
+        );
         // Use full `WEB_BROWSER` cache model in GUI mode so MSE/media subresources stay stable
         // during long playback; keep zero-BFCache `DOCUMENT_VIEWER` in headless mode for low RAM.
         let initial_cache_model = match cfg.gui {
@@ -15559,8 +16298,9 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         );
 
         let initial_adblock_level = AdblockLevel::parse(&cfg.adblock_level);
+        let initial_gfonts_mode = GoogleFontsMode::from_str_lossy(&cfg.google_fonts_mode);
         let farble_seed = generate_session_farble_seed();
-        let initial_shield = build_shield_bundle_cached(
+        let mut initial_shield = build_shield_bundle_cached(
             &cfg.profile_dir,
             &cfg.data_dir,
             initial_adblock_level,
@@ -15570,10 +16310,22 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             farble_seed,
             &cfg.adblock_allowlist,
         );
-        let initial_script = match cfg.block_trackers || cfg.fingerprint_farbling {
-            true => Some(initial_shield.shield_script_js.as_str()),
-            false => None,
-        };
+        if initial_gfonts_mode == GoogleFontsMode::Block {
+            initial_shield.filter_id.push_str("-gfblk");
+            initial_shield.rules_json = initial_shield
+                .rules_json
+                .map(|j| apply_google_fonts_block_rule(j, initial_gfonts_mode));
+        }
+        initial_shield.shield_script_js = append_local_cdn_script(
+            initial_shield.shield_script_js,
+            cfg.local_cdn_enabled,
+            initial_gfonts_mode,
+        );
+        let initial_script =
+            match cfg.block_trackers || cfg.fingerprint_farbling || cfg.local_cdn_enabled {
+                true => Some(initial_shield.shield_script_js.as_str()),
+                false => None,
+            };
         let initial_bridge_mode = match cfg.gui && cfg.standalone {
             true => BridgeInjectionMode::HumanLightweight,
             false => BridgeInjectionMode::FullAgent,
@@ -15695,6 +16447,10 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         debounce_redirects: cfg.debounce_redirects,
         https_first: cfg.https_first,
         fingerprint_farbling: cfg.fingerprint_farbling,
+        local_cdn_enabled: cfg.local_cdn_enabled,
+        local_cdn_strip_metadata: cfg.local_cdn_strip_metadata,
+        google_fonts_mode: cfg.google_fonts_mode,
+        local_cdn_warmed: HashSet::new(),
         farble_seed,
         compact_mode: cfg.compact_mode,
         forgetful_domains: cfg.forgetful_domains,
@@ -15797,7 +16553,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         sidebar_bookmarks_open: false,
         sidebar_bm_query: String::new(),
         sidebar_bm_expanded: {
-            let mut set = HashSet::from([String::new()]);
+            let mut set = HashSet::from([String::new(), "__pinned__".to_string()]);
             for cat in zenko_browser_core::load_bookmark_categories(&cfg.data_dir)
                 .into_iter()
                 .take(4)
@@ -15807,6 +16563,9 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             set
         },
         sidebar_bm_renaming_cat: None,
+        sidebar_bm_sort: BookmarkSortMode::Manual,
+        sidebar_bm_show_hidden: false,
+        active_tab_timer: ActiveTabTimer::default(),
         font_preset: cfg.font_preset,
         icon_pack: cfg.icon_pack,
         theme_preset: cfg.theme_preset,
@@ -15922,6 +16681,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
     let start_fb_level = state.adblock_level;
     let start_fb_yt = state.youtube_ad_shield;
     let start_fb_cb = state.cookie_banner_block;
+    let start_fb_gfonts = GoogleFontsMode::from_str_lossy(&state.google_fonts_mode);
     let start_fb_allow = state.adblock_allowlist.clone();
     state.idle_hibernate_timer = unsafe {
         (api.g_timeout_add_full)(
@@ -15981,7 +16741,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
                 start_tracker_id,
                 start_tracker_rules,
                 Some(Box::new(move || {
-                    build_shield_bundle_full(
+                    let base = build_shield_bundle_full(
                         &start_fb_data_dir,
                         start_fb_level,
                         start_fb_yt,
@@ -15991,7 +16751,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
                         &start_fb_allow,
                     )
                     .rules_json
-                    .unwrap_or_else(|| "[]".to_string())
+                    .unwrap_or_else(|| "[]".to_string());
+                    apply_google_fonts_block_rule(base, start_fb_gfonts)
                 })),
                 on_tracker_filter_ready,
             );

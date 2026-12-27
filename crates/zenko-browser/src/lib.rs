@@ -4001,12 +4001,284 @@ impl BrowserManager {
         profile_store::remove_bookmark(&self.data_dir, id_or_url)
     }
 
+    pub fn bookmarks_add_separator(
+        &self,
+        folder: &str,
+        after_id: Option<&str>,
+    ) -> Result<zenko_browser_core::BrowserBookmark> {
+        zenko_browser_core::add_bookmark_separator(&self.data_dir, folder, after_id)
+    }
+
+    pub fn bookmarks_toggle_pin(&self, id: &str) -> Result<zenko_browser_core::BrowserBookmark> {
+        zenko_browser_core::toggle_bookmark_pin(&self.data_dir, id)
+    }
+
+    pub fn bookmarks_toggle_hidden(&self, id: &str) -> Result<zenko_browser_core::BrowserBookmark> {
+        zenko_browser_core::toggle_bookmark_hidden(&self.data_dir, id)
+    }
+
+    pub fn bookmarks_reorder(
+        &self,
+        id: &str,
+        target_folder: Option<&str>,
+        before_id: Option<&str>,
+    ) -> Result<Vec<zenko_browser_core::BrowserBookmark>> {
+        zenko_browser_core::reorder_bookmark(&self.data_dir, id, target_folder, before_id)
+    }
+
+    pub fn bookmarks_bulk_action(
+        &self,
+        ids: &[String],
+        action: &zenko_browser_core::BookmarkBulkAction,
+    ) -> Result<usize> {
+        zenko_browser_core::apply_bookmark_bulk_action(&self.data_dir, ids, action)
+    }
+
+    pub fn bookmarks_dedupe(&self) -> Result<usize> {
+        zenko_browser_core::deduplicate_bookmarks(&self.data_dir)
+    }
+
+    pub fn bookmarks_apply_redirect_fix(
+        &self,
+        id: &str,
+        new_url: &str,
+    ) -> Result<zenko_browser_core::BrowserBookmark> {
+        zenko_browser_core::apply_bookmark_redirect_fix(&self.data_dir, id, new_url)
+    }
+
+    /// Runs Zenko's native pure-Rust SSRF-safe, zero-Referer bookmark health & duplicate checker
+    /// (`HEAD` with `GET Range: bytes=0-0` fallback on `405`/`501`, detecting `404`/`410`/5xx/DNS
+    /// failures and permanent `301`/`308` redirect updates) and persists health statuses on disk.
+    pub async fn bookmarks_check_health(
+        &self,
+        max_concurrent: usize,
+    ) -> Result<zenko_browser_core::BookmarkHealthReport> {
+        let cfg = self.current_config();
+        let all = zenko_browser_core::load_bookmarks_store(&self.data_dir);
+        let duplicate_groups = zenko_browser_core::find_duplicate_bookmarks(&all);
+        let links: Vec<zenko_browser_core::BrowserBookmark> = all
+            .into_iter()
+            .filter(|b| !b.is_separator() && !b.url.trim().is_empty())
+            .collect();
+
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(8))
+            .referer(false)
+            .user_agent("ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)")
+            .build()
+            .map_err(|e| BrowserError::Tool(format!("failed to initialize link checker: {e}")))?;
+
+        let sem = Arc::new(tokio::sync::Semaphore::new(max_concurrent.clamp(1, 12)));
+        let mut tasks = tokio::task::JoinSet::new();
+
+        for bm in links {
+            let permit_sem = sem.clone();
+            let http = client.clone();
+            let cfg_clone = cfg.clone();
+            tasks.spawn(async move {
+                let Ok(_permit) = permit_sem.acquire_owned().await else {
+                    return zenko_browser_core::BookmarkLinkCheckResult {
+                        id: bm.id,
+                        url: bm.url,
+                        status: zenko_browser_core::BookmarkLinkStatus::Skipped,
+                        http_status: 0,
+                        redirected_url: None,
+                        detail: "cancelled".into(),
+                    };
+                };
+                if let Err(err) = validate_browser_url(&bm.url, &cfg_clone).await {
+                    return zenko_browser_core::BookmarkLinkCheckResult {
+                        id: bm.id,
+                        url: bm.url,
+                        status: zenko_browser_core::BookmarkLinkStatus::Skipped,
+                        http_status: 0,
+                        redirected_url: None,
+                        detail: err.to_string(),
+                    };
+                }
+                let head_res = http.head(&bm.url).send().await;
+                let resp_res = match head_res {
+                    Ok(resp) if matches!(resp.status().as_u16(), 405 | 501 | 403) => {
+                        http.get(&bm.url).header("Range", "bytes=0-0").send().await
+                    }
+                    other => other,
+                };
+                match resp_res {
+                    Ok(resp) => {
+                        let code = resp.status().as_u16();
+                        let location = resp
+                            .headers()
+                            .get(reqwest::header::LOCATION)
+                            .and_then(|v| v.to_str().ok())
+                            .map(|loc| {
+                                url::Url::parse(&bm.url)
+                                    .ok()
+                                    .and_then(|base| base.join(loc).ok())
+                                    .map(|u| u.to_string())
+                                    .unwrap_or_else(|| loc.to_string())
+                            });
+                        match code {
+                            200..=299 | 304 => zenko_browser_core::BookmarkLinkCheckResult {
+                                id: bm.id,
+                                url: bm.url,
+                                status: zenko_browser_core::BookmarkLinkStatus::Ok,
+                                http_status: code,
+                                redirected_url: None,
+                                detail: format!("HTTP {code}"),
+                            },
+                            301 | 308 => zenko_browser_core::BookmarkLinkCheckResult {
+                                id: bm.id,
+                                url: bm.url,
+                                status: zenko_browser_core::BookmarkLinkStatus::Redirect,
+                                http_status: code,
+                                redirected_url: location,
+                                detail: format!("Permanent redirect ({code})"),
+                            },
+                            302 | 303 | 307 => zenko_browser_core::BookmarkLinkCheckResult {
+                                id: bm.id,
+                                url: bm.url,
+                                status: zenko_browser_core::BookmarkLinkStatus::Ok,
+                                http_status: code,
+                                redirected_url: location,
+                                detail: format!("Temporary redirect ({code})"),
+                            },
+                            _ => zenko_browser_core::BookmarkLinkCheckResult {
+                                id: bm.id,
+                                url: bm.url,
+                                status: zenko_browser_core::BookmarkLinkStatus::Broken,
+                                http_status: code,
+                                redirected_url: None,
+                                detail: format!("HTTP {code}"),
+                            },
+                        }
+                    }
+                    Err(err) => zenko_browser_core::BookmarkLinkCheckResult {
+                        id: bm.id,
+                        url: bm.url,
+                        status: zenko_browser_core::BookmarkLinkStatus::Broken,
+                        http_status: 0,
+                        redirected_url: None,
+                        detail: err.to_string(),
+                    },
+                }
+            });
+        }
+
+        let mut results = Vec::new();
+        while let Some(joined) = tasks.join_next().await {
+            if let Ok(item) = joined {
+                results.push(item);
+            }
+        }
+        let _ = zenko_browser_core::apply_bookmark_health_results(&self.data_dir, &results);
+
+        let mut report = zenko_browser_core::BookmarkHealthReport {
+            checked_at: zenko_browser_core::current_utc_rfc3339(),
+            total_links: results.len(),
+            duplicate_groups,
+            ..Default::default()
+        };
+        for r in &results {
+            match r.status {
+                zenko_browser_core::BookmarkLinkStatus::Ok => report.ok_count += 1,
+                zenko_browser_core::BookmarkLinkStatus::Redirect => report.redirect_count += 1,
+                zenko_browser_core::BookmarkLinkStatus::Broken => report.broken_count += 1,
+                zenko_browser_core::BookmarkLinkStatus::Skipped
+                | zenko_browser_core::BookmarkLinkStatus::Unchecked => report.skipped_count += 1,
+            }
+        }
+        report.results = results;
+        Ok(report)
+    }
+
     pub fn history_list(&self, query: &str, limit: usize) -> Vec<zenko_browser_core::BrowserHistoryEntry> {
         profile_store::search_history(&self.data_dir, query, limit)
     }
 
     pub fn history_clear(&self) -> Result<usize> {
         profile_store::clear_history(&self.data_dir)
+    }
+
+    // ─── Native Tab Time Tracker & Focus Guard (Human + AI Agent) ────────────
+
+    pub fn focus_report(
+        &self,
+        period: zenko_browser_core::TimePeriod,
+        sort: zenko_browser_core::TimeSortOrder,
+        limit: usize,
+    ) -> zenko_browser_core::TimeTrackerReport {
+        let store = zenko_browser_core::load_time_tracker_store(&self.data_dir);
+        zenko_browser_core::build_time_report(
+            &store,
+            period,
+            sort,
+            limit,
+            zenko_browser_core::now_unix_secs(),
+        )
+    }
+
+    pub fn focus_start_session(
+        &self,
+        duration_mins: u64,
+        label: &str,
+        categories: Vec<zenko_browser_core::SiteCategory>,
+        redirect_url: &str,
+    ) -> Result<zenko_browser_core::FocusSessionState> {
+        zenko_browser_core::start_focus_session(
+            &self.data_dir,
+            duration_mins,
+            label,
+            categories,
+            redirect_url,
+            zenko_browser_core::now_unix_secs(),
+        )
+    }
+
+    pub fn focus_stop_session(&self) -> Result<()> {
+        zenko_browser_core::stop_focus_session(&self.data_dir)
+    }
+
+    pub fn focus_upsert_block_rule(
+        &self,
+        domain_or_url: &str,
+        daily_limit_mins: u64,
+        redirect_url: &str,
+        enabled: bool,
+    ) -> Result<zenko_browser_core::FocusBlockRule> {
+        zenko_browser_core::upsert_focus_block_rule(
+            &self.data_dir,
+            domain_or_url,
+            daily_limit_mins,
+            redirect_url,
+            enabled,
+        )
+    }
+
+    pub fn focus_remove_block_rule(&self, domain_or_url: &str) -> Result<bool> {
+        zenko_browser_core::remove_focus_block_rule(&self.data_dir, domain_or_url)
+    }
+
+    pub fn focus_recategorize(
+        &self,
+        domain_or_url: &str,
+        category: zenko_browser_core::SiteCategory,
+    ) -> Result<String> {
+        zenko_browser_core::set_domain_category_override(&self.data_dir, domain_or_url, category)
+    }
+
+    pub fn focus_export_json(&self) -> Result<String> {
+        zenko_browser_core::export_time_tracker_json(&self.data_dir)
+    }
+
+    // ─── Native LocalCDN Stats & Cache Controls (Human + AI Agent) ───────────
+
+    pub fn local_cdn_stats(&self) -> zenko_browser_core::LocalCdnStats {
+        zenko_browser_core::load_local_cdn_stats(&self.data_dir)
+    }
+
+    pub fn local_cdn_clear_cache(&self) -> Result<(usize, u64)> {
+        zenko_browser_core::clear_local_cdn_cache(&self.data_dir)
     }
 
     pub fn saved_logins_list(&self, query: &str) -> Vec<zenko_browser_core::SavedLoginMeta> {

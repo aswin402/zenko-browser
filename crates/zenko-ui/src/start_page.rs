@@ -223,6 +223,13 @@ pub fn render_start_page_html_with_home(
     let widget_prefs = load_home_widgets_data(data_dir);
     let widget_prefs_json = safe_json_for_script(&json!(widget_prefs));
     let feeds_cache_json = safe_json_for_script(&load_home_feeds_cache(data_dir));
+    let focus_report_json = safe_json_for_script(&json!(zenko_browser_core::build_time_report(
+        &zenko_browser_core::load_time_tracker_store(data_dir),
+        zenko_browser_core::TimePeriod::Today,
+        zenko_browser_core::TimeSortOrder::TimeDesc,
+        4,
+        zenko_browser_core::now_unix_secs(),
+    )));
 
     let engines_json = safe_json_for_script(&json!(
         ZBROWSER_SEARCH_ENGINES
@@ -1984,6 +1991,7 @@ let SHORTCUTS = {shortcuts_json};
 let HOME_CFG = {home_json};
 let WIDGET_PREFS = {widget_prefs_json};
 let HOME_FEEDS = {feeds_cache_json};
+let FOCUS_REPORT = {focus_report_json};
 let CUSTOM_STUDIO = {custom_studio_json};
 let BG_PAL = {init_pal_json};
 const BG_CTRL = window.__zenkoMountHomeBg ? window.__zenkoMountHomeBg(document.getElementById('bgCanvas')) : null;
@@ -2281,6 +2289,7 @@ const WG_ICONS = {{
   solar_orbit: '<svg class="wg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v2M5.6 5.6l1.4 1.4M18.4 5.6l-1.4 1.4M2 18h20"/><path d="M6 18a6 6 0 0 1 12 0"/></svg>',
   analog_clock: '<svg class="wg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>',
   calendar_rings: '<svg class="wg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
+  focus_time: '<svg class="wg-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
 }};
 
 function wmoDescribe(code) {{
@@ -2739,6 +2748,42 @@ function renderSingleWidget(id, idx, total) {{
               <div class="ring-legend"><span>Y ${{Math.round(yrPct * 100)}}%</span><span>M ${{Math.round(moPct * 100)}}%</span><span>D ${{Math.round(dayPct * 100)}}%</span></div>
             </div>
             <div class="cal-grid">${{dows}}${{blanks}}${{cells}}</div>
+          </div>
+        </div>
+      </article>
+    `;
+  }}
+
+  if (id === 'focus_time') {{
+    const rep = FOCUS_REPORT || {{}};
+    const prodPct = Math.max(0, Math.min(100, Number(rep.productive_pct || 0)));
+    const circ = 2 * Math.PI * 36;
+    const fmt = (secs) => {{
+      const s = Math.max(0, Math.floor(Number(secs) || 0));
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+      return h > 0 ? `${{h}}h ${{m}}m` : m > 0 ? `${{m}}m` : `${{s}}s`;
+    }};
+    const activeSess = rep.focus_session && rep.focus_session.active && (rep.focus_remaining_secs || 0) > 0;
+    const topRows = (rep.top_sites || []).slice(0, 3).map((s) => `
+      <div style="display:grid;grid-template-columns:1fr auto;gap:6px;font-size:11.5px;align-items:center">
+        <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${{esc(s.domain)}}</span>
+        <span style="color:var(--muted);font-variant-numeric:tabular-nums">${{fmt(s.seconds)}}</span>
+      </div>`).join('') || '<div style="font-size:11.5px;color:var(--muted)">Browse to track today’s focus</div>';
+    return `
+      <article class="wg-card" data-wg-id="focus_time">
+        <div class="wg-content">
+          ${{wgHeaderHtml(id, 'Focus & Time', idx, total, false, '')}}
+          <div style="display:grid;grid-template-columns:92px 1fr;gap:14px;align-items:center;margin-top:4px">
+            <svg viewBox="0 0 92 92" width="92" height="92" style="display:block">
+              <circle class="ring-track" cx="46" cy="46" r="36"/>
+              <circle class="ring-val" cx="46" cy="46" r="36" stroke="var(--accent)" stroke-dasharray="${{circ.toFixed(1)}}" stroke-dashoffset="${{(circ * (1 - prodPct / 100)).toFixed(1)}}"/>
+              <text x="46" y="45" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="700" font-variant-numeric="tabular-nums">${{prodPct}}%</text>
+              <text x="46" y="59" text-anchor="middle" fill="var(--muted)" font-size="9.5">${{fmt(rep.total_secs || 0)}}</text>
+            </svg>
+            <div style="display:flex;flex-direction:column;gap:6px;min-width:0">
+              ${{topRows}}
+              <button type="button" data-home-focus-toggle="${{activeSess ? 'stop' : 'start'}}" style="margin-top:4px;height:26px;border-radius:8px;border:1px solid ${{activeSess ? 'var(--accent)' : 'var(--rule)'}};background:var(--bg);color:${{activeSess ? 'var(--accent)' : 'var(--text)'}};font:600 11px var(--font-ui);cursor:pointer">${{activeSess ? 'Stop Focus (' + fmt(rep.focus_remaining_secs) + ')' : 'Start 25m Focus'}}</button>
+            </div>
           </div>
         </div>
       </article>
@@ -3342,6 +3387,22 @@ widgetsGridEl.addEventListener('click', (e) => {{
     return;
   }}
   if (e.target.closest('[data-wg-refresh]')) {{ requestHomeFeeds(true); return; }}
+  const focBtn = e.target.closest('[data-home-focus-toggle]');
+  if (focBtn) {{
+    if (focBtn.dataset.homeFocusToggle === 'stop') {{
+      postInternal({{ op: 'focus_session_stop' }});
+      if (FOCUS_REPORT && FOCUS_REPORT.focus_session) FOCUS_REPORT.focus_session.active = false;
+      FOCUS_REPORT.focus_remaining_secs = 0;
+    }} else {{
+      postInternal({{ op: 'focus_session_start', minutes: 25 }});
+      FOCUS_REPORT = Object.assign({{}}, FOCUS_REPORT || {{}}, {{
+        focus_session: {{ active: true, label: 'Deep Focus' }},
+        focus_remaining_secs: 1500,
+      }});
+    }}
+    renderWidgets();
+    return;
+  }}
   if (e.target.closest('[data-w-city-toggle]')) {{
     weatherCityOpen = !weatherCityOpen;
     weatherCityResults = [];
@@ -3703,14 +3764,14 @@ mod tests {
             zenko_browser_core::new_id()
         ));
         let _ = std::fs::create_dir_all(&tmp);
-        let bms = vec![BrowserBookmark {
-            id: "bm_1".into(),
-            url: "https://github.com/aswin402/zenko".into(),
-            title: "Zenko".into(),
-            folder: String::new(),
-            tags: Vec::new(),
-            created_at: "2026-12-20T00:00:00Z".into(),
-        }];
+        let bms = vec![BrowserBookmark::new_link(
+            "bm_1".into(),
+            "Zenko".into(),
+            "https://github.com/aswin402/zenko".into(),
+            String::new(),
+            Vec::new(),
+            "2026-12-20T00:00:00Z".into(),
+        )];
         let _ = std::fs::write(
             tmp.join(ZBROWSER_BOOKMARKS_FILENAME),
             serde_json::to_vec(&bms).unwrap(),

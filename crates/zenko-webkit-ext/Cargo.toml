@@ -1,0 +1,20 @@
+[package]
+name = "zenko-webkit-ext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Tiny pure-Rust WebKit2GTK WebExtension for synchronous LocalCDN rewriting and metadata stripping"
+
+[lib]
+name = "zenko_webext"
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+zenko-browser-core.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

@@ -11,12 +11,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use zenko_browser_core::{
-    HomeWidgetsData, ZBROWSER_ASSET_FONT_MAX_BYTES, ZBROWSER_ASSET_IMAGE_MAX_BYTES,
-    ZBROWSER_ASSET_URI_PREFIX, ZBROWSER_HOME_WALLPAPER_MAX_LEN,
-    ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME, expand_local_asset_path, import_font_asset_bytes,
-    import_image_asset_bytes, import_image_asset_from_data_url,
-    import_image_asset_from_local_path, load_home_feeds_cache, resolve_asset_file_path,
-    save_home_feeds_cache, write_owner_only_atomic,
+    BookmarkHealthReport, BookmarkLinkCheckResult, BookmarkLinkStatus, HomeWidgetsData,
+    ZBROWSER_ASSET_FONT_MAX_BYTES, ZBROWSER_ASSET_IMAGE_MAX_BYTES, ZBROWSER_ASSET_URI_PREFIX,
+    ZBROWSER_HOME_WALLPAPER_MAX_LEN, ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME,
+    apply_bookmark_health_results, current_utc_rfc3339, expand_local_asset_path,
+    find_duplicate_bookmarks, import_font_asset_bytes, import_image_asset_bytes,
+    import_image_asset_from_data_url, import_image_asset_from_local_path, load_bookmarks_store,
+    load_home_feeds_cache, resolve_asset_file_path, save_home_feeds_cache, write_owner_only_atomic,
 };
 
 const FEED_MAX_BYTES: &str = "393216";
@@ -699,6 +700,261 @@ pub fn cached_shell_bg_remote_path(data_dir: &Path, raw_url: &str) -> Option<Pat
     let tag = fnv1a64_hex(raw_url.trim().as_bytes());
     let path = data_dir.join(format!("{ZBROWSER_SHELL_BG_IMAGE_CACHE_BASENAME}_{tag}.img"));
     path.exists().then_some(path)
+}
+
+/// Probes a single public HTTP(S) bookmark URL without leaking `Referer` or cookies,
+/// returning `(http_status, optional_redirect_target, detail)`.
+fn probe_bookmark_url_desktop(url: &str) -> BookmarkLinkCheckResult {
+    if !is_safe_remote_image_url(url) {
+        return BookmarkLinkCheckResult {
+            id: String::new(),
+            url: url.to_string(),
+            status: BookmarkLinkStatus::Skipped,
+            http_status: 0,
+            redirected_url: None,
+            detail: "Skipped local/non-public host".into(),
+        };
+    }
+    let run_probe = |use_head: bool| -> Option<(u16, Option<String>)> {
+        let mut cmd = Command::new("curl");
+        cmd.args([
+            "-sS",
+            "--proto",
+            "=http,https",
+            "--max-time",
+            "6",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}\n%{redirect_url}",
+            "-A",
+            "ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)",
+        ]);
+        if use_head {
+            cmd.arg("-I");
+        } else {
+            cmd.args(["-r", "0-0"]);
+        }
+        cmd.arg(url);
+        let out = cmd.output().ok()?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut lines = stdout.lines();
+        let code = lines
+            .next()
+            .and_then(|s| s.trim().parse::<u16>().ok())
+            .unwrap_or(0);
+        let redir = lines
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+        if code == 0 && !out.status.success() {
+            return None;
+        }
+        Some((code, redir))
+    };
+
+    let first = run_probe(true);
+    let probed = match first {
+        Some((405 | 501 | 403, _)) => run_probe(false).or(first),
+        other => other,
+    };
+    match probed {
+        Some((code @ (200..=299 | 304), _)) => BookmarkLinkCheckResult {
+            id: String::new(),
+            url: url.to_string(),
+            status: BookmarkLinkStatus::Ok,
+            http_status: code,
+            redirected_url: None,
+            detail: format!("HTTP {code}"),
+        },
+        Some((code @ (301 | 308), redir)) => BookmarkLinkCheckResult {
+            id: String::new(),
+            url: url.to_string(),
+            status: BookmarkLinkStatus::Redirect,
+            http_status: code,
+            redirected_url: redir,
+            detail: format!("Permanent redirect ({code})"),
+        },
+        Some((code @ (302 | 303 | 307), redir)) => BookmarkLinkCheckResult {
+            id: String::new(),
+            url: url.to_string(),
+            status: BookmarkLinkStatus::Ok,
+            http_status: code,
+            redirected_url: redir,
+            detail: format!("Temporary redirect ({code})"),
+        },
+        Some((code, _)) if code > 0 => BookmarkLinkCheckResult {
+            id: String::new(),
+            url: url.to_string(),
+            status: BookmarkLinkStatus::Broken,
+            http_status: code,
+            redirected_url: None,
+            detail: format!("HTTP {code}"),
+        },
+        _ => BookmarkLinkCheckResult {
+            id: String::new(),
+            url: url.to_string(),
+            status: BookmarkLinkStatus::Broken,
+            http_status: 0,
+            redirected_url: None,
+            detail: "Connection / DNS error".into(),
+        },
+    }
+}
+
+/// Runs the native desktop bookmark health & duplicate checker (bounded 6-worker thread pool,
+/// SSRF-guarded, zero-Referer) and persists link health statuses atomically.
+pub fn check_bookmarks_health_desktop(data_dir: &Path) -> BookmarkHealthReport {
+    let all = load_bookmarks_store(data_dir);
+    let duplicate_groups = find_duplicate_bookmarks(&all);
+    let links: Vec<(String, String)> = all
+        .into_iter()
+        .filter(|b| !b.is_separator() && !b.url.trim().is_empty())
+        .map(|b| (b.id, b.url))
+        .collect();
+
+    let total_links = links.len();
+    let workers = total_links.clamp(1, 6);
+    let queue = std::sync::Arc::new(std::sync::Mutex::new(links.into_iter()));
+    let collected = std::sync::Arc::new(std::sync::Mutex::new(Vec::with_capacity(total_links)));
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let q = queue.clone();
+        let out = collected.clone();
+        handles.push(std::thread::spawn(move || {
+            loop {
+                let next = q.lock().ok().and_then(|mut guard| guard.next());
+                let Some((id, url)) = next else {
+                    break;
+                };
+                let mut res = probe_bookmark_url_desktop(&url);
+                res.id = id;
+                if let Ok(mut guard) = out.lock() {
+                    guard.push(res);
+                }
+            }
+        }));
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    let results = collected
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let _ = apply_bookmark_health_results(data_dir, &results);
+
+    let mut report = BookmarkHealthReport {
+        checked_at: current_utc_rfc3339(),
+        total_links,
+        duplicate_groups,
+        ..Default::default()
+    };
+    for r in &results {
+        match r.status {
+            BookmarkLinkStatus::Ok => report.ok_count += 1,
+            BookmarkLinkStatus::Redirect => report.redirect_count += 1,
+            BookmarkLinkStatus::Broken => report.broken_count += 1,
+            BookmarkLinkStatus::Skipped | BookmarkLinkStatus::Unchecked => {
+                report.skipped_count += 1
+            }
+        }
+    }
+    report.results = results;
+    report
+}
+
+/// Anonymously downloads a single verified public CDN library asset (strictly validated against
+/// `ZBROWSER_LOCAL_CDN_HOSTS`, zero `Referer`, zero `Cookie`, bounded 4 MiB) into `~/.zenko/localcdn/`.
+/// Returns `true` when freshly cached on disk.
+pub fn warm_local_cdn_url(
+    data_dir: &Path,
+    raw_url: &str,
+    google_fonts_mode: zenko_browser_core::GoogleFontsMode,
+) -> bool {
+    let Some(matched) = zenko_browser_core::match_local_cdn_url(raw_url, google_fonts_mode) else {
+        return false;
+    };
+    if let Some(existing) = zenko_browser_core::local_cdn_cache_path(data_dir, &matched.cache_key)
+        && existing.is_file()
+    {
+        return false;
+    }
+    let max_bytes = zenko_browser_core::ZBROWSER_LOCAL_CDN_MAX_ASSET_BYTES.to_string();
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--proto",
+            "=https",
+            "--max-time",
+            "8",
+            "--max-filesize",
+            &max_bytes,
+            "-H",
+            "Referer:",
+            "-H",
+            "Origin:",
+            "-H",
+            "Cookie:",
+            "-A",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            &matched.clean_fetch_url,
+        ])
+        .output();
+    let Ok(res) = out else {
+        return false;
+    };
+    if !res.status.success() || res.stdout.is_empty() {
+        return false;
+    }
+    // Sanity-reject accidental HTML error pages masquerading as JS/CSS bundles.
+    let head = res.stdout.get(..64).unwrap_or(&res.stdout);
+    let head_trim = String::from_utf8_lossy(head).trim_start().to_ascii_lowercase();
+    if (matched.mime.contains("javascript") || matched.mime.contains("css"))
+        && (head_trim.starts_with("<!doctype html") || head_trim.starts_with("<html"))
+    {
+        return false;
+    }
+    if zenko_browser_core::store_local_cdn_asset(data_dir, &matched.cache_key, &res.stdout).is_ok()
+    {
+        let _ = zenko_browser_core::record_local_cdn_telemetry(data_dir, 0, 0, 1);
+        return true;
+    }
+    false
+}
+
+/// Pre-fetches the curated core LocalCDN library pack (`ZBROWSER_LOCAL_CDN_CORE_PREFETCH`) in a
+/// bounded 4-worker pool into `<data_dir>/localcdn/`. Returns `(newly_cached, total_pack_size)`.
+pub fn prefetch_local_cdn_core_pack(data_dir: &Path) -> (usize, usize) {
+    let urls: Vec<String> = zenko_browser_core::ZBROWSER_LOCAL_CDN_CORE_PREFETCH
+        .iter()
+        .map(|&(_, u)| u.to_string())
+        .collect();
+    let total = urls.len();
+    let queue = std::sync::Arc::new(std::sync::Mutex::new(urls.into_iter()));
+    let cached = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut handles = Vec::with_capacity(4);
+    for _ in 0..4 {
+        let q = queue.clone();
+        let cnt = cached.clone();
+        let dir = data_dir.to_path_buf();
+        handles.push(std::thread::spawn(move || {
+            loop {
+                let next = q.lock().ok().and_then(|mut g| g.next());
+                let Some(url) = next else {
+                    break;
+                };
+                if warm_local_cdn_url(&dir, &url, zenko_browser_core::GoogleFontsMode::LocalCache) {
+                    cnt.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }));
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    (cached.load(std::sync::atomic::Ordering::Relaxed), total)
 }
 
 #[cfg(test)]

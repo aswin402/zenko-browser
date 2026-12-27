@@ -69,9 +69,19 @@ pub fn safe_json_for_script(val: &Value) -> String {
 pub fn build_bookmarks_state_payload(data_dir: &Path, toast: Option<&str>) -> Value {
     let bookmarks = load_bookmarks_store(data_dir);
     let categories = load_bookmark_categories(data_dir);
+    let duplicate_groups = zenko_browser_core::find_duplicate_bookmarks(&bookmarks);
+    let pinned_count = bookmarks.iter().filter(|b| b.pinned && !b.is_separator()).count();
+    let hidden_count = bookmarks.iter().filter(|b| b.hidden).count();
+    let broken_count = bookmarks.iter().filter(|b| b.health_status == "broken").count();
+    let redirect_count = bookmarks.iter().filter(|b| b.health_status == "redirect").count();
     json!({
         "bookmarks": bookmarks,
         "categories": categories,
+        "duplicate_groups": duplicate_groups,
+        "pinned_count": pinned_count,
+        "hidden_count": hidden_count,
+        "broken_count": broken_count,
+        "redirect_count": redirect_count,
         "toast": toast.unwrap_or(""),
     })
 }
@@ -218,6 +228,29 @@ pub fn build_settings_state_payload_with_vault(
             .unwrap_or_default();
 
     let custom_studio = load_custom_studio(data_dir);
+    let tt_store = zenko_browser_core::load_time_tracker_store(data_dir);
+    let tt_now = zenko_browser_core::now_unix_secs();
+    let time_tracker_today = zenko_browser_core::build_time_report(
+        &tt_store,
+        zenko_browser_core::TimePeriod::Today,
+        zenko_browser_core::TimeSortOrder::TimeDesc,
+        12,
+        tt_now,
+    );
+    let time_tracker_week = zenko_browser_core::build_time_report(
+        &tt_store,
+        zenko_browser_core::TimePeriod::Week,
+        zenko_browser_core::TimeSortOrder::TimeDesc,
+        12,
+        tt_now,
+    );
+    let time_tracker_month = zenko_browser_core::build_time_report(
+        &tt_store,
+        zenko_browser_core::TimePeriod::Month,
+        zenko_browser_core::TimeSortOrder::TimeDesc,
+        12,
+        tt_now,
+    );
     let custom_fonts_css = build_custom_fonts_face_css(&custom_studio.fonts);
 
     let mut font_presets: Vec<Value> = ZBROWSER_FONT_PRESETS
@@ -442,6 +475,36 @@ pub fn build_settings_state_payload_with_vault(
         "toast": toast.unwrap_or(""),
     });
     if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "local_cdn_stats".into(),
+            json!(zenko_browser_core::load_local_cdn_stats(data_dir)),
+        );
+        obj.insert(
+            "google_fonts_modes".into(),
+            json!(
+                zenko_browser_core::ZBROWSER_GOOGLE_FONTS_MODES
+                    .iter()
+                    .map(|&(id, label)| json!({ "id": id, "label": label }))
+                    .collect::<Vec<_>>()
+            ),
+        );
+        obj.insert(
+            "local_cdn_core_count".into(),
+            json!(zenko_browser_core::ZBROWSER_LOCAL_CDN_CORE_PREFETCH.len()),
+        );
+        obj.insert(
+            "time_tracker".into(),
+            json!({
+                "today": time_tracker_today,
+                "week": time_tracker_week,
+                "month": time_tracker_month,
+                "categories": zenko_browser_core::SiteCategory::ALL.iter().map(|c| json!({
+                    "id": c.as_str(),
+                    "label": c.label(),
+                    "productive": c.is_productive(),
+                })).collect::<Vec<_>>(),
+            }),
+        );
         obj.insert("home_backdrops".into(), json!(home_backdrops));
         obj.insert("home_shortcut_styles".into(), json!(home_shortcut_styles));
         obj.insert("home_search_variants".into(), json!(home_search_variants));
@@ -3580,6 +3643,44 @@ kbd {{
             </div>
             <label class="switch"><input type="checkbox" id="cfgFarbling" aria-label="Fingerprint protection" /><span class="slider"></span></label>
           </div>
+          <div class="row row-toggle" data-search="localcdn decentraleyes offline cdn cache jquery bootstrap privacy speed">
+            <div class="row-copy">
+              <div class="row-label">LocalCDN offline library emulation</div>
+              <div class="row-hint">Intercepts public CDN libraries (cdnjs, jsDelivr, Google, unpkg) via <code>zenko-cdn://</code> with zero third-party tracking.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgLocalCdn" aria-label="LocalCDN emulation" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="localcdn strip metadata referer origin cookie headers privacy">
+            <div class="row-copy">
+              <div class="row-label">Strip CDN request metadata</div>
+              <div class="row-hint">Strips Referer, Origin, and Cookie headers on uncached fallback requests to public CDNs.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgLocalCdnStrip" aria-label="Strip CDN metadata" /><span class="slider"></span></label>
+          </div>
+          <div class="row" data-search="google fonts privacy shield block local cache gstatic">
+            <div class="row-copy">
+              <div class="row-label">Google Fonts privacy posture</div>
+              <div class="row-hint">Cache Google Fonts locally with zero Referer, or block <code>fonts.googleapis.com</code> completely.</div>
+            </div>
+            <div class="dd" data-dd="cfgGoogleFonts">
+              <input type="hidden" id="cfgGoogleFonts" value="local_cache" />
+              <button class="dd-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-label="Google Fonts privacy posture">
+                <span class="dd-label"></span>
+                <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="dd-menu" role="listbox" aria-label="Google Fonts privacy posture"></div>
+            </div>
+          </div>
+          <div class="row" data-search="localcdn cache stats prefetch core libraries clear">
+            <div class="row-copy">
+              <div class="row-label">LocalCDN verified cache</div>
+              <div class="row-hint" id="localCdnStatsHint">0 emulated hits · 0 cached libraries · 0 KB on disk</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn" id="btnLocalCdnPrefetch" type="button">Pre-fetch Core Pack</button>
+              <button class="btn ghost" id="btnLocalCdnClear" type="button">Clear Cache</button>
+            </div>
+          </div>
           <div class="row" data-search="forgetful browsing auto clear site cookies storage on tab close brave">
             <div class="row-copy">
               <div class="row-label">Forgetful Browsing domains</div>
@@ -4029,6 +4130,87 @@ kbd {{
         <div class="panel" id="pathsCard"></div>
       </div>
     </section>
+
+    <section class="section" id="sec-focus">
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Tab Time Tracker &amp; Focus</h2>
+          <p class="band-desc">100% local, zero-polling browsing analytics. Private tabs are never recorded.</p>
+        </div>
+        <div class="panel">
+          <div class="row" data-search="focus time tracker enable privacy local">
+            <div>
+              <div class="row-label">Automatic active-tab time tracking</div>
+              <div class="row-hint">Tracks active focused domains locally with zero background timers or cloud sync.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgFocusTracking" /><span class="slider"></span></label>
+          </div>
+          <div class="row" data-search="deep focus session timer block social entertainment">
+            <div>
+              <div class="row-label">Deep Focus Session</div>
+              <div class="row-hint" id="focusSessionStatus">Start a timed focus sprint that pauses Social &amp; Entertainment domains.</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn" type="button" data-focus-start="25">25m</button>
+              <button class="btn" type="button" data-focus-start="45">45m</button>
+              <button class="btn ghost" type="button" id="btnFocusStop">Stop</button>
+            </div>
+          </div>
+          <div class="row stack" data-search="today week month productive score analytics">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;width:100%">
+              <div style="display:flex;gap:6px" id="focusPeriodBtns">
+                <button class="btn" type="button" data-focus-period="today">Today</button>
+                <button class="btn ghost" type="button" data-focus-period="week">This Week</button>
+                <button class="btn ghost" type="button" data-focus-period="month">This Month</button>
+              </div>
+              <button class="btn ghost" type="button" id="btnFocusSort">Sort: Time</button>
+            </div>
+            <div id="focusSummaryStrip" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;width:100%;margin-top:8px"></div>
+            <div id="focusCatBars" style="display:flex;flex-direction:column;gap:6px;width:100%;margin-top:10px"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Top Sites &amp; Categories</h2>
+          <p class="band-desc">Recategorize any site retroactively to tune your Productive Time score.</p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="top sites domains recategorize productivity">
+            <div id="focusSitesList" style="display:flex;flex-direction:column;gap:8px;width:100%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Distraction Block &amp; Redirects</h2>
+          <p class="band-desc">Block or set daily limits (minutes) with an optional productive redirect URL.</p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="block list daily limit redirect focus guard">
+            <div style="display:grid;grid-template-columns:1.2fr 0.6fr 1.4fr auto;gap:8px;width:100%">
+              <input class="inp" id="focusRuleDomain" type="text" placeholder="reddit.com or x.com" />
+              <input class="inp" id="focusRuleMins" type="number" min="0" max="720" value="0" title="0 = always block, >0 = daily limit in minutes" />
+              <input class="inp" id="focusRuleRedir" type="text" placeholder="Redirect URL (optional, default zenko://focus)" />
+              <button class="btn primary" id="btnFocusAddRule" type="button">Add Rule</button>
+            </div>
+            <div id="focusRulesList" style="display:flex;flex-direction:column;gap:6px;width:100%;margin-top:8px"></div>
+          </div>
+          <div class="row" data-search="export clear time tracker json">
+            <div>
+              <div class="row-label">Local data controls</div>
+              <div class="row-hint">Export your time tracker JSON to clipboard or wipe recorded browsing time.</div>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn ghost" id="btnFocusExport" type="button">Copy JSON</button>
+              <button class="btn ghost" id="btnFocusClear" type="button">Clear History</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
     </main>
   </div>
 </div>
@@ -4042,6 +4224,7 @@ const SEC_ICON_KEY = {{
   home: 'home',
   privacy: 'privacy',
   vault: 'lock',
+  focus: 'clock',
   ai: 'engine',
   about: 'about',
 }};
@@ -4052,9 +4235,13 @@ const SECTIONS = [
   {{ id: 'home', label: 'Home', title: 'Homescreen', sub: 'Customize your zenko://home start page clock, greeting, search bar, pinned shortcuts, wallpaper, and 26 animated backgrounds.' }},
   {{ id: 'privacy', label: 'Privacy', title: 'Privacy & Security', sub: 'Zenko Shield tracker blocking, active security posture, containers, and browsing data.' }},
   {{ id: 'vault', label: 'Passwords', title: 'Passwords & Vault', sub: 'Origin-bound ChaCha20-Poly1305 encrypted logins, generator, and Human-Only vs AI Agent access.' }},
+  {{ id: 'focus', label: 'Focus & Time', title: 'Focus & Time', sub: 'Local automatic tab time tracker, productive score, retroactive categories, and distraction redirects.' }},
   {{ id: 'ai', label: 'Engine', title: 'AI & Engine', sub: 'Multi-engine routing, RAM governance, hibernation timers, and agent behavior.' }},
   {{ id: 'about', label: 'Shortcuts', title: 'Shortcuts & About', sub: 'Keyboard shortcuts, !bang search commands, and local runtime files.' }},
 ];
+
+let focusPeriod = 'today';
+let focusSortAlpha = false;
 
 let STATE = {init_json};
 let activeSec = 'general';
@@ -4993,6 +5180,18 @@ function hydrateControls() {{
   document.getElementById('cfgDebounce').checked = cfg.debounce_redirects !== false;
   document.getElementById('cfgHttpsFirst').checked = cfg.https_first !== false;
   document.getElementById('cfgFarbling').checked = cfg.fingerprint_farbling !== false;
+  const lcdnEl = document.getElementById('cfgLocalCdn');
+  if (lcdnEl) lcdnEl.checked = cfg.local_cdn_enabled !== false;
+  const lcdnStripEl = document.getElementById('cfgLocalCdnStrip');
+  if (lcdnStripEl) lcdnStripEl.checked = cfg.local_cdn_strip_metadata !== false;
+  renderDropdown('cfgGoogleFonts', STATE.google_fonts_modes || [], cfg.google_fonts_mode || 'local_cache');
+  const lcdnHint = document.getElementById('localCdnStatsHint');
+  if (lcdnHint) {{
+    const st = STATE.local_cdn_stats || {{}};
+    const kb = Math.round((Number(st.cache_bytes || 0)) / 1024);
+    const savedKb = Math.round((Number(st.bytes_saved || 0)) / 1024);
+    lcdnHint.textContent = `${{st.hits || 0}} local hits (${{savedKb}} KB saved) · ${{st.cached_assets || 0}} cached assets (${{kb}} KB) · ${{st.metadata_stripped || 0}} stripped`;
+  }}
   document.getElementById('cfgForgetful').value = Array.isArray(cfg.forgetful_domains) ? cfg.forgetful_domains.join(', ') : '';
   document.getElementById('cfgProxyUrl').value = String(cfg.proxy_url || '');
   document.getElementById('cfgAllowlist').value = Array.isArray(cfg.adblock_allowlist) ? cfg.adblock_allowlist.join(', ') : '';
@@ -5290,7 +5489,96 @@ function hydrateControls() {{
     </div>
   `).join('');
 
+  renderFocusSection();
   applySearchFilter();
+}}
+
+function fmtDur(secs) {{
+  const s = Math.max(0, Math.floor(Number(secs) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h > 0) return `${{h}}h ${{m}}m`;
+  if (m > 0) return `${{m}}m`;
+  return `${{s}}s`;
+}}
+
+function renderFocusSection() {{
+  const tt = STATE.time_tracker || {{}};
+  const rep = tt[focusPeriod] || tt.today || {{}};
+  const cats = tt.categories || [];
+  const chk = document.getElementById('cfgFocusTracking');
+  if (chk) chk.checked = rep.tracking_enabled !== false;
+
+  const sessEl = document.getElementById('focusSessionStatus');
+  if (sessEl) {{
+    if (rep.focus_session && rep.focus_session.active && (rep.focus_remaining_secs || 0) > 0) {{
+      sessEl.textContent = `${{rep.focus_session.label || 'Deep Focus'}} active — ${{fmtDur(rep.focus_remaining_secs)}} remaining.`;
+    }} else {{
+      sessEl.textContent = 'Start a timed focus sprint that pauses Social & Entertainment domains.';
+    }}
+  }}
+  document.querySelectorAll('[data-focus-period]').forEach((b) => {{
+    b.className = b.dataset.focusPeriod === focusPeriod ? 'btn' : 'btn ghost';
+  }});
+  const sortBtn = document.getElementById('btnFocusSort');
+  if (sortBtn) sortBtn.textContent = focusSortAlpha ? 'Sort: A–Z' : 'Sort: Time';
+
+  const strip = document.getElementById('focusSummaryStrip');
+  if (strip) {{
+    const delta = Number(rep.delta_pct || 0);
+    const deltaStr = delta === 0 ? 'vs prev: 0%' : `vs prev: ${{delta > 0 ? '+' : ''}}${{delta}}%`;
+    strip.innerHTML = [
+      ['Active Time', fmtDur(rep.total_secs || 0), deltaStr],
+      ['Productive Score', `${{rep.productive_pct || 0}}%`, `${{fmtDur(rep.productive_secs || 0)}} productive`],
+      ['Sites Tracked', String(rep.active_domains || 0), focusPeriod.toUpperCase()],
+    ].map(([k, v, s]) => `<div style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg)">
+      <div style="font-size:11px;color:var(--muted)">${{esc(k)}}</div>
+      <div style="font-size:19px;font-weight:700;font-variant-numeric:tabular-nums;margin:2px 0">${{esc(v)}}</div>
+      <div style="font-size:11px;color:var(--muted)">${{esc(s)}}</div>
+    </div>`).join('');
+  }}
+
+  const catBars = document.getElementById('focusCatBars');
+  if (catBars) {{
+    const list = rep.categories || [];
+    catBars.innerHTML = list.length ? list.map((c) => `
+      <div style="display:grid;grid-template-columns:100px 1fr 64px;align-items:center;gap:8px;font-size:12px">
+        <span style="color:${{c.productive ? 'var(--text)' : 'var(--muted)'}}">${{esc(c.label)}}</span>
+        <div style="height:6px;border-radius:999px;background:var(--border);overflow:hidden">
+          <div style="height:100%;width:${{Math.min(100, c.share_pct || 0)}}%;background:${{c.productive ? 'var(--accent)' : 'var(--muted)'}}"></div>
+        </div>
+        <span style="text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)">${{fmtDur(c.seconds)}}</span>
+      </div>`).join('') : '<div class="row-hint">No browsing time recorded for this period yet.</div>';
+  }}
+
+  const sitesEl = document.getElementById('focusSitesList');
+  if (sitesEl) {{
+    let sites = (rep.top_sites || []).slice();
+    if (focusSortAlpha) sites.sort((a, b) => String(a.domain).localeCompare(String(b.domain)));
+    const catById = new Map(cats.map((c) => [c.id, c.label]));
+    sitesEl.innerHTML = sites.length ? sites.slice(0, 8).map((s) => `
+      <div style="display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--border);border-radius:9px;background:var(--bg)">
+        <div>
+          <div style="font-size:13px;font-weight:600">${{esc(s.domain)}}</div>
+          <div style="font-size:11px;color:var(--muted)">${{fmtDur(s.seconds)}} · ${{s.share_pct || 0}}%</div>
+        </div>
+        <button class="btn ghost" type="button" data-focus-recat="${{esc(s.domain)}}" data-cur-cat="${{esc(s.category)}}" title="Click to recategorize site retroactively" style="height:28px;font-size:11.5px;min-width:108px">${{esc(catById.get(s.category) || s.category || 'Other')}} ↻</button>
+        <button class="btn ghost" type="button" data-focus-quick-block="${{esc(s.domain)}}" style="height:28px;font-size:11.5px">Block</button>
+      </div>`).join('') : '<div class="row-hint">Visit websites in normal tabs to see your Top Sites breakdown.</div>';
+  }}
+
+  const rulesEl = document.getElementById('focusRulesList');
+  if (rulesEl) {{
+    const rules = rep.block_rules || [];
+    rulesEl.innerHTML = rules.length ? rules.map((r) => `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid var(--border);border-radius:9px;background:var(--bg)">
+        <div>
+          <span style="font-size:13px;font-weight:600">${{esc(r.domain)}}</span>
+          <span style="font-size:11.5px;color:var(--muted);margin-left:8px">${{r.daily_limit_secs > 0 ? Math.round(r.daily_limit_secs / 60) + 'm/day limit' : 'Always blocked'}} · → ${{esc(r.redirect_url || 'zenko://focus')}}</span>
+        </div>
+        <button class="btn ghost" type="button" data-focus-del-rule="${{esc(r.domain)}}" style="height:26px;font-size:11.5px">Remove</button>
+      </div>`).join('') : '<div class="row-hint">No distraction rules yet. Add any distracting domain above.</div>';
+  }}
 }}
 
 let pendingSaves = 0;
@@ -5356,6 +5644,9 @@ function saveCurrentSettings(themePatch) {{
     debounce_redirects: document.getElementById('cfgDebounce').checked,
     https_first: document.getElementById('cfgHttpsFirst').checked,
     fingerprint_farbling: document.getElementById('cfgFarbling').checked,
+    local_cdn_enabled: document.getElementById('cfgLocalCdn') ? document.getElementById('cfgLocalCdn').checked : true,
+    local_cdn_strip_metadata: document.getElementById('cfgLocalCdnStrip') ? document.getElementById('cfgLocalCdnStrip').checked : true,
+    google_fonts_mode: document.getElementById('cfgGoogleFonts') ? document.getElementById('cfgGoogleFonts').value : 'local_cache',
     compact_mode: document.getElementById('cfgCompactMode').checked,
     forgetful_domains: (document.getElementById('cfgForgetful').value || '')
       .split(/[\s,]+/)
@@ -6496,6 +6787,57 @@ document.addEventListener('keydown', (e) => {{
 
 renderNav();
 hydrateControls();
+
+document.getElementById('cfgFocusTracking')?.addEventListener('change', (e) => {{
+  postInternal({{ op: 'focus_tracking_toggle', enabled: !!e.target.checked }});
+}});
+document.querySelectorAll('[data-focus-start]').forEach((b) => {{
+  b.addEventListener('click', () => postInternal({{ op: 'focus_session_start', minutes: Number(b.dataset.focusStart) || 25 }}));
+}});
+document.getElementById('btnFocusStop')?.addEventListener('click', () => postInternal({{ op: 'focus_session_stop' }}));
+document.querySelectorAll('[data-focus-period]').forEach((b) => {{
+  b.addEventListener('click', () => {{ focusPeriod = b.dataset.focusPeriod; renderFocusSection(); }});
+}});
+document.getElementById('btnFocusSort')?.addEventListener('click', () => {{
+  focusSortAlpha = !focusSortAlpha;
+  renderFocusSection();
+}});
+document.getElementById('focusSitesList')?.addEventListener('click', (e) => {{
+  const recat = e.target.closest('[data-focus-recat]');
+  if (recat) {{
+    const cats = ((STATE.time_tracker || {{}}).categories || []).map((c) => c.id);
+    if (cats.length > 0) {{
+      const curIdx = Math.max(0, cats.indexOf(recat.dataset.curCat || 'other'));
+      const nextCat = cats[(curIdx + 1) % cats.length];
+      postInternal({{ op: 'focus_recategorize', domain: recat.dataset.focusRecat, category: nextCat }});
+    }}
+    return;
+  }}
+  const btn = e.target.closest('[data-focus-quick-block]');
+  if (btn) postInternal({{ op: 'focus_rule_upsert', domain: btn.dataset.focusQuickBlock, daily_limit_mins: 0, redirect_url: '', enabled: true }});
+}});
+document.getElementById('btnFocusAddRule')?.addEventListener('click', () => {{
+  const dom = (document.getElementById('focusRuleDomain')?.value || '').trim();
+  const mins = Number(document.getElementById('focusRuleMins')?.value || 0);
+  const redir = (document.getElementById('focusRuleRedir')?.value || '').trim();
+  if (!dom) return;
+  postInternal({{ op: 'focus_rule_upsert', domain: dom, daily_limit_mins: Math.max(0, mins), redirect_url: redir, enabled: true }});
+  document.getElementById('focusRuleDomain').value = '';
+  document.getElementById('focusRuleRedir').value = '';
+}});
+document.getElementById('focusRulesList')?.addEventListener('click', (e) => {{
+  const btn = e.target.closest('[data-focus-del-rule]');
+  if (btn) postInternal({{ op: 'focus_rule_delete', domain: btn.dataset.focusDelRule }});
+}});
+document.getElementById('btnFocusExport')?.addEventListener('click', () => {{
+  const txt = JSON.stringify(STATE.time_tracker || {{}}, null, 2);
+  navigator.clipboard?.writeText(txt).then(() => setStamp('Time tracker JSON copied')).catch(() => setStamp('Copy failed'));
+}});
+document.getElementById('btnFocusClear')?.addEventListener('click', () => postInternal({{ op: 'focus_clear_history', clear_rules: false }}));
+document.getElementById('cfgLocalCdn')?.addEventListener('change', () => saveCurrentSettings());
+document.getElementById('cfgLocalCdnStrip')?.addEventListener('change', () => saveCurrentSettings());
+document.getElementById('btnLocalCdnPrefetch')?.addEventListener('click', () => postInternal({{ op: 'local_cdn_prefetch_core' }}));
+document.getElementById('btnLocalCdnClear')?.addEventListener('click', () => postInternal({{ op: 'local_cdn_clear_cache' }}));
 </script>
 </body>
 </html>"##,
@@ -6526,6 +6868,80 @@ fn html_escape(raw: &str) -> String {
         }
     }
     out
+}
+
+/// Renders the calm 60/30/10 `zenko://focus` pause page when Focus Guard intercepts a
+/// blocked or over-quota domain without a custom external redirect URL.
+pub fn render_focus_guard_page_html(
+    domain: &str,
+    reason: &str,
+    spent_secs: u64,
+    limit_secs: u64,
+    theme: &BrowserThemeColors,
+) -> String {
+    let vars = shared_theme_css(theme);
+    let safe_dom = html_escape(domain);
+    let safe_reason = html_escape(match reason.trim() {
+        "" => "Paused by Zenko Focus Guard",
+        r => r,
+    });
+    let spent_str = match spent_secs >= 3600 {
+        true => format!("{}h {}m", spent_secs / 3600, (spent_secs % 3600) / 60),
+        false => format!("{}m {}s", spent_secs / 60, spent_secs % 60),
+    };
+    let limit_note = match limit_secs {
+        0 => format!("Today on {safe_dom}: {spent_str}"),
+        lim => format!("Today on {safe_dom}: {spent_str} / {}m limit", lim / 60),
+    };
+    let dom_json = safe_json_for_script(&json!(domain));
+    format!(
+        r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Focus Pause — {safe_dom}</title>
+<style>
+{vars}
+* {{ box-sizing: border-box; }}
+html, body {{ margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 400 14px/1.5 ui-sans-serif, system-ui, sans-serif; display: grid; place-items: center; }}
+.card {{ width: min(460px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 28px; text-align: center; }}
+.pill {{ display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); font-size: 11.5px; font-weight: 600; margin-bottom: 14px; }}
+h1 {{ margin: 0 0 8px 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; }}
+p {{ margin: 0 0 18px 0; color: var(--muted); font-size: 13.5px; }}
+.meta {{ padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); font-size: 12.5px; color: var(--muted); margin-bottom: 20px; font-variant-numeric: tabular-nums; }}
+.acts {{ display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }}
+button {{ height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font: 600 13px inherit; cursor: pointer; }}
+button.primary {{ background: var(--accent); border-color: var(--accent); color: var(--bg); }}
+button:hover {{ border-color: var(--accent); }}
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="pill">Zenko Focus Guard</div>
+    <h1>{safe_dom} is paused</h1>
+    <p>{safe_reason}</p>
+    <div class="meta">{limit_note}</div>
+    <div class="acts">
+      <button class="primary" id="btnHome" type="button">Return to Home</button>
+      <button id="btnSnooze" type="button">Snooze 5 min</button>
+      <button id="btnRules" type="button">Focus Settings</button>
+    </div>
+  </main>
+<script>
+const BLOCKED_DOM = {dom_json};
+function send(msg) {{
+  try {{ window.webkit?.messageHandlers?.zenkoInternal?.postMessage(msg); }} catch (_) {{}}
+}}
+document.getElementById('btnHome').addEventListener('click', () => {{ location.href = 'zenko://home'; }});
+document.getElementById('btnRules').addEventListener('click', () => {{ location.href = 'zenko://settings'; }});
+document.getElementById('btnSnooze').addEventListener('click', () => {{
+  send({{ op: 'focus_snooze', domain: BLOCKED_DOM, minutes: 5 }});
+}});
+</script>
+</body>
+</html>"##
+    )
 }
 
 /// Renders the zero-network 60/30/10 `zenko://crash` per-tab recovery page shown when a tab's

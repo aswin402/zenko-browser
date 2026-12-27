@@ -16,13 +16,15 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 use std::time::UNIX_EPOCH;
 use zenko_browser_core::{
-    AdblockLevel, AdblockRuleSet, AdblockStats, ZBROWSER_ADBLOCK_CUSTOM_RULES_FILENAME,
-    ZBROWSER_ADBLOCK_LIST_SOURCES, ZBROWSER_ADBLOCK_LISTS_DIR, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES,
+    AdblockLevel, AdblockRuleSet, AdblockStats, GoogleFontsMode,
+    ZBROWSER_ADBLOCK_CUSTOM_RULES_FILENAME, ZBROWSER_ADBLOCK_LIST_SOURCES,
+    ZBROWSER_ADBLOCK_LISTS_DIR, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES,
     ZBROWSER_SHIELD_MANIFEST_FILENAME, ZBROWSER_SHIELD_MANIFEST_SCHEMA_VERSION,
     ZBROWSER_WEBKIT_CONTENT_FILTER_DIR_NAME, ZBROWSER_WEBKIT_CONTENT_FILTER_ID,
     ZBROWSER_WEBKIT_CONTENT_FILTER_TMP_PREFIX, ZBROWSER_WEBKIT_HEADLESS_ASSET_FILTER_ID,
     ZBROWSER_WEBKIT_HEADLESS_BLOCKED_RESOURCE_TYPES, build_active_adblock_ruleset_with_options,
-    compile_farbling_script, save_cached_filter_list, write_owner_only_atomic,
+    compile_farbling_script, compile_local_cdn_document_script, save_cached_filter_list,
+    write_owner_only_atomic,
 };
 
 /// Compiled Zenko Shield bundle combining WebKit C++ DFA filter rules + `DOCUMENT_START`
@@ -279,6 +281,38 @@ pub fn build_shield_bundle_cached(
         shield_script_js,
         stats: compiled.stats,
     }
+}
+
+/// Appends native WebKit C++ DFA Google Fonts block rules when `google_fonts_mode == Block`.
+pub fn apply_google_fonts_block_rule(rules_json: String, mode: GoogleFontsMode) -> String {
+    if mode != GoogleFontsMode::Block {
+        return rules_json;
+    }
+    let rule = r#",{"trigger":{"url-filter":"^https?://fonts\\.(googleapis|gstatic)\\.com/"},"action":{"type":"block"}}"#;
+    let trimmed = rules_json.trim();
+    if trimmed == "[]" || trimmed.is_empty() {
+        format!("[{}]", &rule[1..])
+    } else if let Some(prefix) = trimmed.strip_suffix(']') {
+        format!("{prefix}{rule}]")
+    } else {
+        rules_json
+    }
+}
+
+/// Appends the scoped LocalCDN `DOCUMENT_START` SRI/warm script onto a compiled Shield script.
+pub fn append_local_cdn_script(
+    mut base_script_js: String,
+    local_cdn_enabled: bool,
+    google_fonts_mode: GoogleFontsMode,
+) -> String {
+    let extra = compile_local_cdn_document_script(local_cdn_enabled, google_fonts_mode);
+    if !extra.is_empty() {
+        if !base_script_js.is_empty() {
+            base_script_js.push('\n');
+        }
+        base_script_js.push_str(&extra);
+    }
+    base_script_js
 }
 
 /// Builds the default built-in WebKit Content Blocker JSON rule array via `AdblockRuleSet`.

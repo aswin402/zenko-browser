@@ -1084,6 +1084,74 @@ impl CrossApp {
                     self.sync_sidebar_ui();
                 }
             }
+            "bm_add_separator" => {
+                let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
+                let _ = zenko_browser_core::add_bookmark_separator(&self.cfg.data_dir, folder, None);
+                self.sync_sidebar_ui();
+            }
+            "bm_toggle_pin" => {
+                if let Some(id) = payload.get("id").and_then(Value::as_str) {
+                    let _ = zenko_browser_core::toggle_bookmark_pin(&self.cfg.data_dir, id);
+                    self.sync_sidebar_ui();
+                }
+            }
+            "bm_toggle_hidden" => {
+                if let Some(id) = payload.get("id").and_then(Value::as_str) {
+                    let _ = zenko_browser_core::toggle_bookmark_hidden(&self.cfg.data_dir, id);
+                    self.sync_sidebar_ui();
+                }
+            }
+            "bm_reorder" => {
+                if let Some(id) = payload.get("id").and_then(Value::as_str) {
+                    let folder = payload.get("folder").and_then(Value::as_str);
+                    let before_id = payload.get("before_id").and_then(Value::as_str);
+                    let _ = zenko_browser_core::reorder_bookmark(
+                        &self.cfg.data_dir,
+                        id,
+                        folder,
+                        before_id,
+                    );
+                    self.sync_sidebar_ui();
+                }
+            }
+            "bm_bulk_action" => {
+                let ids: Vec<String> = payload
+                    .get("ids")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default();
+                let op_kind = payload.get("op_kind").and_then(Value::as_str).unwrap_or("");
+                let action = match op_kind {
+                    "pin" => Some(zenko_browser_core::BookmarkBulkAction::Pin),
+                    "unpin" => Some(zenko_browser_core::BookmarkBulkAction::Unpin),
+                    "hide" => Some(zenko_browser_core::BookmarkBulkAction::Hide),
+                    "unhide" => Some(zenko_browser_core::BookmarkBulkAction::Unhide),
+                    "delete" => Some(zenko_browser_core::BookmarkBulkAction::Delete),
+                    _ => None,
+                };
+                if let Some(act) = action {
+                    let _ = zenko_browser_core::apply_bookmark_bulk_action(
+                        &self.cfg.data_dir,
+                        &ids,
+                        &act,
+                    );
+                    self.sync_sidebar_ui();
+                }
+            }
+            "bm_check_links" => {
+                let _ = zenko_browser_core::deduplicate_bookmarks(&self.cfg.data_dir);
+                let data_dir = self.cfg.data_dir.clone();
+                std::thread::spawn(move || {
+                    let _ = crate::home_feeds::check_bookmarks_health_desktop(&data_dir);
+                });
+                self.sync_sidebar_ui();
+            }
+            "bm_open_url" => {
+                if let Some(url) = payload.get("url").and_then(Value::as_str) {
+                    let _ = zenko_browser_core::record_bookmark_visit(&self.cfg.data_dir, url);
+                    self.navigate_active(url);
+                }
+            }
             "bm_cycle_folder" => {
                 if let Some(id) = payload.get("id").and_then(Value::as_str) {
                     let cats = load_bookmark_categories(&self.cfg.data_dir);

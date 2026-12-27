@@ -1253,6 +1253,12 @@ pub const ZBROWSER_HOME_WIDGETS: &[HomeWidgetDescriptor] = &[
         category: "Time",
         description: "Minimal monthly calendar paired with animated Day, Month & Year progress rings",
     },
+    HomeWidgetDescriptor {
+        id: "focus_time",
+        label: "Focus & Screen Time",
+        category: "Productivity",
+        description: "Local privacy-first daily time tracker, productivity ring, top sites & 1-click Deep Focus session",
+    },
 ];
 
 /// Declarative Browser Shell background mode descriptor.
@@ -2013,6 +2019,51 @@ pub const ZBROWSER_ENVIRONMENT_POLICY: &str = "browser_policy: Prefer `zsearch` 
 /// (blocks unintended remote mutations in Read-Only Plan Mode while permitting inspection).
 /// Cross-platform desktop packaging, IPC, and WebView shell constants.
 pub const ZBROWSER_SIDEBAR_PAGE_URI: &str = "zenko://sidebar";
+pub const ZBROWSER_FOCUS_PAGE_URI: &str = "zenko://focus";
+pub const ZBROWSER_TIME_TRACKER_FILENAME: &str = "browser_time_tracker.json";
+pub const ZBROWSER_TIME_TRACKER_MAX_DAYS: usize = 90;
+pub const ZBROWSER_TIME_TRACKER_MAX_SESSION_SLICE_SECS: u64 = 900;
+pub const ZBROWSER_FOCUS_SNOOZE_DEFAULT_MINS: u64 = 5;
+pub const ZBROWSER_FOCUS_SESSION_DEFAULT_MINS: u64 = 25;
+
+// Native LocalCDN (Decentraleyes / LocalCDN-inspired offline CDN emulation + metadata stripping)
+pub const ZBROWSER_LOCAL_CDN_SCHEME: &str = "zenko-cdn";
+pub const ZBROWSER_LOCAL_CDN_URI_PREFIX: &str = "zenko-cdn://v1/";
+pub const ZBROWSER_LOCAL_CDN_DIR_NAME: &str = "localcdn";
+pub const ZBROWSER_LOCAL_CDN_STATS_FILENAME: &str = "localcdn_stats.json";
+pub const ZBROWSER_LOCAL_CDN_WEBEXT_BASENAME: &str = "libzenko_webext.so";
+pub const ZBROWSER_LOCAL_CDN_MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+pub const ZBROWSER_LOCAL_CDN_MAX_ASSET_BYTES: usize = 4 * 1024 * 1024;
+pub const ZBROWSER_DEFAULT_GOOGLE_FONTS_MODE: &str = "local_cache";
+pub const ZBROWSER_GOOGLE_FONTS_MODES: &[(&str, &str)] = &[
+    ("local_cache", "Anonymize & Cache Locally (Recommended)"),
+    ("block", "Block Google Fonts (Strict Privacy)"),
+    ("allow", "Allow Normally"),
+];
+pub const ZBROWSER_LOCAL_CDN_STRIP_HEADERS: &[&str] = &[
+    "Referer",
+    "Origin",
+    "Cookie",
+    "X-Client-Data",
+    "Sec-CH-UA-Full-Version-List",
+];
+/// Curated core immutable libraries pre-fetched on explicit user/agent request into `~/.zenko/localcdn/`.
+pub const ZBROWSER_LOCAL_CDN_CORE_PREFETCH: &[(&str, &str)] = &[
+    ("jQuery 3.7.1", "https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js"),
+    ("jQuery 3.7.1 (Google)", "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js"),
+    ("jQuery 3.7.1 (Official)", "https://code.jquery.com/jquery-3.7.1.min.js"),
+    ("Lodash 4.17.21", "https://cdnjs.cloudflare.com/ajax/libs/lodash.js/4.17.21/lodash.min.js"),
+    ("Axios 1.7.9", "https://cdnjs.cloudflare.com/ajax/libs/axios/1.7.9/axios.min.js"),
+    ("Day.js 1.11.13", "https://cdnjs.cloudflare.com/ajax/libs/dayjs/1.11.13/dayjs.min.js"),
+    ("Bootstrap 5.3.3 CSS", "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"),
+    ("Bootstrap 5.3.3 JS", "https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"),
+    ("Chart.js 4.4.7", "https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.7/chart.umd.min.js"),
+    ("Highlight.js 11.11.1", "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"),
+    ("Marked 15.0.6", "https://cdnjs.cloudflare.com/ajax/libs/marked/15.0.6/marked.min.js"),
+    ("HTMX 2.0.4", "https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"),
+    ("Normalize.css 8.0.1", "https://cdnjs.cloudflare.com/ajax/libs/normalize/8.0.1/normalize.min.css"),
+    ("Font Awesome 6.7.2 CSS", "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"),
+];
 pub const ZBROWSER_MACOS_APP_BUNDLE_NAME: &str = "Zenko Browser.app";
 pub const ZBROWSER_MACOS_BUNDLE_ID: &str = "dev.zenko.browser";
 pub const ZBROWSER_WINDOWS_INSTALL_DIR_NAME: &str = "ZenkoBrowser";

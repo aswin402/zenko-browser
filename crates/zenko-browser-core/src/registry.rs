@@ -1011,6 +1011,124 @@ pub fn find_memory_saver_preset(id: &str) -> &'static MemorySaverPreset {
         .unwrap_or(&ZBROWSER_MEMORY_SAVER_PRESETS[0])
 }
 
+/// Strictly sorted `(bare_domain, SiteCategory)` table for O(log N) binary-search
+/// auto-categorization in Tab Time Tracker & Focus Guard (zero hardcoding / zero regex).
+pub const ZBROWSER_SITE_CATEGORY_RULES: &[(&str, crate::time_tracker::SiteCategory)] = {
+    use crate::time_tracker::SiteCategory as C;
+    &[
+        ("amazon.com", C::Shopping),
+        ("anthropic.com", C::Work),
+        ("arxiv.org", C::Learning),
+        ("atlassian.net", C::Work),
+        ("bbc.com", C::News),
+        ("bitbucket.org", C::Dev),
+        ("bsky.app", C::Social),
+        ("calendar.google.com", C::Work),
+        ("chatgpt.com", C::Work),
+        ("claude.ai", C::Work),
+        ("cnn.com", C::News),
+        ("codeberg.org", C::Dev),
+        ("coursera.org", C::Learning),
+        ("crates.io", C::Dev),
+        ("dev.to", C::Dev),
+        ("developer.mozilla.org", C::Learning),
+        ("discord.com", C::Social),
+        ("docs.google.com", C::Work),
+        ("docs.rs", C::Dev),
+        ("drive.google.com", C::Work),
+        ("ebay.com", C::Shopping),
+        ("edx.org", C::Learning),
+        ("facebook.com", C::Social),
+        ("figma.com", C::Work),
+        ("flipkart.com", C::Shopping),
+        ("github.com", C::Dev),
+        ("gitlab.com", C::Dev),
+        ("gmail.com", C::Work),
+        ("instagram.com", C::Social),
+        ("khanacademy.org", C::Learning),
+        ("leetcode.com", C::Learning),
+        ("linear.app", C::Work),
+        ("linkedin.com", C::Social),
+        ("lobste.rs", C::News),
+        ("mail.google.com", C::Work),
+        ("mail.proton.me", C::Work),
+        ("mastodon.social", C::Social),
+        ("medium.com", C::Learning),
+        ("netflix.com", C::Entertainment),
+        ("news.ycombinator.com", C::News),
+        ("notion.so", C::Work),
+        ("npmjs.com", C::Dev),
+        ("nytimes.com", C::News),
+        ("openai.com", C::Work),
+        ("pinterest.com", C::Social),
+        ("primevideo.com", C::Entertainment),
+        ("pypi.org", C::Dev),
+        ("reddit.com", C::Social),
+        ("reuters.com", C::News),
+        ("rust-lang.org", C::Dev),
+        ("slack.com", C::Work),
+        ("soundcloud.com", C::Entertainment),
+        ("spotify.com", C::Entertainment),
+        ("stackoverflow.com", C::Dev),
+        ("substack.com", C::News),
+        ("theguardian.com", C::News),
+        ("theverge.com", C::News),
+        ("threads.net", C::Social),
+        ("tiktok.com", C::Entertainment),
+        ("trello.com", C::Work),
+        ("twitch.tv", C::Entertainment),
+        ("twitter.com", C::Social),
+        ("udemy.com", C::Learning),
+        ("vercel.com", C::Dev),
+        ("vimeo.com", C::Entertainment),
+        ("web.whatsapp.com", C::Social),
+        ("wikipedia.org", C::Learning),
+        ("x.com", C::Social),
+        ("youtube.com", C::Entertainment),
+    ]
+};
+
+/// O(log N) binary-search lookup into `ZBROWSER_SITE_CATEGORY_RULES`.
+#[must_use]
+pub fn lookup_default_site_category(bare_domain: &str) -> Option<crate::time_tracker::SiteCategory> {
+    ZBROWSER_SITE_CATEGORY_RULES
+        .binary_search_by_key(&bare_domain, |&(d, _)| d)
+        .ok()
+        .map(|idx| ZBROWSER_SITE_CATEGORY_RULES[idx].1)
+}
+
+/// Strictly sorted `(cdn_hostname, short_provider_id)` table for O(log N) binary-search
+/// LocalCDN interception & metadata stripping (zero regex / zero hardcoding).
+pub const ZBROWSER_LOCAL_CDN_HOSTS: &[(&str, &str)] = &[
+    ("ajax.aspnetcdn.com", "aspnet"),
+    ("ajax.cloudflare.com", "cfajax"),
+    ("ajax.googleapis.com", "google"),
+    ("cdn.bootcdn.net", "bootcdn"),
+    ("cdn.bootcss.com", "bootcss"),
+    ("cdn.jsdelivr.net", "jsdelivr"),
+    ("cdn.staticfile.org", "staticfile"),
+    ("cdnjs.cloudflare.com", "cdnjs"),
+    ("code.jquery.com", "jquery"),
+    ("fonts.googleapis.com", "gfonts"),
+    ("fonts.gstatic.com", "gstatic"),
+    ("lib.baomitu.com", "baomitu"),
+    ("libs.baidu.com", "baidu"),
+    ("maxcdn.bootstrapcdn.com", "maxcdn"),
+    ("pagecdn.io", "pagecdn"),
+    ("stackpath.bootstrapcdn.com", "stackpath"),
+    ("unpkg.com", "unpkg"),
+    ("yastatic.net", "yandex"),
+];
+
+/// O(log N) binary-search lookup into `ZBROWSER_LOCAL_CDN_HOSTS`.
+#[must_use]
+pub fn lookup_local_cdn_provider(host: &str) -> Option<&'static str> {
+    ZBROWSER_LOCAL_CDN_HOSTS
+        .binary_search_by_key(&host, |&(h, _)| h)
+        .ok()
+        .map(|idx| ZBROWSER_LOCAL_CDN_HOSTS[idx].1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1049,5 +1167,40 @@ mod tests {
         );
         assert!(!resolve_is_dark_mode("light"));
         assert!(resolve_is_dark_mode("dark"));
+    }
+
+    #[test]
+    fn site_category_table_is_strictly_sorted_for_binary_search() {
+        for pair in ZBROWSER_SITE_CATEGORY_RULES.windows(2) {
+            assert!(
+                pair[0].0 < pair[1].0,
+                "ZBROWSER_SITE_CATEGORY_RULES not sorted: `{}` >= `{}`",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+        assert_eq!(
+            lookup_default_site_category("github.com"),
+            Some(crate::time_tracker::SiteCategory::Dev)
+        );
+        assert_eq!(
+            lookup_default_site_category("youtube.com"),
+            Some(crate::time_tracker::SiteCategory::Entertainment)
+        );
+    }
+
+    #[test]
+    fn local_cdn_host_table_is_strictly_sorted_for_binary_search() {
+        for pair in ZBROWSER_LOCAL_CDN_HOSTS.windows(2) {
+            assert!(
+                pair[0].0 < pair[1].0,
+                "ZBROWSER_LOCAL_CDN_HOSTS not sorted: `{}` >= `{}`",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+        assert_eq!(lookup_local_cdn_provider("cdnjs.cloudflare.com"), Some("cdnjs"));
+        assert_eq!(lookup_local_cdn_provider("fonts.googleapis.com"), Some("gfonts"));
+        assert_eq!(lookup_local_cdn_provider("example.com"), None);
     }
 }

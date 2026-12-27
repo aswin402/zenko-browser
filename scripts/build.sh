@@ -193,16 +193,16 @@ case "${CMD}" in
     ;;
   build)
     if using_forge && [[ "${ZENKO_BUILD_LLVM:-0}" == "1" ]]; then
-      "${BUILD_BIN}" build --llvm -p zenko-webkit "$@"
+      "${BUILD_BIN}" build --llvm -p zenko-webkit -p zenko-webkit-ext "$@"
     else
-      "${BUILD_BIN}" build -p zenko-webkit "$@"
+      "${BUILD_BIN}" build -p zenko-webkit -p zenko-webkit-ext "$@"
     fi
     ;;
   release|--release)
     if using_forge; then
-      run_pretty_tui_build "Zenko Browser Release" "${BUILD_BIN}" build --llvm --release -p zenko-webkit "$@"
+      run_pretty_tui_build "Zenko Browser Release" "${BUILD_BIN}" build --llvm --release -p zenko-webkit -p zenko-webkit-ext "$@"
     else
-      run_pretty_tui_build "Zenko Browser Release" "${BUILD_BIN}" build --release -p zenko-webkit "$@"
+      run_pretty_tui_build "Zenko Browser Release" "${BUILD_BIN}" build --release -p zenko-webkit -p zenko-webkit-ext "$@"
     fi
     rm -rf "${TARGET_DIR}/debug" 2>/dev/null || true
     if [[ -f "${TARGET_DIR}/release/zenko-browser" ]]; then
@@ -211,12 +211,15 @@ case "${CMD}" in
     if [[ -f "${TARGET_DIR}/release/zenko-webkit" ]]; then
       echo "   Sidecar binary: ${TARGET_DIR}/release/zenko-webkit ($(du -sh "${TARGET_DIR}/release/zenko-webkit" | awk '{print $1}'))"
     fi
+    if [[ -f "${TARGET_DIR}/release/libzenko_webext.so" ]]; then
+      echo "   LocalCDN WebExt: ${TARGET_DIR}/release/libzenko_webext.so ($(du -sh "${TARGET_DIR}/release/libzenko_webext.so" | awk '{print $1}'))"
+    fi
     ;;
   install)
     if using_forge; then
-      run_pretty_tui_build "Zenko Browser Release" "${BUILD_BIN}" build --llvm --release -p zenko-webkit -j 1
+      run_pretty_tui_build "Zenko Browser Release" "${BUILD_BIN}" build --llvm --release -p zenko-webkit -p zenko-webkit-ext -j 1
     else
-      run_pretty_tui_build "Zenko Browser Release" "${BUILD_BIN}" build --release -p zenko-webkit -j 1
+      run_pretty_tui_build "Zenko Browser Release" "${BUILD_BIN}" build --release -p zenko-webkit -p zenko-webkit-ext -j 1
     fi
     rm -rf "${TARGET_DIR}/debug" 2>/dev/null || true
     "${TARGET_DIR}/release/zenko-browser" --install-desktop "$@"

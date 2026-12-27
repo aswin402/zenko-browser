@@ -153,14 +153,14 @@ pub fn add_bookmark(
         return Ok(cloned);
     }
 
-    let item = BrowserBookmark {
-        id: format!("bm_{}", zenko_browser_core::new_id()),
-        title: clean_title,
-        url: clean_url.to_string(),
-        folder: clean_folder,
-        tags: clean_tags,
-        created_at: Utc::now().to_rfc3339(),
-    };
+    let item = BrowserBookmark::new_link(
+        format!("bm_{}", zenko_browser_core::new_id()),
+        clean_title,
+        clean_url.to_string(),
+        clean_folder,
+        clean_tags,
+        Utc::now().to_rfc3339(),
+    );
     list.insert(0, item.clone());
     save_bookmarks(data_dir, &list)?;
     Ok(item)

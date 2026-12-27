@@ -555,6 +555,32 @@ body[data-layout="top_bar"] .settings-btn {{
   padding: 0;
 }}
 body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
+.bm-toolbar {{ display: flex; gap: 4px; margin: 2px 0 6px 0; }}
+.bm-tool-chip {{
+  flex: 1; height: 24px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--muted); font: 500 10.5px var(--font-ui);
+  cursor: pointer; transition: color 120ms ease, border-color 120ms ease;
+}}
+.bm-tool-chip:hover, .bm-tool-chip.active {{ color: var(--text); border-color: var(--accent); }}
+.bm-bulk-bar {{
+  display: none; align-items: center; gap: 4px; padding: 5px 6px; margin-bottom: 6px;
+  border-radius: 9px; border: 1px solid var(--accent); background: var(--surface);
+  font-size: 11px;
+}}
+.bm-bulk-bar.open {{ display: flex; flex-wrap: wrap; }}
+.bm-bulk-bar button {{
+  height: 22px; padding: 0 7px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--bg); color: var(--text); font: 500 10.5px var(--font-ui); cursor: pointer;
+}}
+.bm-bulk-bar button:hover {{ border-color: var(--accent); color: var(--accent); }}
+.bm-sep {{
+  display: flex; align-items: center; gap: 4px; height: 18px; padding: 0 4px;
+}}
+.bm-sep-line {{ flex: 1; height: 1px; background: var(--border); }}
+.bm-row.selected {{ background: var(--surface); border-color: var(--accent); }}
+.bm-row.hidden-bm {{ opacity: 0.5; }}
+.bm-row.drag-over, .bm-folder.drag-over {{ box-shadow: inset 0 2px 0 var(--accent); }}
+.bm-badge {{ color: var(--accent); font-size: 10.5px; font-weight: 700; padding: 0 3px; }}
 </style>
 </head>
 <body>
@@ -605,6 +631,20 @@ body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
       </div>
     </div>
     <input class="bm-search" id="bmSearch" type="text" autocomplete="off" placeholder="Filter bookmarks..." aria-label="Filter bookmarks" />
+    <div class="bm-toolbar">
+      <button class="bm-tool-chip" id="btnBmSort" type="button" title="Cycle sort order">Manual</button>
+      <button class="bm-tool-chip" id="btnBmSep" type="button" title="Insert separator">—</button>
+      <button class="bm-tool-chip" id="btnBmHidden" type="button" title="Show/hide archived bookmarks">Hidden</button>
+      <button class="bm-tool-chip" id="btnBmCheck" type="button" title="Check broken links & deduplicate">Check</button>
+    </div>
+    <div class="bm-bulk-bar" id="bmBulkBar">
+      <span id="bmBulkCount" style="color:var(--muted);margin-right:auto">0 selected</span>
+      <button type="button" data-bulk="open">Open</button>
+      <button type="button" data-bulk="pin">Pin</button>
+      <button type="button" data-bulk="hide">Hide</button>
+      <button type="button" data-bulk="delete">Del</button>
+      <button type="button" data-bulk="clear">×</button>
+    </div>
     <div class="bm-folder-bar" id="bmFolderBar">
       <input class="bm-folder-in" id="bmFolderInput" type="text" placeholder="Folder name..." />
       <button class="bm-folder-ok" id="bmFolderOk" type="button">Add</button>
@@ -630,8 +670,14 @@ body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
 const ICONS = {icons_json};
 let STATE = {state_json};
 let BM_QUERY = '';
-let BM_EXPANDED = new Set(['']);
+let BM_EXPANDED = new Set(['', '__pinned__']);
 let BM_RENAMING = null;
+let BM_SORT = 'manual';
+let BM_SHOW_HIDDEN = false;
+let BM_SELECTED = new Set();
+let BM_DRAG_ID = null;
+const BM_SORT_ORDER = ['manual', 'title_asc', 'most_visited', 'newest'];
+const BM_SORT_LABEL = {{ manual: 'Manual', title_asc: 'A–Z', most_visited: 'Visits', newest: 'Newest' }};
 
 function post(op, extra) {{
   const msg = Object.assign({{ op }}, extra || {{}});
@@ -715,16 +761,47 @@ function renderState() {{
   pills.classList.toggle('hidden', parts.length === 0);
 }}
 
+function sortBmList(arr) {{
+  const copy = arr.slice();
+  if (BM_SORT === 'title_asc') {{
+    copy.sort((a, b) => (a.kind === 'separator') - (b.kind === 'separator') || String(a.title || a.url).localeCompare(String(b.title || b.url)));
+  }} else if (BM_SORT === 'most_visited') {{
+    copy.sort((a, b) => (a.kind === 'separator') - (b.kind === 'separator') || (b.visit_count || 0) - (a.visit_count || 0));
+  }} else if (BM_SORT === 'newest') {{
+    copy.sort((a, b) => (a.kind === 'separator') - (b.kind === 'separator') || String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  }} else {{
+    copy.sort((a, b) => (a.position || 0) - (b.position || 0));
+  }}
+  return copy;
+}}
+
+function syncBulkBar() {{
+  const bar = document.getElementById('bmBulkBar');
+  const cnt = document.getElementById('bmBulkCount');
+  if (!bar || !cnt) return;
+  bar.classList.toggle('open', BM_SELECTED.size > 0);
+  cnt.textContent = `${{BM_SELECTED.size}} selected`;
+}}
+
 function renderBookmarks() {{
   const tree = document.getElementById('bmTree');
+  const sortBtn = document.getElementById('btnBmSort');
+  const hidBtn = document.getElementById('btnBmHidden');
+  if (sortBtn) sortBtn.textContent = BM_SORT_LABEL[BM_SORT] || 'Manual';
+  if (hidBtn) hidBtn.classList.toggle('active', BM_SHOW_HIDDEN);
   const cats = STATE.bookmark_categories || [];
-  const items = STATE.bookmarks || [];
+  const items = sortBmList(STATE.bookmarks || []);
   const q = BM_QUERY.trim().toLowerCase();
-  const match = (bm) => !q
-    || (bm.title || '').toLowerCase().includes(q)
-    || (bm.url || '').toLowerCase().includes(q)
-    || (bm.folder || '').toLowerCase().includes(q);
+  const match = (bm) => {{
+    if (bm.hidden && !BM_SHOW_HIDDEN && !q) return false;
+    if (bm.kind === 'separator') return !q && BM_SORT === 'manual';
+    return !q
+      || (bm.title || '').toLowerCase().includes(q)
+      || (bm.url || '').toLowerCase().includes(q)
+      || (bm.folder || '').toLowerCase().includes(q);
+  }};
 
+  const pinned = items.filter((bm) => bm.pinned && bm.kind !== 'separator' && match(bm));
   const grouped = new Map();
   for (const c of cats) grouped.set(c, []);
   const other = [];
@@ -740,10 +817,22 @@ function renderBookmarks() {{
   }}
 
   let html = '';
+  if (pinned.length > 0) {{
+    const pOpen = !!q || BM_EXPANDED.has('__pinned__');
+    html += `<div class="bm-folder" data-bm-cat="__pinned__">
+      <span class="tab-ico" style="width:12px">${{pOpen ? ICONS.chevron_down : ICONS.chevron_right}}</span>
+      <span class="tab-ico" style="color:var(--accent)">${{ICONS.star_filled}}</span>
+      <span class="tab-title">Pinned</span>
+      <span class="bm-count">${{pinned.length}}</span>
+    </div>`;
+    if (pOpen) {{
+      html += '<div class="bm-children">' + pinned.map(renderBmItem).join('') + '</div>';
+    }}
+  }}
   for (const [cat, list] of grouped.entries()) {{
     if (q && list.length === 0) continue;
     const open = !!q || BM_EXPANDED.has(cat);
-    html += `<div class="bm-folder" data-bm-cat="${{esc(cat)}}">
+    html += `<div class="bm-folder" data-bm-cat="${{esc(cat)}}" data-drop-folder="${{esc(cat)}}">
       <span class="tab-ico" style="width:12px">${{open ? ICONS.chevron_down : ICONS.chevron_right}}</span>
       <span class="tab-ico" style="color:${{open ? 'var(--accent)' : 'var(--muted)'}}">${{open ? ICONS.folder_open : ICONS.folder}}</span>
       <span class="tab-title">${{esc(cat)}}</span>
@@ -761,7 +850,7 @@ function renderBookmarks() {{
 
   const otherOpen = !!q || BM_EXPANDED.has('');
   if (!q || other.length > 0) {{
-    html += `<div class="bm-folder" data-bm-cat="">
+    html += `<div class="bm-folder" data-bm-cat="" data-drop-folder="">
       <span class="tab-ico" style="width:12px">${{otherOpen ? ICONS.chevron_down : ICONS.chevron_right}}</span>
       <span class="tab-ico" style="color:${{otherOpen ? 'var(--accent)' : 'var(--muted)'}}">${{ICONS.bookmarks}}</span>
       <span class="tab-title">Other Bookmarks</span>
@@ -775,12 +864,28 @@ function renderBookmarks() {{
     }}
   }}
   tree.innerHTML = html;
+  syncBulkBar();
 }}
 
 function renderBmItem(bm) {{
-  return `<div class="bm-row" data-bm-url="${{esc(bm.url)}}" title="${{esc(bm.url)}}">
+  if (bm.kind === 'separator') {{
+    return `<div class="bm-sep" draggable="true" data-bm-id="${{esc(bm.id)}}" data-bm-folder="${{esc(bm.folder || '')}}">
+      <span class="bm-sep-line"></span>
+      <button class="row-mini del" data-bm-del="${{esc(bm.id)}}" title="Remove separator">${{ICONS.close_sm}}</button>
+    </div>`;
+  }}
+  const sel = BM_SELECTED.has(bm.id) ? ' selected' : '';
+  const hid = bm.hidden ? ' hidden-bm' : '';
+  const badge = bm.health_status === 'broken'
+    ? `<span class="bm-badge" title="${{esc(bm.health_detail || 'Broken link')}}">!</span>`
+    : bm.health_status === 'redirect'
+      ? `<span class="bm-badge" title="${{esc(bm.health_detail || 'Redirected URL')}}">→</span>`
+      : '';
+  return `<div class="bm-row${{sel}}${{hid}}" draggable="true" data-bm-id="${{esc(bm.id)}}" data-bm-folder="${{esc(bm.folder || '')}}" data-bm-url="${{esc(bm.url)}}" title="${{esc(bm.url)}}${{bm.health_detail ? ' — ' + esc(bm.health_detail) : ''}}">
     <span class="tab-ico">${{ICONS.globe}}</span>
     <span class="tab-title">${{esc(bm.title || bm.url)}}</span>
+    ${{badge}}
+    <button class="row-mini" data-bm-pin="${{esc(bm.id)}}" style="${{bm.pinned ? 'color:var(--accent);opacity:1' : ''}}" title="${{bm.pinned ? 'Unpin favorite' : 'Pin favorite'}}">${{bm.pinned ? ICONS.star_filled : ICONS.star}}</button>
     <button class="row-mini" data-bm-move="${{esc(bm.id)}}" title="Move folder">${{ICONS.move_folder}}</button>
     <button class="row-mini del" data-bm-del="${{esc(bm.id)}}" title="Remove bookmark">${{ICONS.close_sm}}</button>
   </div>`;
@@ -1033,6 +1138,38 @@ document.getElementById('bmSearch').addEventListener('input', (e) => {{
   BM_QUERY = e.target.value || '';
   renderBookmarks();
 }});
+document.getElementById('bmSearch').addEventListener('keydown', (e) => {{
+  if (e.key === 'Enter') {{
+    const first = document.querySelector('#bmTree [data-bm-url]');
+    if (first) post('bm_open_url', {{ url: first.dataset.bmUrl }});
+  }}
+}});
+document.getElementById('btnBmSort').addEventListener('click', () => {{
+  const idx = BM_SORT_ORDER.indexOf(BM_SORT);
+  BM_SORT = BM_SORT_ORDER[(idx + 1) % BM_SORT_ORDER.length];
+  renderBookmarks();
+}});
+document.getElementById('btnBmSep').addEventListener('click', () => post('bm_add_separator', {{ folder: '' }}));
+document.getElementById('btnBmHidden').addEventListener('click', () => {{
+  BM_SHOW_HIDDEN = !BM_SHOW_HIDDEN;
+  renderBookmarks();
+}});
+document.getElementById('btnBmCheck').addEventListener('click', () => post('bm_check_links'));
+document.getElementById('bmBulkBar').addEventListener('click', (e) => {{
+  const btn = e.target.closest('[data-bulk]');
+  if (!btn) return;
+  const act = btn.dataset.bulk;
+  const ids = Array.from(BM_SELECTED);
+  if (act === 'clear') {{ BM_SELECTED.clear(); renderBookmarks(); return; }}
+  if (act === 'open') {{
+    const byId = new Map((STATE.bookmarks || []).map((b) => [b.id, b.url]));
+    for (const id of ids) {{ const u = byId.get(id); if (u) post('new_tab', {{ url: u }}); }}
+    BM_SELECTED.clear(); renderBookmarks(); return;
+  }}
+  post('bm_bulk_action', {{ ids, op_kind: act }});
+  BM_SELECTED.clear();
+  renderBookmarks();
+}});
 
 document.getElementById('btnBmNewFolder').addEventListener('click', () => {{
   BM_RENAMING = null;
@@ -1088,17 +1225,65 @@ document.getElementById('bmTree').addEventListener('click', (e) => {{
   }}
   const delCat = e.target.closest('[data-bm-delcat]');
   if (delCat) {{ e.stopPropagation(); post('bm_delete_folder', {{ name: delCat.dataset.bmDelcat }}); return; }}
+  const pin = e.target.closest('[data-bm-pin]');
+  if (pin) {{ e.stopPropagation(); post('bm_toggle_pin', {{ id: pin.dataset.bmPin }}); return; }}
   const move = e.target.closest('[data-bm-move]');
   if (move) {{ e.stopPropagation(); post('bm_cycle_folder', {{ id: move.dataset.bmMove }}); return; }}
   const del = e.target.closest('[data-bm-del]');
   if (del) {{ e.stopPropagation(); post('bm_delete', {{ id: del.dataset.bmDel }}); return; }}
   const item = e.target.closest('[data-bm-url]');
-  if (item) {{ post('open_url', {{ url: item.dataset.bmUrl }}); return; }}
+  if (item) {{
+    if (e.ctrlKey || e.metaKey || e.shiftKey) {{
+      e.preventDefault();
+      const id = item.dataset.bmId;
+      if (id) {{
+        if (BM_SELECTED.has(id)) BM_SELECTED.delete(id); else BM_SELECTED.add(id);
+        renderBookmarks();
+      }}
+      return;
+    }}
+    post('bm_open_url', {{ url: item.dataset.bmUrl }});
+    return;
+  }}
   const folder = e.target.closest('[data-bm-cat]');
   if (folder) {{
     const c = folder.dataset.bmCat;
     if (BM_EXPANDED.has(c)) BM_EXPANDED.delete(c); else BM_EXPANDED.add(c);
     renderBookmarks();
+  }}
+}});
+
+document.getElementById('bmTree').addEventListener('dragstart', (e) => {{
+  const row = e.target.closest('[data-bm-id]');
+  if (!row) return;
+  BM_DRAG_ID = row.dataset.bmId;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', BM_DRAG_ID);
+}});
+document.getElementById('bmTree').addEventListener('dragover', (e) => {{
+  if (!BM_DRAG_ID) return;
+  const target = e.target.closest('[data-bm-id], [data-drop-folder]');
+  if (!target) return;
+  e.preventDefault();
+  document.querySelectorAll('#bmTree .drag-over').forEach((n) => n.classList.remove('drag-over'));
+  target.classList.add('drag-over');
+}});
+document.getElementById('bmTree').addEventListener('dragleave', (e) => {{
+  const target = e.target.closest('[data-bm-id], [data-drop-folder]');
+  if (target) target.classList.remove('drag-over');
+}});
+document.getElementById('bmTree').addEventListener('drop', (e) => {{
+  document.querySelectorAll('#bmTree .drag-over').forEach((n) => n.classList.remove('drag-over'));
+  if (!BM_DRAG_ID) return;
+  e.preventDefault();
+  const row = e.target.closest('[data-bm-id]');
+  const folderEl = e.target.closest('[data-drop-folder]');
+  const dragged = BM_DRAG_ID;
+  BM_DRAG_ID = null;
+  if (row && row.dataset.bmId !== dragged) {{
+    post('bm_reorder', {{ id: dragged, folder: row.dataset.bmFolder ?? '', before_id: row.dataset.bmId }});
+  }} else if (folderEl) {{
+    post('bm_reorder', {{ id: dragged, folder: folderEl.dataset.dropFolder ?? '' }});
   }}
 }});
 

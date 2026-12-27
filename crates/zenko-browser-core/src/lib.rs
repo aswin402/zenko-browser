@@ -13,11 +13,13 @@ pub mod error;
 pub mod history;
 pub mod home_widgets;
 pub mod keyring_store;
+pub mod local_cdn;
 pub mod privacy;
 pub mod redact;
 pub mod registry;
 pub mod security;
 pub mod system_health;
+pub mod time_tracker;
 pub mod types;
 pub mod vault;
 pub mod web_studio;
@@ -37,11 +39,13 @@ pub use history::{
 };
 pub use home_widgets::*;
 pub use keyring_store::*;
+pub use local_cdn::*;
 pub use privacy::*;
 pub use redact::{sanitize_untrusted_markup, scrub_json, scrub_secrets};
 pub use registry::*;
 pub use security::*;
 pub use system_health::*;
+pub use time_tracker::*;
 pub use types::*;
 pub use vault::{
     BrowserSecretStore, BrowserVault, KeyProtectionMode, VaultHealthStatus, VaultShieldConfig,
