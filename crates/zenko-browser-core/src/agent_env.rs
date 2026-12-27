@@ -645,6 +645,172 @@ pub fn resolve_env_template_for_origin(
     })
 }
 
+/// Resolves a batch of input templates (e.g., all fields of a `fillForm` call) in a SINGLE
+/// encrypted vault index read + single coalesced `use_count` flush (eliminating redundant disk
+/// re-encryptions during high-throughput 100-form autonomous automation).
+pub fn resolve_env_templates_batch_for_origin(
+    data_dir: &Path,
+    vault: &dyn BrowserSecretStore,
+    inputs: &[String],
+    active_page_url: &str,
+    for_agent: bool,
+) -> Result<Vec<ResolvedEnvInput>> {
+    let mut index = list_agent_env_handles(vault);
+    let mut index_dirty = false;
+    let now = current_utc_rfc3339();
+    let actor = if for_agent { "agent" } else { "human" };
+    let mut results = Vec::with_capacity(inputs.len());
+
+    let mut resolve_one = |raw_alias: &str| -> Result<(AgentEnvHandleMeta, Zeroizing<String>)> {
+        let alias = normalize_env_alias(raw_alias)?;
+        let Some(pos) = index.iter().position(|m| m.alias == alias) else {
+            let _ = append_vault_audit_event(
+                data_dir,
+                actor,
+                "env_resolve",
+                &alias,
+                active_page_url,
+                "denied",
+                "unknown env handle alias",
+            );
+            return Err(BrowserError::Tool(format!(
+                "unknown env handle `{{{{env:{alias}}}}}` — create it in Settings -> Passwords & Vault -> Agent Env"
+            )));
+        };
+        let meta = index[pos].clone();
+        if for_agent && meta.policy != AgentAccessPolicy::AutonomousBlind {
+            let _ = append_vault_audit_event(
+                data_dir,
+                "agent",
+                "env_resolve",
+                &alias,
+                active_page_url,
+                "denied",
+                "handle is locked to Human-Only",
+            );
+            return Err(BrowserError::PolicyDenied(format!(
+                "env handle `{alias}` is Human-Only — switch its policy to `autonomous_blind` in Settings -> Passwords & Vault to permit autonomous agent blind fill"
+            )));
+        }
+        if let Err(err) = env_origin_allowed(&meta, active_page_url) {
+            let _ = append_vault_audit_event(
+                data_dir,
+                actor,
+                "env_resolve",
+                &alias,
+                active_page_url,
+                "denied",
+                &err.to_string(),
+            );
+            return Err(err);
+        }
+        let raw_secret = match vault.get_secret(&vault_env_key(&alias))? {
+            Some(s) => s,
+            None => {
+                if let Some(ref lid) = meta.linked_login_id {
+                    let key = match meta.kind {
+                        EnvSecretKind::Totp => vault_totp_key_for_login(lid),
+                        _ => format!(
+                            "{}{}",
+                            crate::constants::ZBROWSER_VAULT_LOGIN_KEY_PREFIX,
+                            lid
+                        ),
+                    };
+                    vault.get_secret(&key)?.ok_or_else(|| {
+                        BrowserError::Vault(format!(
+                            "linked secret missing for env handle `{alias}`"
+                        ))
+                    })?
+                } else {
+                    return Err(BrowserError::Vault(format!(
+                        "encrypted value missing for env handle `{alias}`"
+                    )));
+                }
+            }
+        };
+        let resolved = match meta.kind {
+            EnvSecretKind::Totp => generate_live_totp(raw_secret.as_str())?.0,
+            _ => raw_secret,
+        };
+        index[pos].use_count = index[pos].use_count.saturating_add(1);
+        index[pos].last_used_at = now.clone();
+        index_dirty = true;
+        let updated_meta = index[pos].clone();
+        let _ = append_vault_audit_event(
+            data_dir,
+            actor,
+            match meta.kind {
+                EnvSecretKind::Totp => "totp_fill",
+                _ => "env_fill",
+            },
+            &alias,
+            active_page_url,
+            "allowed",
+            "origin & policy verified",
+        );
+        Ok((updated_meta, resolved))
+    };
+
+    for input in inputs {
+        if let Some(exact_alias) = parse_exact_env_handle(input) {
+            let (meta, secret) = resolve_one(&exact_alias)?;
+            results.push(ResolvedEnvInput {
+                value: secret,
+                resolved_aliases: vec![meta.alias],
+                should_seal: true,
+                mask_in_screenshots: meta.mask_in_screenshots,
+                primary_kind: Some(meta.kind),
+            });
+            continue;
+        }
+        let aliases = extract_env_handle_aliases(input);
+        if aliases.is_empty() {
+            results.push(ResolvedEnvInput {
+                value: Zeroizing::new(input.clone()),
+                resolved_aliases: Vec::new(),
+                should_seal: false,
+                mask_in_screenshots: false,
+                primary_kind: None,
+            });
+            continue;
+        }
+        let mut rendered = input.clone();
+        let mut resolved_aliases = Vec::new();
+        let mut mask_any = false;
+        let mut primary_kind = None;
+        for alias in aliases {
+            let (meta, secret) = resolve_one(&alias)?;
+            let patterns = [
+                format!("{{{{env:{alias}}}}}"),
+                format!("${{ZENKO_ENV_{alias}}}"),
+                format!("$ZENKO_ENV_{alias}"),
+            ];
+            for pat in &patterns {
+                if rendered.contains(pat) {
+                    rendered = rendered.replace(pat, secret.as_str());
+                }
+            }
+            if primary_kind.is_none() {
+                primary_kind = Some(meta.kind);
+            }
+            mask_any |= meta.mask_in_screenshots;
+            resolved_aliases.push(meta.alias);
+        }
+        results.push(ResolvedEnvInput {
+            value: Zeroizing::new(rendered),
+            resolved_aliases,
+            should_seal: true,
+            mask_in_screenshots: mask_any,
+            primary_kind,
+        });
+    }
+
+    if index_dirty && let Ok(idx_json) = serde_json::to_string(&index) {
+        let _ = vault.set_secret(env_index_key(), &idx_json);
+    }
+    Ok(results)
+}
+
 /// Collects all non-empty vault secrets & known identity emails (for multi-encoding redaction and
 /// pre-screenshot visual masking). NEVER expose this list to LLM outputs!
 pub fn collect_all_vault_sensitive_values(
@@ -729,7 +895,22 @@ pub fn verify_vault_audit_chain(entries: &[VaultAuditEntry]) -> bool {
     true
 }
 
-/// Appends a hash-chained non-secret audit record to `browser_vault_audit.jsonl` (`0600`).
+struct AuditTailState {
+    last_hash: String,
+    line_count: usize,
+    file_len: u64,
+}
+
+fn audit_tail_cache() -> &'static std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, AuditTailState>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, AuditTailState>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// Appends a hash-chained non-secret audit record to `browser_vault_audit.jsonl` (`0600`)
+/// using O(1) append-only writes with automatic bounded compaction, eliminating O(N^2)
+/// full-file rewrites during high-volume autonomous form runs while preserving exact SHA-256 chain integrity.
 pub fn append_vault_audit_event(
     data_dir: &Path,
     actor: &str,
@@ -739,16 +920,67 @@ pub fn append_vault_audit_event(
     outcome: &str,
     reason: &str,
 ) -> Result<()> {
+    use std::io::Write;
     let origin = canonical_origin(raw_origin)
         .map(|c| c.origin)
         .unwrap_or_else(|| raw_origin.trim().chars().take(120).collect());
+    let path = data_dir.join(ZBROWSER_VAULT_AUDIT_FILENAME);
+    let ts = current_utc_rfc3339();
+    let clean_reason: String = reason.trim().chars().take(160).collect();
+
+    let Ok(mut cache) = audit_tail_cache().lock() else {
+        return Ok(());
+    };
+    let disk_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+    let can_fast_append = cache.get(&path).is_some_and(|st| {
+        st.file_len == disk_len && st.line_count < ZBROWSER_VAULT_AUDIT_MAX_ENTRIES + 64
+    });
+
+    if can_fast_append && let Some(st) = cache.get_mut(&path) {
+        let entry_hash = compute_audit_hash(
+            &ts,
+            actor,
+            op,
+            target,
+            &origin,
+            outcome,
+            &clean_reason,
+            &st.last_hash,
+        );
+        let entry = VaultAuditEntry {
+            ts,
+            actor: actor.to_string(),
+            op: op.to_string(),
+            target: target.to_string(),
+            origin,
+            outcome: outcome.to_string(),
+            reason: clean_reason,
+            prev_hash: st.last_hash.clone(),
+            entry_hash: entry_hash.clone(),
+        };
+        let mut line = serde_json::to_string(&entry)?;
+        line.push('\n');
+        let mut open_opts = std::fs::OpenOptions::new();
+        open_opts.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open_opts.mode(crate::constants::BROWSER_FILE_MODE_OWNER_ONLY);
+        }
+        std::fs::create_dir_all(data_dir)?;
+        let mut f = open_opts.open(&path)?;
+        f.write_all(line.as_bytes())?;
+        st.last_hash = entry_hash;
+        st.line_count += 1;
+        st.file_len += line.len() as u64;
+        return Ok(());
+    }
+
     let mut entries = load_vault_audit_log(data_dir, ZBROWSER_VAULT_AUDIT_MAX_ENTRIES);
     let prev_hash = entries
         .last()
         .map(|e| e.entry_hash.clone())
         .unwrap_or_else(|| "0".repeat(64));
-    let ts = current_utc_rfc3339();
-    let clean_reason: String = reason.trim().chars().take(160).collect();
     let entry_hash = compute_audit_hash(
         &ts,
         actor,
@@ -768,7 +1000,7 @@ pub fn append_vault_audit_event(
         outcome: outcome.to_string(),
         reason: clean_reason,
         prev_hash,
-        entry_hash,
+        entry_hash: entry_hash.clone(),
     });
     if entries.len() > ZBROWSER_VAULT_AUDIT_MAX_ENTRIES {
         let drop_n = entries.len() - ZBROWSER_VAULT_AUDIT_MAX_ENTRIES;
@@ -782,7 +1014,16 @@ pub fn append_vault_audit_event(
             buf.push('\n');
         }
     }
-    write_owner_only_atomic(&data_dir.join(ZBROWSER_VAULT_AUDIT_FILENAME), buf.as_bytes())
+    write_owner_only_atomic(&path, buf.as_bytes())?;
+    cache.insert(
+        path,
+        AuditTailState {
+            last_hash: entry_hash,
+            line_count: entries.len(),
+            file_len: buf.len() as u64,
+        },
+    );
+    Ok(())
 }
 
 // ─── Pure-Rust Bitwarden JSON & KeePassXC CSV Importers ──────────────────────

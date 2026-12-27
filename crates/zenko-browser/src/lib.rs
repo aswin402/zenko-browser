@@ -62,7 +62,8 @@ use zenko_browser_core::{
     analyze_seo_signals, analyze_typography_probe, build_fullpage_autoscroll_prep_js,
     build_typography_probe_js, delete_agent_env_handle, detect_tech_stack,
     extract_env_handle_aliases, list_agent_env_handles, list_agent_env_manifest,
-    load_vault_audit_log, resolve_env_template_for_origin, sanitize_asset_filename,
+    load_vault_audit_log, resolve_env_template_for_origin, resolve_env_templates_batch_for_origin,
+    sanitize_asset_filename,
     sanitize_bulk_folder_name, sanitize_untrusted_markup, scrub_secrets, upsert_agent_env_handle,
     verify_vault_audit_chain, write_owner_only_atomic,
 };
@@ -1953,30 +1954,36 @@ impl BrowserManager {
                     }
                     "fillForm" => {
                         if let Some(fields) = payload.get_mut("fields").and_then(Value::as_array_mut) {
-                            for field in fields.iter_mut() {
-                                let Some(raw_val) = field.get("value").and_then(Value::as_str).map(String::from) else {
-                                    continue;
-                                };
-                                if extract_env_handle_aliases(&raw_val).is_empty() {
-                                    continue;
+                            let mut env_indices: Vec<usize> = Vec::new();
+                            let mut env_templates: Vec<String> = Vec::new();
+                            for (idx, field) in fields.iter().enumerate() {
+                                if let Some(raw_val) = field.get("value").and_then(Value::as_str)
+                                    && !extract_env_handle_aliases(raw_val).is_empty()
+                                {
+                                    env_indices.push(idx);
+                                    env_templates.push(raw_val.to_string());
                                 }
-                                let res = resolve_env_template_for_origin(
+                            }
+                            if !env_templates.is_empty() {
+                                let resolved_batch = resolve_env_templates_batch_for_origin(
                                     &self.data_dir,
                                     self.vault.as_ref(),
-                                    &raw_val,
+                                    &env_templates,
                                     &live_url,
                                     true,
                                 )?;
-                                if !res.resolved_aliases.is_empty() {
-                                    resolved_env_aliases.extend(res.resolved_aliases.iter().cloned());
-                                    if let Some(fobj) = field.as_object_mut() {
-                                        fobj.insert("value".into(), json!(res.value.as_str()));
-                                        fobj.insert("sealed".into(), json!(res.should_seal));
-                                        fobj.insert(
-                                            "sealed_kind".into(),
-                                            json!(res.primary_kind.unwrap_or(EnvSecretKind::Custom).as_str()),
-                                        );
-                                        fobj.insert("mask_in_screenshot".into(), json!(res.mask_in_screenshots));
+                                for (idx, res) in env_indices.into_iter().zip(resolved_batch.into_iter()) {
+                                    if !res.resolved_aliases.is_empty() {
+                                        resolved_env_aliases.extend(res.resolved_aliases.iter().cloned());
+                                        if let Some(fobj) = fields[idx].as_object_mut() {
+                                            fobj.insert("value".into(), json!(res.value.as_str()));
+                                            fobj.insert("sealed".into(), json!(res.should_seal));
+                                            fobj.insert(
+                                                "sealed_kind".into(),
+                                                json!(res.primary_kind.unwrap_or(EnvSecretKind::Custom).as_str()),
+                                            );
+                                            fobj.insert("mask_in_screenshot".into(), json!(res.mask_in_screenshots));
+                                        }
                                     }
                                 }
                             }
@@ -6704,9 +6711,43 @@ button.primary{background:#ea5829;border-color:#ea5829;color:#fff;font-weight:60
                 let body_html = html.as_bytes().to_vec();
                 let post_sink = captured_clone.clone();
                 tokio::spawn(async move {
-                    let mut buf = vec![0u8; 8192];
-                    let n = sock.read(&mut buf).await.unwrap_or(0);
-                    let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let mut raw_bytes = Vec::with_capacity(2048);
+                    let mut buf = [0u8; 4096];
+                    let mut expected_total: Option<usize> = None;
+                    for _ in 0..8 {
+                        let Ok(Ok(n)) = tokio::time::timeout(
+                            Duration::from_millis(250),
+                            sock.read(&mut buf),
+                        )
+                        .await
+                        else {
+                            break;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        raw_bytes.extend_from_slice(&buf[..n]);
+                        if expected_total.is_none()
+                            && let Some(hdr_end) = raw_bytes.windows(4).position(|w| w == b"\r\n\r\n")
+                        {
+                            let hdr_str = String::from_utf8_lossy(&raw_bytes[..hdr_end]);
+                            let cl = hdr_str
+                                .lines()
+                                .find_map(|l| {
+                                    let (k, v) = l.split_once(':')?;
+                                    k.trim()
+                                        .eq_ignore_ascii_case("content-length")
+                                        .then(|| v.trim().parse::<usize>().ok())
+                                        .flatten()
+                                })
+                                .unwrap_or(0);
+                            expected_total = Some(hdr_end + 4 + cl);
+                        }
+                        if expected_total.is_some_and(|tot| raw_bytes.len() >= tot) {
+                            break;
+                        }
+                    }
+                    let req = String::from_utf8_lossy(&raw_bytes).to_string();
                     let first = req.lines().next().unwrap_or("");
                     if first.starts_with("POST /submit ") {
                         let body = req.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");

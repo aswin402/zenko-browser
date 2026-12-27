@@ -260,10 +260,16 @@ pub const ZBROWSER_WEBKIT_HEADLESS_BLOCKED_RESOURCE_TYPES: &[&str] = &["font", "
 pub const ZBROWSER_WEBKIT_DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
 pub const ZBROWSER_WEBKIT_DEFAULT_DPI: f64 = 96.0;
-pub const ZBROWSER_WEBKIT_NAV_SETTLE_MS: u32 = 220;
+pub const ZBROWSER_WEBKIT_NAV_SETTLE_MS: u32 = 110;
 /// Bounded post-commit settle ceiling so streaming/looping-video SPAs return promptly once
 /// the document is committed and interactive instead of waiting 30s for background media.
-pub const ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS: u32 = 4_500;
+pub const ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS: u32 = 3_500;
+/// Minimum WebKit estimated load progress fallback when JS readyState probe is unavailable.
+pub const ZBROWSER_WEBKIT_NAV_COMMIT_MIN_PROGRESS: f64 = 0.85;
+/// Recheck cadence when post-commit fallback fires while `document.readyState === "loading"`.
+pub const ZBROWSER_WEBKIT_NAV_COMMIT_RECHECK_MS: u32 = 1_000;
+/// Maximum number of post-commit readyState rechecks before settling regardless of infinite streams.
+pub const ZBROWSER_WEBKIT_NAV_COMMIT_MAX_RECHECKS: u8 = 4;
 pub const ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES: u8 = 2;
 /// Sentinel returned by lazy 1-RTT `eval_bridge` in CDP/BiDi when `bridge.js` needs injection.
 pub const ZBROWSER_BRIDGE_MISSING_SENTINEL: &str = "__ZENKO_BRIDGE_MISSING__";

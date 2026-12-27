@@ -474,6 +474,9 @@
     '[data-email]',
     '[data-profileidentifier]',
     '[data-authuser]',
+    'input#identifierId',
+    'input[name="identifier"]',
+    'input[name="Passwd"]',
     'input[type="password"]',
     'input[autocomplete^="cc-"]',
     'input[autocomplete="one-time-code"]',
@@ -482,6 +485,24 @@
     'input[autocomplete="email"]',
   ];
   let sealedTypeObserver = null;
+
+  function queryAllInputsDeep(root, maxNodes = 400) {
+    const out = [];
+    const stack = [root || document];
+    while (stack.length > 0 && out.length < maxNodes) {
+      const cur = stack.pop();
+      if (!cur || !cur.querySelectorAll) continue;
+      const inputs = cur.querySelectorAll('input, textarea');
+      for (let i = 0; i < inputs.length && out.length < maxNodes; i += 1) {
+        out.push(inputs[i]);
+      }
+      const all = cur.querySelectorAll('*');
+      for (let i = 0; i < all.length && stack.length < 120; i += 1) {
+        if (all[i] && all[i].shadowRoot) stack.push(all[i].shadowRoot);
+      }
+    }
+    return out;
+  }
 
   function pruneSealedInputs() {
     for (const el of sealedInputSet) {
@@ -688,12 +709,13 @@
         }
       }
 
-      // 3. Any browser-autofilled text inputs missed by selectors
-      const allInputs = doc.querySelectorAll('input, textarea');
+      // 3. Any browser-autofilled or Shadow-DOM sensitive inputs missed by light-DOM selectors
+      const allInputs = queryAllInputsDeep(doc);
       for (let i = 0; i < allInputs.length; i += 1) {
         const el = allInputs[i];
-        if (el && el.isConnected && isVisible(el, false) && isFormElementAutofilled(el)) {
-          addMaskRect(el.getBoundingClientRect(), '[MASKED:AUTOFILL]');
+        if (!el || !el.isConnected || !isVisible(el, false)) continue;
+        if (isFormElementAutofilled(el) || isSensitiveInput(el)) {
+          addMaskRect(el.getBoundingClientRect(), maskLabelForElement(el));
         }
       }
 
@@ -749,106 +771,475 @@
     }
   }
 
-  // Runs agent `eval_js` code under a temporary read-back barrier so sealed/sensitive DOM
-  // inputs return `[MASKED]` on `.value`, `.defaultValue`, `.getAttribute('value')`, and
-  // `new FormData(form)` during agent evaluation while website form submission stays 100% native.
-  async function evalGuarded(fn) {
-    if (typeof fn !== 'function') return null;
-    pruneSealedInputs();
-    const inputProto = typeof HTMLInputElement !== 'undefined' ? HTMLInputElement.prototype : null;
-    const textAreaProto = typeof HTMLTextAreaElement !== 'undefined' ? HTMLTextAreaElement.prototype : null;
-    const elemProto = typeof Element !== 'undefined' ? Element.prototype : null;
-    const origInputVal = inputProto ? Object.getOwnPropertyDescriptor(inputProto, 'value') : null;
-    const origInputDef = inputProto ? Object.getOwnPropertyDescriptor(inputProto, 'defaultValue') : null;
-    const origTaVal = textAreaProto ? Object.getOwnPropertyDescriptor(textAreaProto, 'value') : null;
-    const origGetAttr = elemProto ? elemProto.getAttribute : null;
-    const origFormData = typeof window !== 'undefined' ? window.FormData : null;
+  // ─── Permanent Native Descriptor Snapshot (captured at DOCUMENT_START before page JS) ───
+  const NATIVE_INPUT_PROTO = typeof HTMLInputElement !== 'undefined' ? HTMLInputElement.prototype : null;
+  const NATIVE_TA_PROTO = typeof HTMLTextAreaElement !== 'undefined' ? HTMLTextAreaElement.prototype : null;
+  const NATIVE_ELEM_PROTO = typeof Element !== 'undefined' ? Element.prototype : null;
+  const NATIVE_HTML_ELEM_PROTO = typeof HTMLElement !== 'undefined' ? HTMLElement.prototype : null;
+  const NATIVE_IFRAME_PROTO = typeof HTMLIFrameElement !== 'undefined' ? HTMLIFrameElement.prototype : null;
+  const NATIVE_SEL_PROTO = typeof Selection !== 'undefined' ? Selection.prototype : null;
+  const NATIVE_ET_PROTO = typeof EventTarget !== 'undefined' ? EventTarget.prototype : null;
+  const NATIVE_NODE_PROTO = typeof Node !== 'undefined' ? Node.prototype : null;
 
-    const shouldMaskEl = (el) => Boolean(el && (isSensitiveInput(el) || isFormElementAutofilled(el)));
+  const NATIVE_INPUT_VAL = NATIVE_INPUT_PROTO ? Object.getOwnPropertyDescriptor(NATIVE_INPUT_PROTO, 'value') : null;
+  const NATIVE_INPUT_DEF = NATIVE_INPUT_PROTO ? Object.getOwnPropertyDescriptor(NATIVE_INPUT_PROTO, 'defaultValue') : null;
+  const NATIVE_TA_VAL = NATIVE_TA_PROTO ? Object.getOwnPropertyDescriptor(NATIVE_TA_PROTO, 'value') : null;
+  const NATIVE_GET_ATTR = NATIVE_ELEM_PROTO ? NATIVE_ELEM_PROTO.getAttribute : null;
+  const NATIVE_FORM_DATA = typeof window !== 'undefined' ? window.FormData : null;
+  const NATIVE_INPUT_SELECT = NATIVE_INPUT_PROTO ? NATIVE_INPUT_PROTO.select : null;
+  const NATIVE_INPUT_SET_SEL = NATIVE_INPUT_PROTO ? NATIVE_INPUT_PROTO.setSelectionRange : null;
+  const NATIVE_TA_SELECT = NATIVE_TA_PROTO ? NATIVE_TA_PROTO.select : null;
+  const NATIVE_TA_SET_SEL = NATIVE_TA_PROTO ? NATIVE_TA_PROTO.setSelectionRange : null;
+  const NATIVE_SEL_TO_STRING = NATIVE_SEL_PROTO ? NATIVE_SEL_PROTO.toString : null;
+  const NATIVE_EXEC_CMD = typeof document !== 'undefined' && typeof document.execCommand === 'function' ? document.execCommand.bind(document) : null;
+  const NATIVE_IFRAME_WIN = NATIVE_IFRAME_PROTO ? Object.getOwnPropertyDescriptor(NATIVE_IFRAME_PROTO, 'contentWindow') : null;
+  const NATIVE_IFRAME_DOC = NATIVE_IFRAME_PROTO ? Object.getOwnPropertyDescriptor(NATIVE_IFRAME_PROTO, 'contentDocument') : null;
+  const NATIVE_SET_TIMEOUT = typeof window !== 'undefined' ? window.setTimeout : null;
+  const NATIVE_SET_INTERVAL = typeof window !== 'undefined' ? window.setInterval : null;
+  const NATIVE_RAF = typeof window !== 'undefined' ? window.requestAnimationFrame : null;
+  const NATIVE_QUEUE_MICROTASK = typeof window !== 'undefined' ? window.queueMicrotask : null;
+  const NATIVE_ADD_LISTENER = NATIVE_ET_PROTO ? NATIVE_ET_PROTO.addEventListener : null;
+  const NATIVE_MUTATION_OBS = typeof window !== 'undefined' ? window.MutationObserver : null;
+  const NATIVE_ONINPUT = NATIVE_HTML_ELEM_PROTO ? Object.getOwnPropertyDescriptor(NATIVE_HTML_ELEM_PROTO, 'oninput') : null;
+  const NATIVE_ONCHANGE = NATIVE_HTML_ELEM_PROTO ? Object.getOwnPropertyDescriptor(NATIVE_HTML_ELEM_PROTO, 'onchange') : null;
+  const NATIVE_APPEND_CHILD = NATIVE_NODE_PROTO ? NATIVE_NODE_PROTO.appendChild : null;
+  const NATIVE_INSERT_BEFORE = NATIVE_NODE_PROTO ? NATIVE_NODE_PROTO.insertBefore : null;
+
+  let barrierDepth = 0;
+  let guardedRealms = [];
+  const wrappedAgentCallbacks = new WeakMap();
+
+  function shouldMaskEl(el) {
+    return Boolean(el && (isSensitiveInput(el) || isFormElementAutofilled(el)));
+  }
+
+  function wrapAgentCallback(cb) {
+    if (typeof cb === 'function') {
+      const existing = wrappedAgentCallbacks.get(cb);
+      if (existing) return existing;
+      const wrapped = function guardedAgentCb() {
+        const self = this;
+        const args = arguments;
+        return runUnderBarrierSync(() => cb.apply(self, args));
+      };
+      wrappedAgentCallbacks.set(cb, wrapped);
+      return wrapped;
+    }
+    if (cb && typeof cb === 'object' && typeof cb.handleEvent === 'function') {
+      const existing = wrappedAgentCallbacks.get(cb);
+      if (existing) return existing;
+      const wrappedObj = {
+        handleEvent(ev) {
+          return runUnderBarrierSync(() => cb.handleEvent(ev));
+        },
+      };
+      wrappedAgentCallbacks.set(cb, wrappedObj);
+      return wrappedObj;
+    }
+    if (typeof cb === 'string') {
+      return function guardedAgentStrCb() {
+        return runUnderBarrierSync(() => (0, eval)(cb));
+      };
+    }
+    return cb;
+  }
+
+  function patchRealmWindow(win) {
+    if (!win || win === window) return true;
     try {
-      if (inputProto && origInputVal && origInputVal.configurable) {
-        Object.defineProperty(inputProto, 'value', {
+      const ip = win.HTMLInputElement && win.HTMLInputElement.prototype;
+      const tp = win.HTMLTextAreaElement && win.HTMLTextAreaElement.prototype;
+      if (!ip) return true;
+      for (let i = 0; i < guardedRealms.length; i += 1) {
+        if (guardedRealms[i].win === win) return true;
+      }
+      const origIpVal = Object.getOwnPropertyDescriptor(ip, 'value');
+      const origIpDef = Object.getOwnPropertyDescriptor(ip, 'defaultValue');
+      const origTpVal = tp ? Object.getOwnPropertyDescriptor(tp, 'value') : null;
+      if (origIpVal && origIpVal.configurable) {
+        Object.defineProperty(ip, 'value', {
           configurable: true,
-          enumerable: origInputVal.enumerable,
+          enumerable: origIpVal.enumerable,
           get() {
             if (shouldMaskEl(this)) return '[MASKED]';
-            return origInputVal.get ? origInputVal.get.call(this) : '';
+            return origIpVal.get ? origIpVal.get.call(this) : '';
           },
           set(v) {
-            if (origInputVal.set) origInputVal.set.call(this, v);
+            if (origIpVal.set) origIpVal.set.call(this, v);
           },
         });
       }
-      if (inputProto && origInputDef && origInputDef.configurable) {
-        Object.defineProperty(inputProto, 'defaultValue', {
+      if (origIpDef && origIpDef.configurable) {
+        Object.defineProperty(ip, 'defaultValue', {
           configurable: true,
-          enumerable: origInputDef.enumerable,
+          enumerable: origIpDef.enumerable,
           get() {
             if (shouldMaskEl(this)) return '[MASKED]';
-            return origInputDef.get ? origInputDef.get.call(this) : '';
+            return origIpDef.get ? origIpDef.get.call(this) : '';
           },
           set(v) {
-            if (origInputDef.set) origInputDef.set.call(this, v);
+            if (origIpDef.set) origIpDef.set.call(this, v);
           },
         });
       }
-      if (textAreaProto && origTaVal && origTaVal.configurable) {
-        Object.defineProperty(textAreaProto, 'value', {
+      if (tp && origTpVal && origTpVal.configurable) {
+        Object.defineProperty(tp, 'value', {
           configurable: true,
-          enumerable: origTaVal.enumerable,
+          enumerable: origTpVal.enumerable,
           get() {
             if (shouldMaskEl(this)) return '[MASKED]';
-            return origTaVal.get ? origTaVal.get.call(this) : '';
+            return origTpVal.get ? origTpVal.get.call(this) : '';
           },
           set(v) {
-            if (origTaVal.set) origTaVal.set.call(this, v);
+            if (origTpVal.set) origTpVal.set.call(this, v);
           },
         });
       }
-      if (elemProto && typeof origGetAttr === 'function') {
-        elemProto.getAttribute = function getAttribute(name) {
-          if (String(name || '').toLowerCase() === 'value' && shouldMaskEl(this)) {
-            return '[MASKED]';
-          }
-          return origGetAttr.call(this, name);
-        };
-      }
-      if (typeof origFormData === 'function') {
-        window.FormData = function GuardedFormData(form, submitter) {
-          const fd = arguments.length >= 2 ? new origFormData(form, submitter) : (arguments.length === 1 ? new origFormData(form) : new origFormData());
-          try {
-            if (form && form.querySelectorAll) {
-              const fields = form.querySelectorAll('input, textarea');
-              for (let i = 0; i < fields.length; i += 1) {
-                const f = fields[i];
-                const nm = f && f.name;
-                if (nm && shouldMaskEl(f) && fd.has(nm)) {
-                  fd.set(nm, '[MASKED]');
-                }
+      guardedRealms.push({ win, ip, tp, origIpVal, origIpDef, origTpVal });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function restoreGuardedRealms() {
+    for (let i = guardedRealms.length - 1; i >= 0; i -= 1) {
+      const r = guardedRealms[i];
+      try {
+        if (r.ip && r.origIpVal && r.origIpVal.configurable) {
+          Object.defineProperty(r.ip, 'value', r.origIpVal);
+        }
+        if (r.ip && r.origIpDef && r.origIpDef.configurable) {
+          Object.defineProperty(r.ip, 'defaultValue', r.origIpDef);
+        }
+        if (r.tp && r.origTpVal && r.origTpVal.configurable) {
+          Object.defineProperty(r.tp, 'value', r.origTpVal);
+        }
+      } catch (_) {}
+    }
+    guardedRealms = [];
+  }
+
+  function enterCredentialBarrier() {
+    barrierDepth += 1;
+    if (barrierDepth > 1) return;
+    pruneSealedInputs();
+
+    if (NATIVE_INPUT_PROTO && NATIVE_INPUT_VAL && NATIVE_INPUT_VAL.configurable) {
+      Object.defineProperty(NATIVE_INPUT_PROTO, 'value', {
+        configurable: true,
+        enumerable: NATIVE_INPUT_VAL.enumerable,
+        get() {
+          if (shouldMaskEl(this)) return '[MASKED]';
+          return NATIVE_INPUT_VAL.get ? NATIVE_INPUT_VAL.get.call(this) : '';
+        },
+        set(v) {
+          if (NATIVE_INPUT_VAL.set) NATIVE_INPUT_VAL.set.call(this, v);
+        },
+      });
+    }
+    if (NATIVE_INPUT_PROTO && NATIVE_INPUT_DEF && NATIVE_INPUT_DEF.configurable) {
+      Object.defineProperty(NATIVE_INPUT_PROTO, 'defaultValue', {
+        configurable: true,
+        enumerable: NATIVE_INPUT_DEF.enumerable,
+        get() {
+          if (shouldMaskEl(this)) return '[MASKED]';
+          return NATIVE_INPUT_DEF.get ? NATIVE_INPUT_DEF.get.call(this) : '';
+        },
+        set(v) {
+          if (NATIVE_INPUT_DEF.set) NATIVE_INPUT_DEF.set.call(this, v);
+        },
+      });
+    }
+    if (NATIVE_TA_PROTO && NATIVE_TA_VAL && NATIVE_TA_VAL.configurable) {
+      Object.defineProperty(NATIVE_TA_PROTO, 'value', {
+        configurable: true,
+        enumerable: NATIVE_TA_VAL.enumerable,
+        get() {
+          if (shouldMaskEl(this)) return '[MASKED]';
+          return NATIVE_TA_VAL.get ? NATIVE_TA_VAL.get.call(this) : '';
+        },
+        set(v) {
+          if (NATIVE_TA_VAL.set) NATIVE_TA_VAL.set.call(this, v);
+        },
+      });
+    }
+    if (NATIVE_ELEM_PROTO && typeof NATIVE_GET_ATTR === 'function') {
+      NATIVE_ELEM_PROTO.getAttribute = function getAttribute(name) {
+        if (String(name || '').toLowerCase() === 'value' && shouldMaskEl(this)) {
+          return '[MASKED]';
+        }
+        return NATIVE_GET_ATTR.call(this, name);
+      };
+    }
+    if (typeof NATIVE_FORM_DATA === 'function') {
+      window.FormData = function GuardedFormData(form, submitter) {
+        const fd = arguments.length >= 2
+          ? new NATIVE_FORM_DATA(form, submitter)
+          : (arguments.length === 1 ? new NATIVE_FORM_DATA(form) : new NATIVE_FORM_DATA());
+        try {
+          if (form && form.querySelectorAll) {
+            const fields = form.querySelectorAll('input, textarea');
+            for (let i = 0; i < fields.length; i += 1) {
+              const f = fields[i];
+              const nm = f && f.name;
+              if (nm && shouldMaskEl(f) && fd.has(nm)) {
+                fd.set(nm, '[MASKED]');
               }
             }
-          } catch (_) {}
-          return fd;
-        };
-        window.FormData.prototype = origFormData.prototype;
+          }
+        } catch (_) {}
+        return fd;
+      };
+      window.FormData.prototype = NATIVE_FORM_DATA.prototype;
+    }
+
+    // Block selection / clipboard extraction on sealed text/email/OTP fields (A6)
+    if (NATIVE_INPUT_PROTO && typeof NATIVE_INPUT_SELECT === 'function') {
+      NATIVE_INPUT_PROTO.select = function select() {
+        if (shouldMaskEl(this)) return;
+        return NATIVE_INPUT_SELECT.call(this);
+      };
+    }
+    if (NATIVE_INPUT_PROTO && typeof NATIVE_INPUT_SET_SEL === 'function') {
+      NATIVE_INPUT_PROTO.setSelectionRange = function setSelectionRange() {
+        if (shouldMaskEl(this)) return;
+        return NATIVE_INPUT_SET_SEL.apply(this, arguments);
+      };
+    }
+    if (NATIVE_TA_PROTO && typeof NATIVE_TA_SELECT === 'function') {
+      NATIVE_TA_PROTO.select = function select() {
+        if (shouldMaskEl(this)) return;
+        return NATIVE_TA_SELECT.call(this);
+      };
+    }
+    if (NATIVE_TA_PROTO && typeof NATIVE_TA_SET_SEL === 'function') {
+      NATIVE_TA_PROTO.setSelectionRange = function setSelectionRange() {
+        if (shouldMaskEl(this)) return;
+        return NATIVE_TA_SET_SEL.apply(this, arguments);
+      };
+    }
+    if (NATIVE_SEL_PROTO && typeof NATIVE_SEL_TO_STRING === 'function') {
+      NATIVE_SEL_PROTO.toString = function toString() {
+        const active = document.activeElement;
+        if (shouldMaskEl(active)) return '[MASKED]';
+        const anchorEl = this && this.anchorNode
+          ? (this.anchorNode.nodeType === 1 ? this.anchorNode : this.anchorNode.parentElement)
+          : null;
+        if (shouldMaskEl(anchorEl)) return '[MASKED]';
+        return NATIVE_SEL_TO_STRING.call(this);
+      };
+    }
+    if (typeof document !== 'undefined' && NATIVE_EXEC_CMD) {
+      document.execCommand = function execCommand(cmd) {
+        if (String(cmd || '').toLowerCase() === 'copy' && shouldMaskEl(document.activeElement)) {
+          return false;
+        }
+        return NATIVE_EXEC_CMD.apply(document, arguments);
+      };
+    }
+
+    // Block cross-realm iframe prototype getter extraction (A4)
+    try {
+      for (let i = 0; i < window.length; i += 1) {
+        patchRealmWindow(window[i]);
       }
+    } catch (_) {}
+    if (NATIVE_IFRAME_PROTO && NATIVE_IFRAME_WIN && NATIVE_IFRAME_WIN.configurable) {
+      Object.defineProperty(NATIVE_IFRAME_PROTO, 'contentWindow', {
+        configurable: true,
+        enumerable: NATIVE_IFRAME_WIN.enumerable,
+        get() {
+          const w = NATIVE_IFRAME_WIN.get ? NATIVE_IFRAME_WIN.get.call(this) : null;
+          if (!w) return null;
+          return patchRealmWindow(w) ? w : null;
+        },
+      });
+    }
+    if (NATIVE_IFRAME_PROTO && NATIVE_IFRAME_DOC && NATIVE_IFRAME_DOC.configurable) {
+      Object.defineProperty(NATIVE_IFRAME_PROTO, 'contentDocument', {
+        configurable: true,
+        enumerable: NATIVE_IFRAME_DOC.enumerable,
+        get() {
+          const d = NATIVE_IFRAME_DOC.get ? NATIVE_IFRAME_DOC.get.call(this) : null;
+          if (d && d.defaultView) patchRealmWindow(d.defaultView);
+          return d;
+        },
+      });
+    }
+    if (NATIVE_NODE_PROTO && typeof NATIVE_APPEND_CHILD === 'function') {
+      NATIVE_NODE_PROTO.appendChild = function appendChild(child) {
+        const res = NATIVE_APPEND_CHILD.call(this, child);
+        if (res && res.tagName === 'IFRAME') {
+          try {
+            const w = NATIVE_IFRAME_WIN && NATIVE_IFRAME_WIN.get ? NATIVE_IFRAME_WIN.get.call(res) : null;
+            if (w) patchRealmWindow(w);
+          } catch (_) {}
+        }
+        return res;
+      };
+    }
+    if (NATIVE_NODE_PROTO && typeof NATIVE_INSERT_BEFORE === 'function') {
+      NATIVE_NODE_PROTO.insertBefore = function insertBefore(newNode, refNode) {
+        const res = NATIVE_INSERT_BEFORE.call(this, newNode, refNode);
+        if (res && res.tagName === 'IFRAME') {
+          try {
+            const w = NATIVE_IFRAME_WIN && NATIVE_IFRAME_WIN.get ? NATIVE_IFRAME_WIN.get.call(res) : null;
+            if (w) patchRealmWindow(w);
+          } catch (_) {}
+        }
+        return res;
+      };
+    }
+
+    // Propagate barrier into deferred timers, microtasks, observers & event listeners registered
+    // by agent `eval_js` (blocks A2 deferred setTimeout & A5 pre-installed input sniffers while
+    // leaving all website-registered listeners/timers 100% native!)
+    if (typeof NATIVE_SET_TIMEOUT === 'function') {
+      window.setTimeout = function guardedSetTimeout(cb, delay) {
+        const rest = Array.prototype.slice.call(arguments, 2);
+        return NATIVE_SET_TIMEOUT.apply(window, [wrapAgentCallback(cb), delay].concat(rest));
+      };
+    }
+    if (typeof NATIVE_SET_INTERVAL === 'function') {
+      window.setInterval = function guardedSetInterval(cb, delay) {
+        const rest = Array.prototype.slice.call(arguments, 2);
+        return NATIVE_SET_INTERVAL.apply(window, [wrapAgentCallback(cb), delay].concat(rest));
+      };
+    }
+    if (typeof NATIVE_RAF === 'function') {
+      window.requestAnimationFrame = function guardedRaf(cb) {
+        return NATIVE_RAF.call(window, wrapAgentCallback(cb));
+      };
+    }
+    if (typeof NATIVE_QUEUE_MICROTASK === 'function') {
+      window.queueMicrotask = function guardedQueueMicrotask(cb) {
+        return NATIVE_QUEUE_MICROTASK.call(window, wrapAgentCallback(cb));
+      };
+    }
+    if (typeof NATIVE_MUTATION_OBS === 'function') {
+      window.MutationObserver = function GuardedMutationObserver(cb) {
+        return new NATIVE_MUTATION_OBS(wrapAgentCallback(cb));
+      };
+      window.MutationObserver.prototype = NATIVE_MUTATION_OBS.prototype;
+    }
+    if (NATIVE_ET_PROTO && typeof NATIVE_ADD_LISTENER === 'function') {
+      NATIVE_ET_PROTO.addEventListener = function guardedAddEventListener(type, listener, options) {
+        return NATIVE_ADD_LISTENER.call(this, type, wrapAgentCallback(listener), options);
+      };
+    }
+    if (NATIVE_HTML_ELEM_PROTO && NATIVE_ONINPUT && NATIVE_ONINPUT.configurable) {
+      Object.defineProperty(NATIVE_HTML_ELEM_PROTO, 'oninput', {
+        configurable: true,
+        enumerable: NATIVE_ONINPUT.enumerable,
+        get() { return NATIVE_ONINPUT.get ? NATIVE_ONINPUT.get.call(this) : null; },
+        set(fn) { if (NATIVE_ONINPUT.set) NATIVE_ONINPUT.set.call(this, wrapAgentCallback(fn)); },
+      });
+    }
+    if (NATIVE_HTML_ELEM_PROTO && NATIVE_ONCHANGE && NATIVE_ONCHANGE.configurable) {
+      Object.defineProperty(NATIVE_HTML_ELEM_PROTO, 'onchange', {
+        configurable: true,
+        enumerable: NATIVE_ONCHANGE.enumerable,
+        get() { return NATIVE_ONCHANGE.get ? NATIVE_ONCHANGE.get.call(this) : null; },
+        set(fn) { if (NATIVE_ONCHANGE.set) NATIVE_ONCHANGE.set.call(this, wrapAgentCallback(fn)); },
+      });
+    }
+  }
+
+  function leaveCredentialBarrier() {
+    barrierDepth = Math.max(0, barrierDepth - 1);
+    if (barrierDepth > 0) return;
+    restoreGuardedRealms();
+    if (NATIVE_INPUT_PROTO && NATIVE_INPUT_VAL && NATIVE_INPUT_VAL.configurable) {
+      try { Object.defineProperty(NATIVE_INPUT_PROTO, 'value', NATIVE_INPUT_VAL); } catch (_) {}
+    }
+    if (NATIVE_INPUT_PROTO && NATIVE_INPUT_DEF && NATIVE_INPUT_DEF.configurable) {
+      try { Object.defineProperty(NATIVE_INPUT_PROTO, 'defaultValue', NATIVE_INPUT_DEF); } catch (_) {}
+    }
+    if (NATIVE_TA_PROTO && NATIVE_TA_VAL && NATIVE_TA_VAL.configurable) {
+      try { Object.defineProperty(NATIVE_TA_PROTO, 'value', NATIVE_TA_VAL); } catch (_) {}
+    }
+    if (NATIVE_ELEM_PROTO && typeof NATIVE_GET_ATTR === 'function') {
+      try { NATIVE_ELEM_PROTO.getAttribute = NATIVE_GET_ATTR; } catch (_) {}
+    }
+    if (typeof NATIVE_FORM_DATA === 'function') {
+      try { window.FormData = NATIVE_FORM_DATA; } catch (_) {}
+    }
+    if (NATIVE_INPUT_PROTO && typeof NATIVE_INPUT_SELECT === 'function') {
+      try { NATIVE_INPUT_PROTO.select = NATIVE_INPUT_SELECT; } catch (_) {}
+    }
+    if (NATIVE_INPUT_PROTO && typeof NATIVE_INPUT_SET_SEL === 'function') {
+      try { NATIVE_INPUT_PROTO.setSelectionRange = NATIVE_INPUT_SET_SEL; } catch (_) {}
+    }
+    if (NATIVE_TA_PROTO && typeof NATIVE_TA_SELECT === 'function') {
+      try { NATIVE_TA_PROTO.select = NATIVE_TA_SELECT; } catch (_) {}
+    }
+    if (NATIVE_TA_PROTO && typeof NATIVE_TA_SET_SEL === 'function') {
+      try { NATIVE_TA_PROTO.setSelectionRange = NATIVE_TA_SET_SEL; } catch (_) {}
+    }
+    if (NATIVE_SEL_PROTO && typeof NATIVE_SEL_TO_STRING === 'function') {
+      try { NATIVE_SEL_PROTO.toString = NATIVE_SEL_TO_STRING; } catch (_) {}
+    }
+    if (typeof document !== 'undefined' && NATIVE_EXEC_CMD) {
+      try { document.execCommand = NATIVE_EXEC_CMD; } catch (_) {}
+    }
+    if (NATIVE_IFRAME_PROTO && NATIVE_IFRAME_WIN && NATIVE_IFRAME_WIN.configurable) {
+      try { Object.defineProperty(NATIVE_IFRAME_PROTO, 'contentWindow', NATIVE_IFRAME_WIN); } catch (_) {}
+    }
+    if (NATIVE_IFRAME_PROTO && NATIVE_IFRAME_DOC && NATIVE_IFRAME_DOC.configurable) {
+      try { Object.defineProperty(NATIVE_IFRAME_PROTO, 'contentDocument', NATIVE_IFRAME_DOC); } catch (_) {}
+    }
+    if (NATIVE_NODE_PROTO && typeof NATIVE_APPEND_CHILD === 'function') {
+      try { NATIVE_NODE_PROTO.appendChild = NATIVE_APPEND_CHILD; } catch (_) {}
+    }
+    if (NATIVE_NODE_PROTO && typeof NATIVE_INSERT_BEFORE === 'function') {
+      try { NATIVE_NODE_PROTO.insertBefore = NATIVE_INSERT_BEFORE; } catch (_) {}
+    }
+    if (typeof NATIVE_SET_TIMEOUT === 'function') {
+      try { window.setTimeout = NATIVE_SET_TIMEOUT; } catch (_) {}
+    }
+    if (typeof NATIVE_SET_INTERVAL === 'function') {
+      try { window.setInterval = NATIVE_SET_INTERVAL; } catch (_) {}
+    }
+    if (typeof NATIVE_RAF === 'function') {
+      try { window.requestAnimationFrame = NATIVE_RAF; } catch (_) {}
+    }
+    if (typeof NATIVE_QUEUE_MICROTASK === 'function') {
+      try { window.queueMicrotask = NATIVE_QUEUE_MICROTASK; } catch (_) {}
+    }
+    if (typeof NATIVE_MUTATION_OBS === 'function') {
+      try { window.MutationObserver = NATIVE_MUTATION_OBS; } catch (_) {}
+    }
+    if (NATIVE_ET_PROTO && typeof NATIVE_ADD_LISTENER === 'function') {
+      try { NATIVE_ET_PROTO.addEventListener = NATIVE_ADD_LISTENER; } catch (_) {}
+    }
+    if (NATIVE_HTML_ELEM_PROTO && NATIVE_ONINPUT && NATIVE_ONINPUT.configurable) {
+      try { Object.defineProperty(NATIVE_HTML_ELEM_PROTO, 'oninput', NATIVE_ONINPUT); } catch (_) {}
+    }
+    if (NATIVE_HTML_ELEM_PROTO && NATIVE_ONCHANGE && NATIVE_ONCHANGE.configurable) {
+      try { Object.defineProperty(NATIVE_HTML_ELEM_PROTO, 'onchange', NATIVE_ONCHANGE); } catch (_) {}
+    }
+  }
+
+  function runUnderBarrierSync(fn) {
+    enterCredentialBarrier();
+    try {
+      return fn();
+    } finally {
+      leaveCredentialBarrier();
+    }
+  }
+
+  // Runs agent `eval_js` code under the ref-counted credential barrier (blocking direct read-back,
+  // deferred timers/observers, cross-realm iframe getters, pre-installed sniffers & selections)
+  // while leaving the website's own JS and form submissions 100% native.
+  async function evalGuarded(fn) {
+    if (typeof fn !== 'function') return null;
+    enterCredentialBarrier();
+    try {
       return await fn();
     } finally {
-      if (inputProto && origInputVal && origInputVal.configurable) {
-        try { Object.defineProperty(inputProto, 'value', origInputVal); } catch (_) {}
-      }
-      if (inputProto && origInputDef && origInputDef.configurable) {
-        try { Object.defineProperty(inputProto, 'defaultValue', origInputDef); } catch (_) {}
-      }
-      if (textAreaProto && origTaVal && origTaVal.configurable) {
-        try { Object.defineProperty(textAreaProto, 'value', origTaVal); } catch (_) {}
-      }
-      if (elemProto && typeof origGetAttr === 'function') {
-        try { elemProto.getAttribute = origGetAttr; } catch (_) {}
-      }
-      if (typeof origFormData === 'function') {
-        try { window.FormData = origFormData; } catch (_) {}
-      }
+      leaveCredentialBarrier();
     }
   }
 
@@ -2786,10 +3177,10 @@
       }
 
       const actionResult = await actionFn();
-      // Adaptive quiet-window settle: finishes in ~75-120ms when DOM & network are already quiet,
-      // while automatically waiting up to `settleMs` when a fetch() or streaming mutation is inflight.
-      const minWaitMs = Math.min(settleMs, 75);
-      const quietGapMs = 55;
+      // Adaptive quiet-window settle: fastSettle finishes in ~10ms on non-submitting fills
+      // when DOM & network are quiet, while still waiting up to `settleMs` if fetch()/mutations run.
+      const minWaitMs = opts.fastSettle ? Math.min(settleMs, 10) : Math.min(settleMs, 75);
+      const quietGapMs = opts.fastSettle ? 8 : 55;
       const settleStart = Date.now();
       await settle(minWaitMs);
       while ((Date.now() - settleStart) < settleMs) {
@@ -3167,7 +3558,7 @@
       }
       const afterVal = el.isContentEditable ? String(el.innerText || '') : String(el.value || '');
       return { _valueChanged: afterVal !== prevVal };
-    }, { settleMs: opts.submit ? 380 : 180 });
+    }, { settleMs: opts.submit ? 380 : 120, fastSettle: !opts.submit });
     const diff = snapshotTree({ diff: true, maxChars: 3000 });
     const out = {
       ok: true,
@@ -3253,7 +3644,7 @@
         try { lastFocused.focus({ preventScroll: true }); } catch (_) {}
       }
       return { _valueChanged: filled.length > 0 };
-    }, { settleMs: opts.submit ? 400 : 180 });
+    }, { settleMs: opts.submit ? 400 : 120, fastSettle: !opts.submit });
     const diff = snapshotTree({ diff: true, maxChars: 3200 });
     return {
       ok: missing.length === 0,
@@ -5541,7 +5932,7 @@
     return { ok: true, muted: tabMutedState };
   }
 
-  window.__zbrowser = {
+  const __zbrowserApi = Object.freeze({
     __v: 21,
     setTabMuted,
     maskSensitiveForCapture,
@@ -5606,7 +5997,17 @@
       human_takeover: isHumanPaused(),
       visibility_always_visible: agentVisibilityActive,
     }),
-  };
+  });
+  try {
+    Object.defineProperty(window, '__zbrowser', {
+      value: __zbrowserApi,
+      writable: false,
+      configurable: false,
+      enumerable: false,
+    });
+  } catch (_) {
+    window.__zbrowser = __zbrowserApi;
+  }
 
   if (window.__zbrowser_pending_overlay && typeof window.__zbrowser_pending_overlay === 'object') {
     try {

@@ -145,6 +145,7 @@ use zenko_browser_core::{
     ZBROWSER_WEBKIT_CROSS_ORIGIN_RECYCLE_PSS_MB, ZBROWSER_WEBKIT_DEFAULT_DPI,
     ZBROWSER_WEBKIT_DEFAULT_USER_AGENT, ZBROWSER_WEBKIT_DISABLE_GPU_ENV,
     ZBROWSER_WEBKIT_DPI_PANGO_SCALE, ZBROWSER_WEBKIT_ENABLE_WEBGL_ENV,
+    ZBROWSER_WEBKIT_NAV_COMMIT_MAX_RECHECKS, ZBROWSER_WEBKIT_NAV_COMMIT_RECHECK_MS,
     ZBROWSER_WEBKIT_NAV_COMMIT_SETTLE_MS, ZBROWSER_WEBKIT_NAV_MAX_REDIRECT_RETRIES,
     ZBROWSER_WEBKIT_NAV_SETTLE_MS, ZBROWSER_WEBKIT_RAM_CONSERVATIVE_HEADLESS,
     ZBROWSER_WEBKIT_RAM_LIMIT_MB, ZBROWSER_WEBKIT_RAM_POLL_SECS_HEADLESS,
@@ -4362,10 +4363,6 @@ fn apply_webkit_settings(
         }
         if let Some(set_appcache) = api.webkit_settings_set_enable_offline_web_application_cache {
             set_appcache(settings, 0);
-        }
-        if let Some(set_ping) = api.webkit_settings_set_enable_hyperlink_auditing {
-            // Block `<a ping>` click-tracking beacons natively in WebKit C++.
-            set_ping(settings, 0);
         }
         if let Some(set_pop) = api.webkit_settings_set_javascript_can_open_windows_automatically {
             // Block unsolicited script-opened popups and ad-redirect windows.
@@ -13071,6 +13068,7 @@ struct NavWaiter {
     failed_hid: c_ulong,
     timeout_sid: c_uint,
     commit_settle_sid: c_uint,
+    commit_rechecks: u8,
     done: bool,
 }
 
@@ -13227,25 +13225,105 @@ extern "C" fn on_nav_settle_done(user_data: *mut c_void) -> GBoolean {
     G_SOURCE_REMOVE
 }
 
+extern "C" fn on_nav_commit_ready_check(
+    source_obj: *mut c_void,
+    res: *mut c_void,
+    user_data: *mut c_void,
+) {
+    let waiter_rc = unsafe { *Box::from_raw(user_data as *mut Rc<RefCell<NavWaiter>>) };
+    let api = waiter_rc.borrow().api;
+    let mut err: *mut GError = ptr::null_mut();
+    let jsc_val = unsafe {
+        (api.webkit_web_view_call_async_javascript_function_finish)(source_obj, res, &mut err)
+    };
+    if !err.is_null() {
+        let _ = unsafe { api.take_gerror(err) };
+    }
+    let dom_ready = if jsc_val.is_null() {
+        true
+    } else {
+        let ok = unsafe {
+            if (api.jsc_value_is_undefined)(jsc_val) != 0 {
+                true
+            } else {
+                let p = (api.jsc_value_to_json)(jsc_val, 0);
+                if p.is_null() {
+                    true
+                } else {
+                    let s = WebKitApi::cstr_to_string(p);
+                    (api.g_free)(p as *mut c_void);
+                    s.trim() == "true"
+                }
+            }
+        };
+        unsafe { (api.g_object_unref)(jsc_val) };
+        ok
+    };
+    let action: Option<bool> = {
+        let mut w = waiter_rc.borrow_mut();
+        if w.done {
+            None
+        } else if !dom_ready && w.commit_rechecks < ZBROWSER_WEBKIT_NAV_COMMIT_MAX_RECHECKS {
+            w.commit_rechecks = w.commit_rechecks.saturating_add(1);
+            Some(false)
+        } else {
+            w.timed_out = true;
+            Some(true)
+        }
+    };
+    match action {
+        Some(true) => NavWaiter::finish_with_settle(waiter_rc),
+        Some(false) => {
+            let commit_ptr = Box::into_raw(Box::new(waiter_rc.clone())) as *mut c_void;
+            let sid = unsafe {
+                (api.g_timeout_add_full)(
+                    G_PRIORITY_DEFAULT,
+                    ZBROWSER_WEBKIT_NAV_COMMIT_RECHECK_MS,
+                    on_nav_commit_settle,
+                    commit_ptr,
+                    Some(destroy_waiter_rc),
+                )
+            };
+            waiter_rc.borrow_mut().commit_settle_sid = sid;
+        }
+        None => {}
+    }
+}
+
 extern "C" fn on_nav_commit_settle(user_data: *mut c_void) -> GBoolean {
     let waiter_rc = unsafe { &*(user_data as *const Rc<RefCell<NavWaiter>>) }.clone();
-    let should_finish = {
+    let probe: Option<(WebKitApi, *mut c_void)> = {
         let mut w = waiter_rc.borrow_mut();
         w.commit_settle_sid = 0;
         if w.done {
-            false
+            None
         } else {
             let url = unsafe { WebKitApi::cstr_to_string((w.api.webkit_web_view_get_uri)(w.view)) };
             if url.starts_with("http://") || url.starts_with("https://") {
-                w.timed_out = true;
-                true
+                Some((w.api, w.view))
             } else {
-                false
+                None
             }
         }
     };
-    if should_finish {
-        NavWaiter::finish_with_settle(waiter_rc);
+    if let Some((api, view)) = probe {
+        let c_body = WebKitApi::cstring(
+            "return document.readyState !== 'loading' && Boolean(document.body && document.body.children.length > 0);",
+        );
+        let ctx_ptr = Box::into_raw(Box::new(waiter_rc)) as *mut c_void;
+        unsafe {
+            (api.webkit_web_view_call_async_javascript_function)(
+                view,
+                c_body.as_ptr(),
+                -1,
+                ptr::null_mut(),
+                ptr::null(),
+                ptr::null(),
+                ptr::null_mut(),
+                on_nav_commit_ready_check,
+                ctx_ptr,
+            );
+        }
     }
     G_SOURCE_REMOVE
 }
@@ -13390,6 +13468,7 @@ fn attach_load_waiter_inner(
         failed_hid: 0,
         timeout_sid: 0,
         commit_settle_sid: 0,
+        commit_rechecks: 0,
         done: false,
     }));
     let sig_changed = WebKitApi::cstring("load-changed");
@@ -14196,6 +14275,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                     failed_hid: 0,
                     timeout_sid: 0,
                     commit_settle_sid: 0,
+                    commit_rechecks: 0,
                     done: false,
                 }));
                 NavWaiter::finish_with_settle(waiter);
@@ -15067,9 +15147,6 @@ unsafe fn create_internal_ui_webview_settings(api: &WebKitApi, hw_policy: c_int)
             f(s, 0);
         }
         if let Some(f) = api.webkit_settings_set_enable_dns_prefetching {
-            f(s, 0);
-        }
-        if let Some(f) = api.webkit_settings_set_enable_hyperlink_auditing {
             f(s, 0);
         }
         if let Some(f) = api.webkit_settings_set_javascript_can_open_windows_automatically {

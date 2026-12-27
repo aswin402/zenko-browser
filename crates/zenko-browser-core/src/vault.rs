@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Trait implemented by both standalone `BrowserVault` and Zenko's `SecretVault`.
@@ -142,6 +142,20 @@ struct UnlockedKeyCache {
     last_used: Instant,
 }
 
+struct CachedVaultMap {
+    file_len: u64,
+    modified: Option<SystemTime>,
+    map: BTreeMap<String, String>,
+}
+
+impl Drop for CachedVaultMap {
+    fn drop(&mut self) {
+        for v in self.map.values_mut() {
+            v.zeroize();
+        }
+    }
+}
+
 fn ensure_owner_only_dir(dir: &Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -208,6 +222,7 @@ pub struct BrowserVault {
     v2_path: PathBuf,
     write_lock: Mutex<()>,
     key_cache: Mutex<UnlockedKeyCache>,
+    map_cache: Mutex<Option<CachedVaultMap>>,
 }
 
 fn keyring_account_for_dir(vault_path: &Path) -> String {
@@ -257,6 +272,7 @@ impl BrowserVault {
                 key: None,
                 last_used: Instant::now(),
             }),
+            map_cache: Mutex::new(None),
         }
     }
 
@@ -292,11 +308,14 @@ impl BrowserVault {
         }
     }
 
-    /// Immediately zeroes and unpins the in-RAM unlocked master key (effective when Master Password
-    /// protection is active).
+    /// Immediately zeroes and unpins the in-RAM unlocked master key and decrypted map cache
+    /// (effective when Master Password protection is active).
     pub fn lock(&self) {
         if let Ok(mut cache) = self.key_cache.lock() {
             cache.key = None;
+        }
+        if let Ok(mut mc) = self.map_cache.lock() {
+            *mc = None;
         }
     }
 
@@ -709,7 +728,12 @@ impl BrowserVault {
         Ok(removed)
     }
 
-    fn load_map(&self) -> Result<BTreeMap<String, String>> {
+    fn file_stamp(&self) -> Option<(u64, Option<SystemTime>)> {
+        let meta = std::fs::metadata(&self.vault_path).ok()?;
+        Some((meta.len(), meta.modified().ok()))
+    }
+
+    fn load_map_uncached(&self) -> Result<BTreeMap<String, String>> {
         assert_not_symlink(&self.vault_path, "vault file")?;
         match self.vault_path.exists() {
             false => Ok(BTreeMap::new()),
@@ -743,10 +767,40 @@ impl BrowserVault {
                         .decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_ref())
                         .map_err(|_| BrowserError::Vault("vault decryption failed".into()))?,
                 );
-                serde_json::from_slice(&plaintext)
-                    .map_err(|e| BrowserError::Vault(format!("invalid vault payload: {e}")))
+                let parsed: BTreeMap<String, String> = serde_json::from_slice(&plaintext)
+                    .map_err(|e| BrowserError::Vault(format!("invalid vault payload: {e}")))?;
+                if let Some((file_len, modified)) = self.file_stamp()
+                    && let Ok(mut mc) = self.map_cache.lock()
+                {
+                    *mc = Some(CachedVaultMap {
+                        file_len,
+                        modified,
+                        map: parsed.clone(),
+                    });
+                }
+                Ok(parsed)
             }
         }
+    }
+
+    fn load_map(&self) -> Result<BTreeMap<String, String>> {
+        if self.is_locked() {
+            if let Ok(mut mc) = self.map_cache.lock() {
+                *mc = None;
+            }
+            return Err(BrowserError::PolicyDenied(
+                "Zenko Vault is locked — unlock with Master Password in Settings -> Passwords & Vault".into(),
+            ));
+        }
+        if let Some((file_len, modified)) = self.file_stamp()
+            && let Ok(mc) = self.map_cache.lock()
+            && let Some(ref cached) = *mc
+            && cached.file_len == file_len
+            && cached.modified == modified
+        {
+            return Ok(cached.map.clone());
+        }
+        self.load_map_uncached()
     }
 
     fn save_map(&self, map: &BTreeMap<String, String>) -> Result<()> {
@@ -768,7 +822,17 @@ impl BrowserVault {
             ciphertext_b64: B64.encode(ciphertext),
         };
         let encoded = serde_json::to_vec_pretty(&env)?;
-        write_owner_only_atomic(&self.vault_path, &encoded)
+        write_owner_only_atomic(&self.vault_path, &encoded)?;
+        if let Some((file_len, modified)) = self.file_stamp()
+            && let Ok(mut mc) = self.map_cache.lock()
+        {
+            *mc = Some(CachedVaultMap {
+                file_len,
+                modified,
+                map: map.clone(),
+            });
+        }
+        Ok(())
     }
 
     pub fn set(&self, name: &str, value: &str) -> Result<()> {
@@ -864,7 +928,7 @@ impl BrowserVault {
             (false, _, _) => (true, 0),
             (true, true, _) => (true, 0),
             (true, false, Ok(_guard)) => {
-                let v1_res = self.load_map();
+                let v1_res = self.load_map_uncached();
                 let v2_count = self
                     .load_v2_file()
                     .map(|f| f.records.len())
@@ -902,7 +966,16 @@ impl BrowserVault {
             return Vec::new();
         };
         self.load_map()
-            .map(|map| map.into_values().filter(|v| v.len() >= 6).collect())
+            .map(|map| {
+                map.into_iter()
+                    .filter(|(k, v)| {
+                        v.len() >= 6
+                            && k != "zbrowser_env_index_v1"
+                            && !k.starts_with("zbrowser_login_guard:")
+                    })
+                    .map(|(_, v)| v)
+                    .collect()
+            })
             .unwrap_or_default()
     }
 }
