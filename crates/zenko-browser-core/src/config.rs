@@ -580,8 +580,8 @@ pub struct ChromeTabsConfig {
     /// Pinned websites grid columns (`0` = responsive auto, or `3`..=`5`).
     #[serde(default)]
     pub pinned_columns: u8,
-    /// Reveal tab close (`×`) and menu (`⋯`) buttons on hover only.
-    #[serde(default = "default_true")]
+    /// Legacy field kept for serde compatibility; left sidebar tab close (`×`) is always visible.
+    #[serde(default)]
     pub close_on_hover: bool,
     /// Show playing audio / mute badges on tabs.
     #[serde(default = "default_true")]
@@ -594,7 +594,7 @@ impl Default for ChromeTabsConfig {
             style: default_chrome_tabs_style(),
             density: default_chrome_tabs_density(),
             pinned_columns: 0,
-            close_on_hover: true,
+            close_on_hover: false,
             show_audio_badge: true,
         }
     }

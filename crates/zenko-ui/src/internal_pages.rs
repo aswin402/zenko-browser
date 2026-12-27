@@ -3313,13 +3313,6 @@ kbd {{
             </div>
             <div class="seg-tabs" id="pinnedColsGroup" role="radiogroup" aria-label="Pinned grid columns"></div>
           </div>
-          <div class="row row-toggle" data-search="tabs close button hover minimal">
-            <div class="row-copy">
-              <div class="row-label">Reveal tab close button on hover</div>
-              <div class="row-hint">Keep tabs clean until hovered, matching the three-dots menu reveal.</div>
-            </div>
-            <label class="switch"><input type="checkbox" id="cfgTabsCloseHover" aria-label="Reveal tab close button on hover" /><span class="slider"></span></label>
-          </div>
           <div class="row row-toggle" data-search="tabs audio mute indicator badge">
             <div class="row-copy">
               <div class="row-label">Show tab audio &amp; mute badge</div>
@@ -5230,10 +5223,9 @@ function hydrateControls() {{
     saveCurrentSettings(null);
   }});
   const sbCfg = Object.assign({{ style: 'rounded', density: 'default', show_shield: true, show_protocol: false }}, cfg.search_bar || {{}});
-  const tbCfg = Object.assign({{ style: 'pill', density: 'comfortable', pinned_columns: 0, close_on_hover: true, show_audio_badge: true }}, cfg.tabs_ui || {{}});
+  const tbCfg = Object.assign({{ style: 'pill', density: 'comfortable', pinned_columns: 0, close_on_hover: false, show_audio_badge: true }}, cfg.tabs_ui || {{}});
   document.getElementById('cfgSbShield').checked = sbCfg.show_shield !== false;
   document.getElementById('cfgSbProtocol').checked = Boolean(sbCfg.show_protocol);
-  document.getElementById('cfgTabsCloseHover').checked = tbCfg.close_on_hover !== false;
   document.getElementById('cfgTabsAudio').checked = tbCfg.show_audio_badge !== false;
   renderSegPills('sbStyleGroup', STATE.search_bar_styles || [], sbCfg.style, (val) => {{
     STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ search_bar: Object.assign({{}}, sbCfg, {{ style: val }}) }});
@@ -5816,8 +5808,8 @@ function saveCurrentSettings(themePatch) {{
   const curSbCfg = Object.assign({{ style: 'rounded', density: 'default', show_shield: true, show_protocol: false }}, (STATE.config && STATE.config.search_bar) || {{}});
   curSbCfg.show_shield = document.getElementById('cfgSbShield') ? document.getElementById('cfgSbShield').checked : true;
   curSbCfg.show_protocol = document.getElementById('cfgSbProtocol') ? document.getElementById('cfgSbProtocol').checked : false;
-  const curTbCfg = Object.assign({{ style: 'pill', density: 'comfortable', pinned_columns: 0, close_on_hover: true, show_audio_badge: true }}, (STATE.config && STATE.config.tabs_ui) || {{}});
-  curTbCfg.close_on_hover = document.getElementById('cfgTabsCloseHover') ? document.getElementById('cfgTabsCloseHover').checked : true;
+  const curTbCfg = Object.assign({{ style: 'pill', density: 'comfortable', pinned_columns: 0, close_on_hover: false, show_audio_badge: true }}, (STATE.config && STATE.config.tabs_ui) || {{}});
+  curTbCfg.close_on_hover = false;
   curTbCfg.show_audio_badge = document.getElementById('cfgTabsAudio') ? document.getElementById('cfgTabsAudio').checked : true;
   const patch = {{
     search_engine: document.getElementById('cfgSearch').value,
@@ -6216,7 +6208,7 @@ function renderSegPills(containerId, items, activeId, onPick) {{
 
 [
   'cfgRestore', 'cfgRestoreOnCrash', 'cfgAutoOpenPinned', 'cfgLazyRestore', 'cfgBfcache', 'cfgHoverPreconnect',
-  'cfgSbShield', 'cfgSbProtocol', 'cfgTabsCloseHover', 'cfgTabsAudio',
+  'cfgSbShield', 'cfgSbProtocol', 'cfgTabsAudio',
   'cfgWidth', 'cfgHeight', 'cfgCompactMode',
   'cfgShellBgImageUrl', 'cfgShellBgDim',
   'cfgHomeClock', 'cfgHomeClock24', 'cfgHomeDate', 'cfgHomeGreeting',

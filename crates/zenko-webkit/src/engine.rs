@@ -9728,21 +9728,13 @@ impl EngineState {
         if !self.gui {
             return;
         }
-        let mut counts: Vec<(String, usize)> = Vec::new();
-        for ws in &self.workspaces.workspaces {
-            let c = self
-                .tabs
-                .iter()
-                .filter(|t| t.workspace_id == ws.id)
-                .count();
-            counts.push((ws.id.clone(), c));
-        }
         sync_sidebar_workspaces(
             &self.api,
             &self.chrome,
             &self.workspaces.workspaces,
             &self.workspaces.active_workspace_id,
-            &counts,
+            &self.theme,
+            &self.icon_pack,
             SidebarWorkspaceCallbacks {
                 on_select: on_sidebar_ws_select,
                 on_action: on_sidebar_ws_action,

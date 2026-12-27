@@ -14,7 +14,7 @@ use crate::ffi::{
     GTK_RESPONSE_CANCEL, GTK_STYLE_PROVIDER_PRIORITY_USER, GdkEventButton, GdkEventCrossing,
     GtkTreeIter, PANGO_ELLIPSIZE_END, WebKitApi,
 };
-use crate::icons::{ChromeIcon, render_gtk_icon_svg};
+use crate::icons::{ChromeIcon, render_gtk_icon_svg, workspace_chrome_icon};
 use libc::{c_int, c_void};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -749,8 +749,8 @@ pub fn apply_chrome_icons(
             api,
             handles.sidebar_pin_btn,
             match sidebar_pinned {
-                true => "Unpin Left Sidebar — enable hover left-edge auto-hide (Ctrl+B)",
-                false => "Pin Left Sidebar open (Ctrl+B)",
+                true => "Unpin Sidebar",
+                false => "Pin Sidebar",
             },
         );
     }
@@ -1487,10 +1487,8 @@ pub fn build_zenko_gtk_css_full(
     };
     let tab_idle_bg_resolved = tab_idle_bg.replace("@surface_tok", &surface);
     let tab_idle_border_resolved = tab_idle_border.replace("@border_tok", &border);
-    let tab_close_rest_opacity = match tb_clean.close_on_hover {
-        true => "0",
-        false => "0.78",
-    };
+    let _ = tb_clean.close_on_hover;
+    let tab_close_rest_opacity = "0.85";
 
     let drag_h = ZBROWSER_TOP_DRAG_STRIP_PX;
     let vp_r = ZBROWSER_VIEWPORT_CORNER_RADIUS_PX;
@@ -1629,16 +1627,14 @@ box#zenko-workspaces-bar {{
 box#zenko-workspaces-bar button#zenko-ws-pill,
 box#zenko-workspaces-bar button#zenko-ws-pill-active,
 box#zenko-workspaces-bar button#zenko-ws-add-btn {{
-    min-height: 24px;
-    min-width: 24px;
-    padding: 1px 7px;
+    min-height: 28px;
+    min-width: 28px;
+    padding: 3px 6px;
     margin: 0;
-    border-radius: 999px;
+    border-radius: 9px;
     background-image: none;
     box-shadow: none;
     text-shadow: none;
-    font-size: 11px;
-    font-weight: 500;
     transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }}
 box#zenko-workspaces-bar button#zenko-ws-pill,
@@ -3790,11 +3786,10 @@ pub fn update_header_title(api: &WebKitApi, handles: &ChromeHandles, title: &str
         unsafe { set_txt(handles.title_label, c.as_ptr()) };
     }
     if !handles.topbar_page_btn.is_null() {
-        let tip = match url.trim() {
-            "" | "about:blank" | "about:home" | ZBROWSER_START_PAGE_URI => {
-                "Open sidebar address bar (Ctrl+L)".to_string()
-            }
-            other => format!("{other}\nClick or press Ctrl+L to search / navigate"),
+        let clean_title = make_clean_tab_title(title, url);
+        let tip = match clean_title.trim().is_empty() {
+            true => ZBROWSER_APP_NAME.to_string(),
+            false => clean_title,
         };
         set_tooltip(api, handles.topbar_page_btn, &tip);
     }
@@ -3827,8 +3822,8 @@ pub fn update_reload_button_loading(
     let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
     let accent = sanitize_css_color(&theme.accent, "#ea5829");
     let (icon, color, fallback, tip) = match is_loading {
-        true => (ChromeIcon::WinClose, accent.as_str(), "×", "Stop loading (Esc)"),
-        false => (ChromeIcon::Reload, muted.as_str(), "↻", "Reload (Ctrl+R)"),
+        true => (ChromeIcon::WinClose, accent.as_str(), "×", "Stop"),
+        false => (ChromeIcon::Reload, muted.as_str(), "↻", "Reload"),
     };
     for btn in [handles.reload_btn, handles.top_reload_btn] {
         if !btn.is_null() {
@@ -4954,14 +4949,14 @@ pub fn sync_sidebar_tabs(
                 let b_c = WebKitApi::cstring(&badge_txt);
                 let blbl = (api.gtk_label_new)(b_c.as_ptr());
                 set_widget_name(api, blbl, "zenko-tab-badge");
-                set_tooltip(api, blbl, &format!("Container: {}", c_preset.label));
+                set_tooltip(api, blbl, c_preset.label);
                 box_pack_start(row, blbl, 0, 0, 0);
             }
 
             let raw_display = make_clean_tab_title(&tab.title, &tab.url);
             let display = match tab.is_sleeping {
                 true => format!("☾ {raw_display}"),
-                false => raw_display,
+                false => raw_display.clone(),
             };
             let empty_c = WebKitApi::cstring("");
             let sel_btn = btn_new(empty_c.as_ptr());
@@ -5002,11 +4997,7 @@ pub fn sync_sidebar_tabs(
             }
             (api.gtk_container_add)(sel_btn, inner);
 
-            let tip = match tab.url.trim().is_empty() {
-                true => format!("{display}\nRight-click for tab actions"),
-                false => format!("{display}\n{}\nRight-click for tab actions", tab.url.trim()),
-            };
-            set_tooltip(api, sel_btn, &tip);
+            set_tooltip(api, sel_btn, &raw_display);
 
             let sel_ctx = Box::new(SidebarValueCtx {
                 value: tab.id.clone(),
@@ -5054,8 +5045,8 @@ pub fn sync_sidebar_tabs(
                     api,
                     abtn,
                     match tab.is_muted {
-                        true => "Unmute tab audio (Ctrl+M)",
-                        false => "Mute tab audio (Ctrl+M)",
+                        true => "Unmute",
+                        false => "Mute",
                     },
                 );
                 let actx = Box::new(SidebarValueCtx {
@@ -5090,7 +5081,7 @@ pub fn sync_sidebar_tabs(
                 "⋯",
                 None,
             );
-            set_tooltip(api, more_btn, "Tab menu — Pin, Bookmark, Glance, Workspace");
+            set_tooltip(api, more_btn, "Tab menu");
             let more_ctx = Box::new(TabContextMenuCtx {
                 api: *api,
                 tab_id: tab.id.clone(),
@@ -5117,7 +5108,7 @@ pub fn sync_sidebar_tabs(
             let close_btn = btn_new(close_c.as_ptr());
             set_widget_name(api, close_btn, "zenko-sidebar-tab-close");
             set_button_svg_icon(api, close_btn, icon_pack_id, ChromeIcon::WinClose, &muted, &bg, 11, "×", None);
-            set_tooltip(api, close_btn, "Close tab (Ctrl+W)");
+            set_tooltip(api, close_btn, "Close tab");
             let close_ctx = Box::new(SidebarValueCtx {
                 value: tab.id.clone(),
                 callback: callbacks.on_close_tab,
@@ -5152,7 +5143,7 @@ pub fn sync_sidebar_tabs(
                 let raw_display = make_clean_tab_title(&tab.title, &tab.url);
                 let display = match tab.is_sleeping {
                     true => format!("☾ {raw_display}"),
-                    false => raw_display,
+                    false => raw_display.clone(),
                 };
                 let empty_c = WebKitApi::cstring("");
                 let sel_btn = btn_new(empty_c.as_ptr());
@@ -5194,14 +5185,7 @@ pub fn sync_sidebar_tabs(
                     }
                 }
                 (api.gtk_container_add)(sel_btn, inner);
-                set_tooltip(
-                    api,
-                    sel_btn,
-                    match tab.url.trim().is_empty() {
-                        true => &display,
-                        false => tab.url.trim(),
-                    },
-                );
+                set_tooltip(api, sel_btn, &raw_display);
 
                 let sel_ctx = Box::new(SidebarValueCtx {
                     value: tab.id.clone(),
@@ -5253,7 +5237,7 @@ pub fn sync_sidebar_tabs(
                     "×",
                     None,
                 );
-                set_tooltip(api, close_btn, "Close tab (Ctrl+W)");
+                set_tooltip(api, close_btn, "Close tab");
                 let close_ctx = Box::new(SidebarValueCtx {
                     value: tab.id.clone(),
                     callback: callbacks.on_close_tab,
@@ -5287,11 +5271,10 @@ pub fn update_shield_badge(
     let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
     let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
     let accent = sanitize_css_color(&theme.accent, "#ea5829");
-    let tip = match (shield_active, site_host.is_empty()) {
-        (true, false) => format!("Zenko Shield active on {site_host} ({blocked_count} blocked) — click for controls"),
-        (false, false) => format!("Zenko Shield paused on {site_host} — click to resume"),
-        (true, true) => format!("Zenko Shield active ({blocked_count} blocked)"),
-        (false, true) => "Zenko Shield paused — click to enable".to_string(),
+    let _ = (blocked_count, site_host);
+    let tip = match shield_active {
+        true => "Zenko Shield",
+        false => "Zenko Shield (Paused)",
     };
     for btn in [handles.shield_btn, handles.top_shield_btn] {
         if btn.is_null() {
@@ -5760,13 +5743,14 @@ extern "C" fn on_simple_context_menu_press(
     1
 }
 
-/// Renders Zen-style Workspace switcher pills above the Search Bar (`Personal`, `Work`, `Dev`, ... + `+`).
+/// Renders Zen-style icon-only Workspace switcher pills above the Search Bar (title-only tooltips).
 pub fn sync_sidebar_workspaces(
     api: &WebKitApi,
     handles: &ChromeHandles,
     workspaces: &[BrowserWorkspace],
     active_workspace_id: &str,
-    tab_counts: &[(String, usize)],
+    theme: &BrowserThemeColors,
+    icon_pack_id: &str,
     callbacks: SidebarWorkspaceCallbacks,
 ) {
     if handles.sidebar_ws_bar.is_null() {
@@ -5780,17 +5764,15 @@ pub fn sync_sidebar_workspaces(
     clear_container_children(api, handles.sidebar_ws_bar);
     let sig_clicked = WebKitApi::cstring("clicked");
     let sig_btn_press = WebKitApi::cstring("button-press-event");
+    let bg = sanitize_css_color(&theme.bg, "#0a0a0b");
+    let muted = sanitize_css_color(&theme.muted, "#a1a1aa");
+    let accent = sanitize_css_color(&theme.accent, "#ea5829");
+    let empty_c = WebKitApi::cstring("");
 
     unsafe {
-        for ws in workspaces {
+        for (idx, ws) in workspaces.iter().enumerate() {
             let is_active = ws.id == active_workspace_id;
-            let count = tab_counts
-                .iter()
-                .find(|(id, _)| id == &ws.id)
-                .map(|(_, c)| *c)
-                .unwrap_or(0);
-            let lbl_c = WebKitApi::cstring(&ws.name);
-            let btn = btn_new(lbl_c.as_ptr());
+            let btn = btn_new(empty_c.as_ptr());
             set_widget_name(
                 api,
                 btn,
@@ -5799,22 +5781,22 @@ pub fn sync_sidebar_workspaces(
                     false => "zenko-ws-pill",
                 },
             );
-            if let Some(get_child) = api.gtk_bin_get_child {
-                let lbl = get_child(btn);
-                if !lbl.is_null()
-                    && let Some(ell) = api.gtk_label_set_ellipsize
-                {
-                    ell(lbl, PANGO_ELLIPSIZE_END);
-                }
-            }
-            set_tooltip(
+            let icon = workspace_chrome_icon(&ws.id, &ws.name, &ws.default_container, idx);
+            set_button_svg_icon(
                 api,
                 btn,
-                &format!(
-                    "{} Workspace ({count} tabs)\nRight-click to rename or delete",
-                    ws.name
-                ),
+                icon_pack_id,
+                icon,
+                match is_active {
+                    true => &accent,
+                    false => &muted,
+                },
+                &bg,
+                15,
+                "",
+                None,
             );
+            set_tooltip(api, btn, ws.name.trim());
             let sel_ctx = Box::new(SidebarValueCtx {
                 value: ws.id.clone(),
                 callback: callbacks.on_select,
@@ -5847,9 +5829,19 @@ pub fn sync_sidebar_workspaces(
             box_pack_start(handles.sidebar_ws_bar, btn, 1, 1, 0);
         }
 
-        let add_c = WebKitApi::cstring("+");
-        let add_btn = btn_new(add_c.as_ptr());
+        let add_btn = btn_new(empty_c.as_ptr());
         set_widget_name(api, add_btn, "zenko-ws-add-btn");
+        set_button_svg_icon(
+            api,
+            add_btn,
+            icon_pack_id,
+            ChromeIcon::Plus,
+            &muted,
+            &bg,
+            13,
+            "+",
+            None,
+        );
         set_tooltip(api, add_btn, "New Workspace");
         let add_ctx = Box::new(HoverCallbackCtx {
             callback: callbacks.on_add_clicked,
@@ -5982,11 +5974,7 @@ pub fn sync_sidebar_essentials(
                     }
                 }
                 let clean_t = make_clean_tab_title(&item.title, &item.url);
-                set_tooltip(
-                    api,
-                    btn,
-                    &format!("{clean_t}\n{}\nRight-click for pinned site actions", item.url),
-                );
+                set_tooltip(api, btn, &clean_t);
                 let act_ctx = Box::new(SidebarValueCtx {
                     value: item.url.clone(),
                     callback: callbacks.on_activate,
@@ -6188,16 +6176,7 @@ fn append_sidebar_bm_row(
         }
         (api.gtk_container_add)(open_btn, inner);
 
-        let mut tip = match bm.title.trim().is_empty() {
-            true => bm.url.clone(),
-            false => format!("{}\n{}", bm.title.trim(), bm.url),
-        };
-        if !bm.health_detail.trim().is_empty() {
-            tip.push_str(&format!("\nStatus: {}", bm.health_detail.trim()));
-        }
-        if bm.visit_count > 0 {
-            tip.push_str(&format!("\nVisits: {}", bm.visit_count));
-        }
+        let tip = make_clean_tab_title(&bm.title, &bm.url);
         set_tooltip(api, open_btn, &tip);
         let open_ctx = Box::new(SidebarValueCtx {
             value: bm.url.clone(),
@@ -6238,8 +6217,8 @@ fn append_sidebar_bm_row(
             api,
             pin_btn,
             match bm.pinned {
-                true => "Unpin favorite",
-                false => "Pin to top favorites",
+                true => "Unpin",
+                false => "Pin",
             },
         );
         let pin_ctx = Box::new(SidebarValueCtx {
@@ -6297,11 +6276,7 @@ fn append_sidebar_bm_row(
                 "⇄",
                 None,
             );
-            let cur_cat = match bm.folder.trim() {
-                "" => "Other Bookmarks",
-                other => other,
-            };
-            set_tooltip(api, move_btn, &format!("Move to next folder (current: {cur_cat})"));
+            set_tooltip(api, move_btn, "Move folder");
             let move_ctx = Box::new(SidebarValueCtx {
                 value: bm.id.clone(),
                 callback: callbacks.on_cycle_category,
@@ -7032,14 +7007,8 @@ extern "C" fn on_takeover_toggled(button: *mut c_void, user_data: *mut c_void) {
         .map(|f| unsafe { f(button) != 0 })
         .unwrap_or(false);
     let (tip_txt, status_tip) = match active {
-        true => (
-            "Resume Agent — Return control to Zenko",
-            "Human Control Active",
-        ),
-        false => (
-            "Take Over — Pause agent for human control",
-            "Zenko Active",
-        ),
+        true => ("Resume Agent", "Human Control Active"),
+        false => ("Take Over", "Zenko Active"),
     };
     set_tooltip(&ctx.api, button, tip_txt);
     if !ctx.status_label.is_null() {
@@ -7332,7 +7301,7 @@ pub fn attach_minimal_chrome(
         let max_c = WebKitApi::cstring("□");
         let max_btn = btn_new(max_c.as_ptr());
         set_widget_name(api, max_btn, "zenko-win-max");
-        set_tooltip(api, max_btn, "Maximize / Restore");
+        set_tooltip(api, max_btn, "Maximize");
         let max_ctx = Box::new(WindowActionCtx { api: *api, window });
         (api.g_signal_connect_data)(
             max_btn,
@@ -7346,7 +7315,7 @@ pub fn attach_minimal_chrome(
         let close_c = WebKitApi::cstring("×");
         let close_btn = btn_new(close_c.as_ptr());
         set_widget_name(api, close_btn, "zenko-win-close");
-        set_tooltip(api, close_btn, "Close Zenko Browser");
+        set_tooltip(api, close_btn, "Close");
         let close_ctx = Box::new(WindowActionCtx { api: *api, window });
         (api.g_signal_connect_data)(
             close_btn,
@@ -7387,9 +7356,9 @@ pub fn attach_minimal_chrome(
         let mut sidebar_find_btn = ptr::null_mut();
         let mut reload_btn = ptr::null_mut();
         let top_action_specs: [(&str, &'static str, &str); 3] = [
-            ("⌂", "home", "Start Page (zenko://home)"),
-            ("⌘", "palette_open", "Command Palette & Tab Switcher (Ctrl+K)"),
-            ("↻", "reload", "Reload (Ctrl+R)"),
+            ("⌂", "home", "Start Page"),
+            ("⌘", "palette_open", "Command Palette"),
+            ("↻", "reload", "Reload"),
         ];
         for (glyph, act, tip) in top_action_specs {
             let lbl = WebKitApi::cstring(glyph);
@@ -7513,7 +7482,7 @@ pub fn attach_minimal_chrome(
         let sh_lbl = WebKitApi::cstring("◈");
         let shield_btn = btn_new(sh_lbl.as_ptr());
         set_widget_name(api, shield_btn, "zenko-shield-btn");
-        set_tooltip(api, shield_btn, "Zenko Shield — Site ad/tracker controls (Ctrl+Shift+E)");
+        set_tooltip(api, shield_btn, "Zenko Shield");
         let sh_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "shield_popover",
@@ -7533,7 +7502,7 @@ pub fn attach_minimal_chrome(
         if let Some(entry_new) = api.gtk_entry_new {
             let entry = entry_new();
             set_widget_name(api, entry, "zenko-url-bar");
-            set_tooltip(api, entry, "Search, URL, or !bang (!yt, !gh, !w, !rs) — Ctrl+L");
+            set_tooltip(api, entry, "Search or URL");
             if let Some(set_ph) = api.gtk_entry_set_placeholder_text {
                 let ph = WebKitApi::cstring("Search or URL — Ctrl+L");
                 set_ph(entry, ph.as_ptr());
@@ -7602,11 +7571,7 @@ pub fn attach_minimal_chrome(
         let ss_lbl = WebKitApi::cstring("⚙");
         let site_settings_btn = btn_new(ss_lbl.as_ptr());
         set_widget_name(api, site_settings_btn, "zenko-site-settings");
-        set_tooltip(
-            api,
-            site_settings_btn,
-            "Site Settings & Permissions (Camera, Mic, Location, Notifications, Bookmark, Pin, Zoom)",
-        );
+        set_tooltip(api, site_settings_btn, "Site Settings");
         let ss_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "site_settings_popover",
@@ -7630,10 +7595,10 @@ pub fn attach_minimal_chrome(
         let mut sidebar_bm_action_btn = ptr::null_mut();
         let mut forward_btn = ptr::null_mut();
         for (glyph, act, tip) in [
-            ("‹", "back", "Back (Alt+Left)"),
-            ("+", "new_tab", "New Tab (Ctrl+T)"),
-            ("★", "toggle_bookmarks_panel", "Bookmarks Sidebar (Ctrl+Shift+O)"),
-            ("›", "forward", "Forward (Alt+Right)"),
+            ("‹", "back", "Back"),
+            ("+", "new_tab", "New Tab"),
+            ("★", "toggle_bookmarks_panel", "Bookmarks"),
+            ("›", "forward", "Forward"),
         ] {
             let l = WebKitApi::cstring(glyph);
             let b = btn_new(l.as_ptr());
@@ -7935,7 +7900,7 @@ pub fn attach_minimal_chrome(
         let zm_lbl = WebKitApi::cstring("100%");
         let zoom_pill_btn = btn_new(zm_lbl.as_ptr());
         set_widget_name(api, zoom_pill_btn, "zenko-zoom-pill");
-        set_tooltip(api, zoom_pill_btn, "Per-site zoom level — click to reset to 100% (Ctrl+0)");
+        set_tooltip(api, zoom_pill_btn, "Reset Zoom");
         let zm_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "zoom_reset",
@@ -7960,7 +7925,7 @@ pub fn attach_minimal_chrome(
         let download_pill = btn_new(dl_c.as_ptr());
         set_widget_name(api, download_pill, "zenko-download-pill");
         style_left_ellipsized_button(api, download_pill);
-        set_tooltip(api, download_pill, "Active download in hub:artifacts/downloads (click to dismiss)");
+        set_tooltip(api, download_pill, "Downloads");
         let dl_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "download_dismiss",
@@ -8000,7 +7965,7 @@ pub fn attach_minimal_chrome(
         let rd_lbl = WebKitApi::cstring("▤");
         let reader_btn = btn_new(rd_lbl.as_ptr());
         set_widget_name(api, reader_btn, "zenko-sidebar-util-btn");
-        set_tooltip(api, reader_btn, "Toggle Native Reader Mode (F9)");
+        set_tooltip(api, reader_btn, "Reader Mode");
         let rd_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "reader_toggle",
@@ -8017,11 +7982,7 @@ pub fn attach_minimal_chrome(
         let sc_lbl = WebKitApi::cstring("◎");
         let screenshot_btn = btn_new(sc_lbl.as_ptr());
         set_widget_name(api, screenshot_btn, "zenko-sidebar-util-btn");
-        set_tooltip(
-            api,
-            screenshot_btn,
-            "Screenshot Menu — Visible Page or Full Page Auto-Scroll (Ctrl+Shift+S / Ctrl+Shift+A)",
-        );
+        set_tooltip(api, screenshot_btn, "Screenshot");
         let sc_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "screenshot_menu",
@@ -8038,7 +7999,7 @@ pub fn attach_minimal_chrome(
         let hist_lbl = WebKitApi::cstring("✦");
         let sidebar_history_btn = btn_new(hist_lbl.as_ptr());
         set_widget_name(api, sidebar_history_btn, "zenko-sidebar-util-btn");
-        set_tooltip(api, sidebar_history_btn, "History Graph (Ctrl+H)");
+        set_tooltip(api, sidebar_history_btn, "History Graph");
         let hist_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "open_history",
@@ -8055,7 +8016,7 @@ pub fn attach_minimal_chrome(
         let take_c = WebKitApi::cstring("⏸");
         let takeover_btn = toggle_new(take_c.as_ptr());
         set_widget_name(api, takeover_btn, "zenko-takeover");
-        set_tooltip(api, takeover_btn, "Take Over — Pause agent for human control");
+        set_tooltip(api, takeover_btn, "Take Over");
         let tctx = Box::new(TakeoverCtx {
             api: *api,
             status_label: ptr::null_mut(),
@@ -8074,7 +8035,7 @@ pub fn attach_minimal_chrome(
         let pin_c = WebKitApi::cstring("◧");
         let sidebar_pin_btn = btn_new(pin_c.as_ptr());
         set_widget_name(api, sidebar_pin_btn, "zenko-sidebar-action");
-        set_tooltip(api, sidebar_pin_btn, "Pin Left Sidebar open (Ctrl+B)");
+        set_tooltip(api, sidebar_pin_btn, "Pin Sidebar");
         let pin_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "toggle_sidebar_pin",
@@ -8091,7 +8052,7 @@ pub fn attach_minimal_chrome(
         let set_lbl = WebKitApi::cstring("⚙");
         let settings_btn = btn_new(set_lbl.as_ptr());
         set_widget_name(api, settings_btn, "zenko-sidebar-settings");
-        set_tooltip(api, settings_btn, "Browser Settings (Ctrl+,)");
+        set_tooltip(api, settings_btn, "Settings");
         let set_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "open_settings",
@@ -8867,7 +8828,7 @@ pub fn attach_minimal_chrome(
         let top_new_c = WebKitApi::cstring("+");
         let top_new_tab_btn = btn_new(top_new_c.as_ptr());
         set_widget_name(api, top_new_tab_btn, "zenko-topbar-btn");
-        set_tooltip(api, top_new_tab_btn, "New Tab (Ctrl+T)");
+        set_tooltip(api, top_new_tab_btn, "New Tab");
         let tnt_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "new_tab",
@@ -8922,7 +8883,7 @@ pub fn attach_minimal_chrome(
         let tmax_c = WebKitApi::cstring("□");
         let top_win_max_btn = btn_new(tmax_c.as_ptr());
         set_widget_name(api, top_win_max_btn, "zenko-win-max");
-        set_tooltip(api, top_win_max_btn, "Maximize / Restore");
+        set_tooltip(api, top_win_max_btn, "Maximize");
         let tmax_ctx = Box::new(WindowActionCtx { api: *api, window });
         (api.g_signal_connect_data)(
             top_win_max_btn,
@@ -8935,7 +8896,7 @@ pub fn attach_minimal_chrome(
         let tcls_c = WebKitApi::cstring("×");
         let top_win_close_btn = btn_new(tcls_c.as_ptr());
         set_widget_name(api, top_win_close_btn, "zenko-win-close");
-        set_tooltip(api, top_win_close_btn, "Close Zenko Browser");
+        set_tooltip(api, top_win_close_btn, "Close");
         let tcls_ctx = Box::new(WindowActionCtx { api: *api, window });
         (api.g_signal_connect_data)(
             top_win_close_btn,
@@ -8995,7 +8956,7 @@ pub fn attach_minimal_chrome(
         let tsh_c = WebKitApi::cstring("◈");
         let top_shield_btn = btn_new(tsh_c.as_ptr());
         set_widget_name(api, top_shield_btn, "zenko-shield-btn");
-        set_tooltip(api, top_shield_btn, "Zenko Shield — Site ad/tracker controls (Ctrl+Shift+E)");
+        set_tooltip(api, top_shield_btn, "Zenko Shield");
         let tsh_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "shield_popover",
@@ -9014,7 +8975,7 @@ pub fn attach_minimal_chrome(
         if let Some(entry_new) = api.gtk_entry_new {
             let entry = entry_new();
             set_widget_name(api, entry, "zenko-top-url-bar");
-            set_tooltip(api, entry, "Search, URL, or !bang (!yt, !gh, !w, !rs) — Ctrl+L");
+            set_tooltip(api, entry, "Search or URL");
             if let Some(set_ph) = api.gtk_entry_set_placeholder_text {
                 let ph = WebKitApi::cstring("Search or enter address — Ctrl+L");
                 set_ph(entry, ph.as_ptr());
@@ -9068,7 +9029,7 @@ pub fn attach_minimal_chrome(
         let tss_c = WebKitApi::cstring("⚙");
         let top_site_settings_btn = btn_new(tss_c.as_ptr());
         set_widget_name(api, top_site_settings_btn, "zenko-site-settings");
-        set_tooltip(api, top_site_settings_btn, "Site Settings & Permissions");
+        set_tooltip(api, top_site_settings_btn, "Site Settings");
         let tss_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "site_settings_popover",
@@ -9126,7 +9087,7 @@ pub fn attach_minimal_chrome(
         let ttake_c = WebKitApi::cstring("⏸");
         let top_takeover_btn = toggle_new(ttake_c.as_ptr());
         set_widget_name(api, top_takeover_btn, "zenko-takeover");
-        set_tooltip(api, top_takeover_btn, "Take Over — Pause agent for human control");
+        set_tooltip(api, top_takeover_btn, "Take Over");
         let ttctx = Box::new(TakeoverCtx {
             api: *api,
             status_label: ptr::null_mut(),
@@ -9146,7 +9107,7 @@ pub fn attach_minimal_chrome(
         let tset_c = WebKitApi::cstring("⚙");
         let tset_btn = btn_new(tset_c.as_ptr());
         set_widget_name(api, tset_btn, "zenko-topbar-btn");
-        set_tooltip(api, tset_btn, "Browser Settings (Ctrl+,)");
+        set_tooltip(api, tset_btn, "Settings");
         let tset_ctx = Box::new(NavActionCtx {
             on_action: on_nav_action,
             action: "open_settings",

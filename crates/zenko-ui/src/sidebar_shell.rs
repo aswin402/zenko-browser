@@ -56,43 +56,55 @@ pub fn render_sidebar_shell_html(
         render_web_icon_svg(icon_pack_id, icon, &format!("zi-svg zi-{}", icon.key()))
     };
 
-    let icons_json = safe_json_for_script(&json!({
-        "win_min": ico(ChromeIcon::WinMin),
-        "win_max": ico(ChromeIcon::WinMax),
-        "win_close": ico(ChromeIcon::WinClose),
-        "home": ico(ChromeIcon::Home),
-        "command": ico(ChromeIcon::Command),
-        "reload": ico(ChromeIcon::Reload),
-        "shield": ico(ChromeIcon::Shield),
-        "sliders": ico(ChromeIcon::Sliders),
-        "star": ico(ChromeIcon::Bookmark),
-        "star_filled": ico(ChromeIcon::BookmarkFilled),
-        "back": ico(ChromeIcon::Back),
-        "plus": ico(ChromeIcon::Plus),
-        "bookmarks": ico(ChromeIcon::Bookmarks),
-        "forward": ico(ChromeIcon::Forward),
-        "reader": ico(ChromeIcon::Reader),
-        "camera": ico(ChromeIcon::Camera),
-        "history": ico(ChromeIcon::History),
-        "more": ico(ChromeIcon::MoreHorizontal),
-        "takeover": ico(ChromeIcon::Pause),
-        "takeover_play": ico(ChromeIcon::Play),
-        "pin": ico(ChromeIcon::Pin),
-        "settings": ico(ChromeIcon::Settings),
-        "globe": ico(ChromeIcon::Globe),
-        "folder": ico(ChromeIcon::Folder),
-        "folder_open": ico(ChromeIcon::FolderOpen),
-        "folder_plus": ico(ChromeIcon::FolderPlus),
-        "bm_plus": ico(ChromeIcon::BookmarkPlus),
-        "chevron_down": ico(ChromeIcon::ChevronDown),
-        "chevron_right": ico(ChromeIcon::ChevronRight),
-        "edit": ico(ChromeIcon::Edit),
-        "move_folder": ico(ChromeIcon::MoveFolder),
-        "close_sm": ico(ChromeIcon::WinClose),
-        "plus_sm": ico(ChromeIcon::Plus),
-        "volume": ico(ChromeIcon::Volume),
-        "volume_mute": ico(ChromeIcon::VolumeMute),
-    }));
+    const SIDEBAR_ICON_ENTRIES: &[(&str, ChromeIcon)] = &[
+        ("win_min", ChromeIcon::WinMin),
+        ("win_max", ChromeIcon::WinMax),
+        ("win_close", ChromeIcon::WinClose),
+        ("home", ChromeIcon::Home),
+        ("command", ChromeIcon::Command),
+        ("reload", ChromeIcon::Reload),
+        ("shield", ChromeIcon::Shield),
+        ("sliders", ChromeIcon::Sliders),
+        ("star", ChromeIcon::Bookmark),
+        ("star_filled", ChromeIcon::BookmarkFilled),
+        ("back", ChromeIcon::Back),
+        ("plus", ChromeIcon::Plus),
+        ("bookmarks", ChromeIcon::Bookmarks),
+        ("forward", ChromeIcon::Forward),
+        ("reader", ChromeIcon::Reader),
+        ("camera", ChromeIcon::Camera),
+        ("history", ChromeIcon::History),
+        ("more", ChromeIcon::MoreHorizontal),
+        ("takeover", ChromeIcon::Pause),
+        ("takeover_play", ChromeIcon::Play),
+        ("pin", ChromeIcon::Pin),
+        ("settings", ChromeIcon::Settings),
+        ("globe", ChromeIcon::Globe),
+        ("folder", ChromeIcon::Folder),
+        ("folder_open", ChromeIcon::FolderOpen),
+        ("folder_plus", ChromeIcon::FolderPlus),
+        ("bm_plus", ChromeIcon::BookmarkPlus),
+        ("chevron_down", ChromeIcon::ChevronDown),
+        ("chevron_right", ChromeIcon::ChevronRight),
+        ("edit", ChromeIcon::Edit),
+        ("move_folder", ChromeIcon::MoveFolder),
+        ("close_sm", ChromeIcon::WinClose),
+        ("plus_sm", ChromeIcon::Plus),
+        ("volume", ChromeIcon::Volume),
+        ("volume_mute", ChromeIcon::VolumeMute),
+        ("ws_user", ChromeIcon::User),
+        ("ws_briefcase", ChromeIcon::Briefcase),
+        ("ws_terminal", ChromeIcon::Terminal),
+        ("ws_compass", ChromeIcon::Compass),
+        ("ws_layers", ChromeIcon::Layers),
+        ("ws_appearance", ChromeIcon::Appearance),
+        ("ws_engine", ChromeIcon::Engine),
+    ];
+    let icons_map: serde_json::Map<String, Value> = SIDEBAR_ICON_ENTRIES
+        .iter()
+        .map(|(k, icon)| ((*k).to_string(), Value::String(ico(*icon))))
+        .collect();
+    let icons_json = safe_json_for_script(&Value::Object(icons_map));
     let state_json = safe_json_for_script(initial_state);
     let shell_grads_json = safe_json_for_script(&json!(ZBROWSER_SHELL_BG_GRADIENTS));
 
@@ -377,6 +389,7 @@ body[data-shell-bg="custom"] .tab-row.active {{
   flex-shrink: 0;
   transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }}
+.tab-row .row-mini.del {{ opacity: 0.85; }}
 .tab-row:hover .row-mini, .bm-row:hover .row-mini, .bm-folder:hover .row-mini {{ opacity: 1; }}
 .row-mini:hover {{ background: var(--bg); color: var(--text); }}
 .row-mini.del:hover {{ color: var(--accent); }}
@@ -467,32 +480,36 @@ body[data-shell-bg="custom"] .tab-row.active {{
 }}
 .ws-pill {{
   flex: 1;
-  min-width: 0;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 999px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  font: 500 11px var(--font-ui);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }}
+.ws-pill .zi-svg {{ width: 15px; height: 15px; }}
 .ws-pill:hover {{ background: var(--surface); border-color: var(--border); color: var(--text); }}
-.ws-pill.active {{ background: var(--surface); border-color: var(--accent); color: var(--text); font-weight: 600; }}
+.ws-pill.active {{ background: var(--surface); border-color: var(--accent); color: var(--accent); }}
 .ws-add {{
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
-  border-radius: 999px;
+  border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
 }}
+.ws-add .zi-svg {{ width: 13px; height: 13px; }}
 .ws-add:hover {{ background: var(--surface); border-color: var(--border); color: var(--text); }}
 .ess-grid {{
   display: grid;
@@ -633,18 +650,18 @@ body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
       <button class="icon-btn danger" id="btnCloseWin" title="Close Window"></button>
     </div>
     <div class="top-group">
-      <button class="icon-btn" id="btnHome" title="Start Page (zenko://home)"></button>
-      <button class="icon-btn" id="btnPalette" title="Command Palette (Ctrl/Cmd+K)"></button>
-      <button class="icon-btn" id="btnReload" title="Reload Page"></button>
+      <button class="icon-btn" id="btnHome" title="Start Page"></button>
+      <button class="icon-btn" id="btnPalette" title="Command Palette"></button>
+      <button class="icon-btn" id="btnReload" title="Reload"></button>
     </div>
   </div>
 
   <div class="ws-bar" id="wsBar"></div>
 
   <div class="url-pill">
-    <button class="url-side shield" id="btnShield" title="Zenko Privacy Shield"></button>
+    <button class="url-side shield" id="btnShield" title="Zenko Shield"></button>
     <input id="urlInput" type="text" autocomplete="off" spellcheck="false" placeholder="Search or URL — Ctrl+L" aria-label="Address bar" />
-    <button class="url-side star" id="btnSiteSettings" title="Site Settings & Permissions"></button>
+    <button class="url-side star" id="btnSiteSettings" title="Site Settings"></button>
   </div>
 
   <div class="quick-row">
@@ -694,12 +711,12 @@ body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
   <div class="status-pills hidden" id="statusPills"></div>
 
   <div class="util-row">
-    <button class="quick-btn" id="btnReader" title="Reader Mode (F9)"></button>
-    <button class="quick-btn" id="btnShot" title="Capture Screenshot"></button>
-    <button class="quick-btn" id="btnHistory" title="History Graph (Ctrl+H)"></button>
-    <button class="quick-btn" id="btnTakeover" title="Pause / Resume AI Takeover"></button>
-    <button class="quick-btn" id="btnPin" title="Pin Left Sidebar"></button>
-    <button class="quick-btn" id="btnSettings" title="Browser Settings (Ctrl+,)"></button>
+    <button class="quick-btn" id="btnReader" title="Reader Mode"></button>
+    <button class="quick-btn" id="btnShot" title="Screenshot"></button>
+    <button class="quick-btn" id="btnHistory" title="History Graph"></button>
+    <button class="quick-btn" id="btnTakeover" title="Take Over"></button>
+    <button class="quick-btn" id="btnPin" title="Pin Sidebar"></button>
+    <button class="quick-btn" id="btnSettings" title="Settings"></button>
   </div>
 </div>
 <script>
@@ -753,9 +770,22 @@ function renderState() {{
   }}
   const wsBar = document.getElementById('wsBar');
   const wss = STATE.workspaces || [];
+  const WS_FALLBACK = [ICONS.ws_layers, ICONS.globe, ICONS.folder, ICONS.ws_compass, ICONS.ws_engine];
+  const WS_MAP = {{
+    ws_personal: ICONS.ws_user, personal: ICONS.ws_user, home: ICONS.ws_user, me: ICONS.ws_user,
+    ws_work: ICONS.ws_briefcase, work: ICONS.ws_briefcase, office: ICONS.ws_briefcase, business: ICONS.ws_briefcase,
+    ws_dev: ICONS.ws_terminal, dev: ICONS.ws_terminal, code: ICONS.ws_terminal, coding: ICONS.ws_terminal, terminal: ICONS.ws_terminal,
+    ws_research: ICONS.ws_compass, research: ICONS.ws_compass, study: ICONS.ws_compass, reading: ICONS.ws_compass,
+    banking: ICONS.shield, finance: ICONS.shield, security: ICONS.shield, private: ICONS.shield,
+    design: ICONS.ws_appearance, art: ICONS.ws_appearance, media: ICONS.ws_appearance,
+  }};
+  const wsIconSvg = (w, i) => WS_MAP[String(w.id || '').toLowerCase()]
+    || WS_MAP[String(w.name || '').toLowerCase()]
+    || WS_MAP[String(w.default_container || '').toLowerCase()]
+    || WS_FALLBACK[i % WS_FALLBACK.length];
   if (wsBar) {{
-    wsBar.innerHTML = wss.map((w) => `<button class="ws-pill${{w.id === STATE.active_workspace_id ? ' active' : ''}}" data-ws-id="${{esc(w.id)}}" title="${{esc(w.name)}}">${{esc(w.name)}}</button>`).join('') +
-      `<button class="ws-add" id="btnWsAdd" title="New Workspace">+</button>`;
+    wsBar.innerHTML = wss.map((w, i) => `<button class="ws-pill${{w.id === STATE.active_workspace_id ? ' active' : ''}}" data-ws-id="${{esc(w.id)}}" title="${{esc(w.name)}}" aria-label="${{esc(w.name)}}">${{wsIconSvg(w, i)}}</button>`).join('') +
+      `<button class="ws-add" id="btnWsAdd" title="New Workspace" aria-label="New Workspace">${{ICONS.plus_sm}}</button>`;
   }}
 
   const essGrid = document.getElementById('essGrid');
@@ -764,7 +794,11 @@ function renderState() {{
     essGrid.classList.toggle('hidden', ess.length === 0);
     const cols = STATE.pinned_columns || Math.min(4, Math.max(1, ess.length));
     essGrid.style.setProperty('--ess-cols', String(cols));
-    essGrid.innerHTML = ess.map((u) => `<button class="ess-tile${{u === STATE.active_url ? ' active' : ''}}" data-ess-url="${{esc(u)}}" title="${{esc(u)}}">${{ICONS.globe}}</button>`).join('');
+    essGrid.innerHTML = ess.map((e) => {{
+      const u = typeof e === 'string' ? e : (e.url || '');
+      const t = typeof e === 'string' ? e : (e.title || u);
+      return `<button class="ess-tile${{u === STATE.active_url ? ' active' : ''}}" data-ess-url="${{esc(u)}}" title="${{esc(t)}}">${{ICONS.globe}}</button>`;
+    }}).join('');
   }}
 
   const bmOpen = !!STATE.bookmarks_open;
@@ -786,11 +820,12 @@ function renderState() {{
           ? ICONS.home
           : ICONS.globe;
     const cls = 'tab-row' + (t.active ? ' active' : '') + (t.suspended ? ' sleeping' : '');
-    return `<div class="${{cls}}" data-tab-id="${{esc(t.id)}}" title="${{esc(t.url || t.title)}}">
+    const tabTitle = t.title || t.url || 'New Tab';
+    return `<div class="${{cls}}" data-tab-id="${{esc(t.id)}}" title="${{esc(tabTitle)}}">
       <span class="tab-ico">${{iconSvg}}</span>
-      <span class="tab-title">${{esc(t.title || t.url || 'New Tab')}}</span>
+      <span class="tab-title">${{esc(tabTitle)}}</span>
       ${{t.muted ? `<button class="row-mini" data-mute-id="${{esc(t.id)}}" title="Unmute">${{ICONS.volume_mute}}</button>` : ''}}
-      <button class="row-mini" data-more-id="${{esc(t.id)}}" title="Tab menu (Pin, Bookmark, Glance)">${{ICONS.more}}</button>
+      <button class="row-mini" data-more-id="${{esc(t.id)}}" title="Tab menu">${{ICONS.more}}</button>
       <button class="row-mini del" data-close-id="${{esc(t.id)}}" title="Close tab">${{ICONS.close_sm}}</button>
     </div>`;
   }}).join('');
@@ -931,7 +966,7 @@ function renderBmItem(bm) {{
     : bm.health_status === 'redirect'
       ? `<span class="bm-badge" title="${{esc(bm.health_detail || 'Redirected URL')}}">→</span>`
       : '';
-  return `<div class="bm-row${{sel}}${{hid}}" draggable="true" data-bm-id="${{esc(bm.id)}}" data-bm-folder="${{esc(bm.folder || '')}}" data-bm-url="${{esc(bm.url)}}" title="${{esc(bm.url)}}${{bm.health_detail ? ' — ' + esc(bm.health_detail) : ''}}">
+  return `<div class="bm-row${{sel}}${{hid}}" draggable="true" data-bm-id="${{esc(bm.id)}}" data-bm-folder="${{esc(bm.folder || '')}}" data-bm-url="${{esc(bm.url)}}" title="${{esc(bm.title || bm.url)}}">
     <span class="tab-ico">${{ICONS.globe}}</span>
     <span class="tab-title">${{esc(bm.title || bm.url)}}</span>
     ${{badge}}

@@ -187,6 +187,10 @@ pub enum ChromeIcon {
     History,
     Layers,
     ExternalLink,
+    User,
+    Briefcase,
+    Terminal,
+    Compass,
 }
 
 impl ChromeIcon {
@@ -246,6 +250,10 @@ impl ChromeIcon {
             Self::History => "history",
             Self::Layers => "layers",
             Self::ExternalLink => "external_link",
+            Self::User => "user",
+            Self::Briefcase => "briefcase",
+            Self::Terminal => "terminal",
+            Self::Compass => "compass",
         }
     }
 
@@ -350,8 +358,56 @@ fn extended_icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> Option<&'st
             false => r#"<polygon points="12 3 21 8 12 13 3 8 12 3"/><path d="M3 12.5l9 5 9-5M3 17l9 5 9-5"/>"#,
         },
         ChromeIcon::ExternalLink => r#"<path d="M14 4h6v6"/><path d="M20 4l-9.5 9.5"/><path d="M18 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4.5"/>"#,
+        ChromeIcon::User => match duotone {
+            true => r#"<circle cx="12" cy="8" r="3.8" fill="currentColor" fill-opacity="0.22"/><path d="M5 20a7 7 0 0 1 14 0"/>"#,
+            false => r#"<circle cx="12" cy="8" r="3.8"/><path d="M5 20a7 7 0 0 1 14 0"/>"#,
+        },
+        ChromeIcon::Briefcase => match duotone {
+            true => r#"<rect x="3" y="7.5" width="18" height="12.5" rx="2.5" fill="currentColor" fill-opacity="0.2"/><path d="M8.5 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5v2"/><path d="M3 13h18"/>"#,
+            false => r#"<rect x="3" y="7.5" width="18" height="12.5" rx="2.5"/><path d="M8.5 7.5V5.5a1.5 1.5 0 0 1 1.5-1.5h4a1.5 1.5 0 0 1 1.5 1.5v2"/><path d="M3 13h18"/>"#,
+        },
+        ChromeIcon::Terminal => match duotone {
+            true => r#"<rect x="3" y="4.5" width="18" height="15" rx="2.5" fill="currentColor" fill-opacity="0.18"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 14.5h4"/>"#,
+            false => r#"<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 14.5h4"/>"#,
+        },
+        ChromeIcon::Compass => match duotone {
+            true => r#"<circle cx="12" cy="12" r="8.5" fill="currentColor" fill-opacity="0.18"/><polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5 15.5 8.5"/>"#,
+            false => r#"<circle cx="12" cy="12" r="8.5"/><polygon points="15.5 8.5 13.5 13.5 8.5 15.5 10.5 10.5 15.5 8.5"/>"#,
+        },
         _ => return None,
     })
+}
+
+/// Declaratively maps a workspace (by ID, name, default container, or index) to its vector icon.
+#[must_use]
+pub fn workspace_chrome_icon(id: &str, name: &str, default_container: &str, index: usize) -> ChromeIcon {
+    const FALLBACK_CYCLE: &[ChromeIcon] = &[
+        ChromeIcon::Layers,
+        ChromeIcon::Globe,
+        ChromeIcon::Folder,
+        ChromeIcon::Compass,
+        ChromeIcon::Engine,
+    ];
+    let id_lc = id.trim().to_ascii_lowercase();
+    let name_lc = name.trim().to_ascii_lowercase();
+    let cont_lc = default_container.trim().to_ascii_lowercase();
+    for key in [id_lc.as_str(), name_lc.as_str(), cont_lc.as_str()] {
+        match key {
+            "ws_personal" | "personal" | "home" | "me" | "general" => return ChromeIcon::User,
+            "ws_work" | "work" | "office" | "business" | "job" => return ChromeIcon::Briefcase,
+            "ws_dev" | "dev" | "code" | "coding" | "engineering" | "terminal" => {
+                return ChromeIcon::Terminal;
+            }
+            "ws_research" | "research" | "study" | "reading" | "explore" | "learn" => {
+                return ChromeIcon::Compass;
+            }
+            "banking" | "finance" | "security" | "vault" | "private" => return ChromeIcon::Shield,
+            "design" | "art" | "creative" | "media" => return ChromeIcon::Appearance,
+            "bookmarks" | "saved" | "library" => return ChromeIcon::Bookmark,
+            _ => {}
+        }
+    }
+    FALLBACK_CYCLE[index % FALLBACK_CYCLE.len()]
 }
 
 /// Returns authentic pack-specific 24×24 SVG inner elements using `currentColor`.
@@ -882,5 +938,16 @@ mod tests {
         assert!(payload.get("bigbull").is_some());
         assert!(payload.get("openmono").is_some());
         assert!(payload.get("luxury_hairline").is_some());
+
+        assert_eq!(workspace_chrome_icon("ws_personal", "Personal", "default", 0), ChromeIcon::User);
+        assert_eq!(workspace_chrome_icon("ws_work", "Work", "work", 1), ChromeIcon::Briefcase);
+        assert_eq!(workspace_chrome_icon("ws_dev", "Dev", "dev", 2), ChromeIcon::Terminal);
+        assert_eq!(workspace_chrome_icon("ws_research", "Research", "default", 3), ChromeIcon::Compass);
+        assert_eq!(workspace_chrome_icon("ws_custom", "My Stuff", "default", 0), ChromeIcon::Layers);
+        for icon in [ChromeIcon::User, ChromeIcon::Briefcase, ChromeIcon::Terminal, ChromeIcon::Compass] {
+            let svg = render_gtk_icon_svg("lucide_animated", icon, "#f5f5f6", "#0a0a0b", 15);
+            assert!(svg.starts_with("<svg"));
+            assert!(!svg.contains("currentColor"));
+        }
     }
 }
