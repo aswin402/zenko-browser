@@ -1,4 +1,4 @@
-//! Shared human + AI persistence for Zenko Browser:
+//! Shared human + AI persistence for ZBrowser:
 //! - Persistent Bookmarks (`browser_bookmarks.json`)
 //! - Sanitized Browsing History (`browser_history.json`, sensitive query tokens stripped)
 //! - Encrypted Login Vault (`browser_logins.json` metadata + ChaCha20-Poly1305 `BrowserVault` passwords;
@@ -849,7 +849,7 @@ pub fn delete_recipe(data_dir: &Path, id_or_name: &str) -> Result<bool> {
 
 // ─── Browser Doctor / Diagnostics ────────────────────────────────────────────
 
-/// Runs fast non-blocking host diagnostics for Zenko Browser (GStreamer codecs, WebKit2GTK
+/// Runs fast non-blocking host diagnostics for ZBrowser (GStreamer codecs, WebKit2GTK
 /// presence, profile cookie persistence, search engine, bookmarks/history/vault counts).
 pub fn browser_doctor_report(data_dir: &Path, cfg: &BrowserConfig) -> Value {
     let default_mode = BrowserDisplayMode::parse(&cfg.default_mode).unwrap_or_default();
@@ -868,7 +868,7 @@ pub fn browser_doctor_report(data_dir: &Path, cfg: &BrowserConfig) -> Value {
     let mut recommendations: Vec<String> = Vec::new();
     if !webkit_lib_installed {
         recommendations.push(
-            "Install `libwebkit2gtk-4.1` so Zenko Browser (`zenko-webkit`) can run natively.".into(),
+            "Install `libwebkit2gtk-4.1` so ZBrowser (`zenko-webkit`) can run natively.".into(),
         );
     }
     if gst_codecs.get("available").and_then(Value::as_bool) == Some(true) {

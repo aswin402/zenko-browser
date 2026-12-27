@@ -1,4 +1,4 @@
-//! Centralized declarative constants for Zenko Browser (zero hardcoding).
+//! Centralized declarative constants for ZBrowser (zero hardcoding).
 
 pub const BROWSER_APP_NAME: &str = "zenko";
 pub const BROWSER_FILE_MODE_OWNER_ONLY: u32 = 0o600;
@@ -387,7 +387,7 @@ pub const ZBROWSER_BACKENDS: &[&str] = &[
     ZBROWSER_BACKEND_LIGHTPANDA,
 ];
 /// Default priority order for BOTH GUI and Headless auto-selection:
-/// 1. Zenko Browser (`webkit`) -> 2. Firefox (`firefox`) -> 3. User choice (`helium`/`safari`/`brave`/`vivaldi`/`edge`) -> 4. Chrome/Chromium (`cdp`).
+/// 1. ZBrowser (`webkit`) -> 2. Firefox (`firefox`) -> 3. User choice (`helium`/`safari`/`brave`/`vivaldi`/`edge`) -> 4. Chrome/Chromium (`cdp`).
 pub const ZBROWSER_DEFAULT_PRIORITY_ORDER: &[&str] = &[
     ZBROWSER_BACKEND_WEBKIT,
     ZBROWSER_BACKEND_FIREFOX,
@@ -434,8 +434,8 @@ pub const ZBROWSER_GTK_SO_CANDIDATES: &[&str] = &["libgtk-3.so.0", "libgtk-3.so"
 pub const ZBROWSER_GDK_SO_CANDIDATES: &[&str] = &["libgdk-3.so.0", "libgdk-3.so"];
 pub const ZBROWSER_GDK_PIXBUF_SO_CANDIDATES: &[&str] =
     &["libgdk_pixbuf-2.0.so.0", "libgdk_pixbuf-2.0.so"];
-pub const ZBROWSER_APP_ID: &str = "zenko-browser";
-pub const ZBROWSER_APP_NAME: &str = "Zenko Browser";
+pub const ZBROWSER_APP_ID: &str = "zbrowser";
+pub const ZBROWSER_APP_NAME: &str = "ZBrowser";
 pub const ZBROWSER_GLIB_SO_CANDIDATES: &[&str] = &["libglib-2.0.so.0", "libglib-2.0.so"];
 pub const ZBROWSER_GOBJECT_SO_CANDIDATES: &[&str] = &["libgobject-2.0.so.0", "libgobject-2.0.so"];
 pub const ZBROWSER_GIO_SO_CANDIDATES: &[&str] = &["libgio-2.0.so.0", "libgio-2.0.so"];
@@ -716,10 +716,10 @@ pub const ZBROWSER_DEFAULT_ADBLOCK_LEVEL: &str = "standard";
 pub const ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES: usize = 35_000;
 pub const ZBROWSER_INSPECTOR_DEFAULT_LIMIT: usize = 40;
 pub const ZBROWSER_INSPECTOR_MAX_LIMIT: usize = 120;
-pub const ZBROWSER_DESKTOP_BINARY: &str = "zenko-browser";
-pub const ZBROWSER_IPC_SOCKET_NAME: &str = "zenko-browser.sock";
+pub const ZBROWSER_DESKTOP_BINARY: &str = "zbrowser";
+pub const ZBROWSER_IPC_SOCKET_NAME: &str = "zbrowser.sock";
 pub const ZBROWSER_DESKTOP_GENERIC_NAME: &str = "AI-Native Web Browser";
-pub const ZBROWSER_DESKTOP_COMMENT: &str = "Ultra-light native Linux web browser powered by Zenko";
+pub const ZBROWSER_DESKTOP_COMMENT: &str = "Ultra-light native Linux AI web browser powered by Zenko";
 pub const ZBROWSER_DESKTOP_MIME_TYPES: &str =
     "text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;";
 pub const ZBROWSER_DESKTOP_CATEGORIES: &str = "Network;WebBrowser;";
@@ -1528,7 +1528,7 @@ pub const ZBROWSER_CUSTOMIZE_OPS: &[&str] = &[
     "reset",
 ];
 
-/// Declarative free search engine descriptor shared across Zenko Browser GUI address bar,
+/// Declarative free search engine descriptor shared across ZBrowser GUI address bar,
 /// WebUI Browser Settings, and CLI diagnostics (zero hardcoding).
 #[derive(Debug, Clone, Copy)]
 pub struct BrowserSearchEngineDescriptor {
@@ -1606,7 +1606,7 @@ pub fn find_browser_search_engine(id: &str) -> &'static BrowserSearchEngineDescr
         .unwrap_or(&ZBROWSER_SEARCH_ENGINES[0])
 }
 
-/// Helium-inspired declarative `!bang` quick-jump descriptor for Zenko Browser's URL bar (zero regex).
+/// Helium-inspired declarative `!bang` quick-jump descriptor for ZBrowser's URL bar (zero regex).
 #[derive(Debug, Clone, Copy)]
 pub struct BrowserBangDescriptor {
     pub tag: &'static str,
@@ -2013,7 +2013,7 @@ pub const ZBROWSER_FIREFOX_GUI_PREFS: &[(&str, &str)] = &[
     ("browser.newtabpage.activity-stream.feeds.telemetry", "false"),
 ];
 /// Declarative Tier-1 browser directive (zero hardcoding in prompt builders; KV-cache frozen).
-pub const ZBROWSER_ENVIRONMENT_POLICY: &str = "browser_policy: Prefer `zsearch` / `zcrawl` / `web_fetch` for static pages. When a site requires JavaScript rendering, live interactive UI control, form filling, hover menus, drag-and-drop, cross-origin iframe/canvas coordinate clicks, JS alert/confirm dialogs, file uploads/downloads, PDF export, cookie inspection, DOM/CSS occlusion inspection, or visual screenshots, use `zbrowser` (starts lazily on Zenko's native browser by default and auto-hibernates to 0 MB when idle). ALWAYS omit `backend` (use default `auto`) unless the user explicitly asks for Firefox or Chrome or the default backend fails — Zenko Browser supports full GPU compositing & media in `mode=\"gui\"`. For multi-step sequences (e.g. navigate -> fill -> click -> observe), prefer `batch(steps=[...])` to collapse 5-10 turns into 1 call, and `batch(recipe_op=\"save\"|\"replay\")` for deterministic 0-token replay. Use `page_agent(page_agent_op=\"observe\")` or `tree(axtree=true, wait_stable=true)` for ultra-compact Shadow DOM + iframe refs and W3C WebMCP tool discovery (`page_agent_op=\"tools\"|\"call_tool\"`), read the inline Change Observation (`Changes:` / `[NO_CHANGE_DETECTED]`) and Watchdog hints returned on every action before retrying, `diff` (`baseline`/`compare`) to verify exact UI mutations, `inspect` for bounding boxes/occlusion, `isolated=true` for clean Spaces, `state` (`save`/`load`/`list`) for portable session snapshots, `bookmarks` (`list`/`add`/`open`/`remove`), `history` (`list`/`search`), vault-encrypted `credentials` (`list`/`autofill` — never exposes raw passwords), `route` (`block`/`mock`/`list`/`clear`) for mocking/blocking, `dialog` for JS alerts/confirms, and `downloads` for files in `hub:artifacts/downloads/`. Never attempt to bypass CAPTCHAs or anti-bot walls — switch to visible GUI (`action=\"show\"` or `mode=\"gui\"`) and call `ask_user` so the human can sign in or complete verification directly.";
+pub const ZBROWSER_ENVIRONMENT_POLICY: &str = "browser_policy: Prefer `zsearch` / `zcrawl` / `web_fetch` for static pages. When a site requires JavaScript rendering, live interactive UI control, form filling, hover menus, drag-and-drop, cross-origin iframe/canvas coordinate clicks, JS alert/confirm dialogs, file uploads/downloads, PDF export, cookie inspection, DOM/CSS occlusion inspection, or visual screenshots, use `zbrowser` (starts lazily on Zenko's native browser by default and auto-hibernates to 0 MB when idle). ALWAYS omit `backend` (use default `auto`) unless the user explicitly asks for Firefox or Chrome or the default backend fails — ZBrowser supports full GPU compositing & media in `mode=\"gui\"`. For multi-step sequences (e.g. navigate -> fill -> click -> observe), prefer `batch(steps=[...])` to collapse 5-10 turns into 1 call, and `batch(recipe_op=\"save\"|\"replay\")` for deterministic 0-token replay. Use `page_agent(page_agent_op=\"observe\")` or `tree(axtree=true, wait_stable=true)` for ultra-compact Shadow DOM + iframe refs and W3C WebMCP tool discovery (`page_agent_op=\"tools\"|\"call_tool\"`), read the inline Change Observation (`Changes:` / `[NO_CHANGE_DETECTED]`) and Watchdog hints returned on every action before retrying, `diff` (`baseline`/`compare`) to verify exact UI mutations, `inspect` for bounding boxes/occlusion, `isolated=true` for clean Spaces, `state` (`save`/`load`/`list`) for portable session snapshots, `bookmarks` (`list`/`add`/`open`/`remove`), `history` (`list`/`search`), vault-encrypted `credentials` (`list`/`autofill` — never exposes raw passwords), `route` (`block`/`mock`/`list`/`clear`) for mocking/blocking, `dialog` for JS alerts/confirms, and `downloads` for files in `hub:artifacts/downloads/`. Never attempt to bypass CAPTCHAs or anti-bot walls — switch to visible GUI (`action=\"show\"` or `mode=\"gui\"`) and call `ask_user` so the human can sign in or complete verification directly.";
 
 /// Returns `true` when `zbrowser` args invoke a page-mutating / interactive action
 /// (blocks unintended remote mutations in Read-Only Plan Mode while permitting inspection).
@@ -2121,10 +2121,10 @@ pub const ZBROWSER_LOCAL_CDN_CORE_PREFETCH: &[(&str, &str)] = &[
     ("Normalize.css 8.0.1", "https://cdnjs.cloudflare.com/ajax/libs/normalize/8.0.1/normalize.min.css"),
     ("Font Awesome 6.7.2 CSS", "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"),
 ];
-pub const ZBROWSER_MACOS_APP_BUNDLE_NAME: &str = "Zenko Browser.app";
-pub const ZBROWSER_MACOS_BUNDLE_ID: &str = "dev.zenko.browser";
-pub const ZBROWSER_WINDOWS_INSTALL_DIR_NAME: &str = "ZenkoBrowser";
-pub const ZBROWSER_WINDOWS_IPC_META_FILENAME: &str = "zenko-browser.ipc.json";
+pub const ZBROWSER_MACOS_APP_BUNDLE_NAME: &str = "ZBrowser.app";
+pub const ZBROWSER_MACOS_BUNDLE_ID: &str = "dev.zenko.zbrowser";
+pub const ZBROWSER_WINDOWS_INSTALL_DIR_NAME: &str = "ZBrowser";
+pub const ZBROWSER_WINDOWS_IPC_META_FILENAME: &str = "zbrowser.ipc.json";
 pub const ZBROWSER_IPC_LOOPBACK_HOST: &str = "127.0.0.1";
 pub const ZBROWSER_BACKEND_ID_WKWEBVIEW: &str = "wkwebview";
 pub const ZBROWSER_BACKEND_ID_WEBVIEW2: &str = "webview2";

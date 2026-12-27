@@ -103,7 +103,7 @@ pub fn render_palette_page_html(theme: &BrowserThemeColors, font_preset_id: &str
 <title>Command Palette — {app_name}</title>
 <style>
 /* Bencho "Seek" (Search) — MIT License (https://bencho.dev/licence)
-   Tokens mapped strictly to Zenko Browser's 60/30/10 BrowserThemeColors
+   Tokens mapped strictly to ZBrowser's 60/30/10 BrowserThemeColors
    and scoped locally on .sek-root so nothing leaks out. */
 :root {{
   color-scheme: {scheme};

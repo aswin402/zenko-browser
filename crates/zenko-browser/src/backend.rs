@@ -136,7 +136,7 @@ pub trait BrowserBackend: Send + Sync {
         Ok(serde_json::json!({
             "ok": true,
             "backend": self.backend_name(),
-            "note": "DevTools toggle is native on Zenko Browser (WebKit2GTK); on CDP attach/open chrome://inspect."
+            "note": "DevTools toggle is native on ZBrowser (WebKit2GTK); on CDP attach/open chrome://inspect."
         }))
     }
     async fn update_theme(&mut self, _theme: &BrowserThemeColors) -> Result<()> {
@@ -343,7 +343,7 @@ pub trait BrowserBackend: Send + Sync {
     /// fonts, icon packs, shell/home background images) live inside the active native engine.
     async fn customize(&mut self, _payload: Value) -> Result<Value> {
         Err(BrowserError::Tool(format!(
-            "live `customize` requires native Zenko Browser / WebKit backend (active: `{}`).",
+            "live `customize` requires native ZBrowser / WebKit backend (active: `{}`).",
             self.backend_name()
         )))
     }

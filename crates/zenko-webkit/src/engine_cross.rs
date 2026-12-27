@@ -369,7 +369,7 @@ fn build_zenko_protocol_response(
                 )
             }
         }
-        Err(_) => "<!doctype html><html><body>Zenko Browser</body></html>".to_string(),
+        Err(_) => "<!doctype html><html><body>ZBrowser</body></html>".to_string(),
     };
     Response::builder()
         .status(StatusCode::OK)
@@ -1901,7 +1901,7 @@ impl CrossApp {
     }
 }
 
-/// Runs the native macOS (`WKWebView`) or Windows (`WebView2`) Zenko Browser event loop.
+/// Runs the native macOS (`WKWebView`) or Windows (`WebView2`) ZBrowser event loop.
 pub fn run_cross_browser(cfg: CrossLaunchConfig) -> Result<(), String> {
     set_stdout_rpc_enabled(!cfg.standalone);
     let _ = std::fs::create_dir_all(&cfg.profile_dir);

@@ -1,5 +1,5 @@
 //! Deterministic & Live Browser Engine Benchmark Arena (`zenko debug bench-browser`).
-//! Benchmarks Zenko Browser's AXTree distillation, lazy 1-RTT bridge IPC savings,
+//! Benchmarks ZBrowser's AXTree distillation, lazy 1-RTT bridge IPC savings,
 //! stuck-loop watchdog precision, native API flow discovery, structural snapshot diffing,
 //! and optional real live end-to-end engine execution (`--live`) against an in-process
 //! local SPA fixture covering Shadow DOM, iframes, Agent-E `MutationObserver` Change
@@ -658,7 +658,7 @@ const LIVE_SPA_FIXTURE_HTML: &str = r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Zenko Browser Benchmark SPA</title>
+<title>ZBrowser Benchmark SPA</title>
 <style>
   body { font-family: sans-serif; margin: 16px; background: #0a0a0b; color: #f5f5f6; }
   button, input { padding: 8px 12px; margin: 6px; font-size: 14px; }

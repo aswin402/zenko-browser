@@ -1,5 +1,5 @@
 //! Minimal `true-black-flat` `zenko://home` Start Page & Frecency Autocomplete
-//! candidate generator for Zenko Browser (`zenko-webkit`).
+//! candidate generator for ZBrowser (`zenko-webkit`).
 //! Renders 8 customizable search box variants, card-free icon-only & tile pinned shortcuts
 //! (`browser_shortcuts.json`), and 8 visual animated dashboard widgets (Weather, Stocks, Crypto,
 //! Air Quality & UV, FX Currency, Solar & Lunar Orbit, Chronograph Dial, Calendar & Rings)

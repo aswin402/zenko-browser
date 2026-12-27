@@ -1,4 +1,4 @@
-//! Unified AI Agent & CLI Customization Engine for Zenko Browser.
+//! Unified AI Agent & CLI Customization Engine for ZBrowser.
 //!
 //! Shared across:
 //! - Linux WebKit2GTK live `customize` RPC (`engine.rs`)

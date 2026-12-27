@@ -311,7 +311,7 @@ mod linux_secret_service {
         let k_acc = CString::new("account").map_err(|_| BrowserError::Vault("invalid key".into()))?;
         let v_srv = CString::new(service).map_err(|_| BrowserError::Vault("invalid service".into()))?;
         let v_acc = CString::new(account).map_err(|_| BrowserError::Vault("invalid account".into()))?;
-        let label = CString::new("Zenko Browser Vault Master Key")
+        let label = CString::new("ZBrowser Vault Master Key")
             .map_err(|_| BrowserError::Vault("invalid label".into()))?;
         let c_secret =
             CString::new(secret).map_err(|_| BrowserError::Vault("invalid secret".into()))?;

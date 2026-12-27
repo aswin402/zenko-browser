@@ -257,7 +257,7 @@ impl BrowserManager {
         }
     }
 
-    /// Updates Zenko's active theme palette for native Zenko Browser chrome & live in-page overlay.
+    /// Updates Zenko's active theme palette for native ZBrowser chrome & live in-page overlay.
     pub async fn update_theme(&self, theme: BrowserThemeColors) {
         if let Ok(mut guard) = self.theme.write() {
             *guard = theme.clone();
@@ -1340,7 +1340,7 @@ impl BrowserManager {
             let mode = BrowserDisplayMode::parse(&cfg.default_mode).unwrap_or_default();
             // Respect user priority order (`webkit` -> `firefox` -> `helium` -> ... -> `cdp`)
             // when escalating from a Tier-1 zero-paint engine (`lightpanda` / `moli` / `obscura`)
-            // so cookies and active URLs transfer seamlessly without bypassing Zenko Browser.
+            // so cookies and active URLs transfer seamlessly without bypassing ZBrowser.
             let target = resolve_priority_order(&cfg)
                 .into_iter()
                 .filter(|k| !is_zero_paint_kind(*k))
@@ -6150,7 +6150,7 @@ async fn launch_candidate_backend(
         BrowserBackendKind::Webkit => Ok(Box::new(WebKitBackend::launch(spec).await?)),
         BrowserBackendKind::Firefox => Ok(Box::new(BidiBackend::launch(spec).await?)),
         BrowserBackendKind::Safari => Err(BrowserError::Config(
-            "Safari WebDriver automation is only available on macOS; pick Zenko Browser (`webkit`), Firefox, Helium, or Chrome in Settings."
+            "Safari WebDriver automation is only available on macOS; pick ZBrowser (`webkit`), Firefox, Helium, or Chrome in Settings."
                 .into(),
         )),
         BrowserBackendKind::Moli

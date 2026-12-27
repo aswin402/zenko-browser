@@ -1,4 +1,4 @@
-//! Minimal theme-matched GTK3 window chrome for Zenko Browser (`zenko-webkit`).
+//! Minimal theme-matched GTK3 window chrome for ZBrowser (`zenko-webkit`).
 //! Strictly inherits Zenko's active 60/30/10 theme (`bg` / `surface` / `accent`) via `GtkCssProvider`
 //! with sleek minimal navigation, live page title, Take-Over pill, DevTools toggle, and custom
 //! minimize (`—`), maximize/restore (`□`), and close (`×`) controls.
@@ -58,7 +58,7 @@ fn user_local_bin_dir() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join(".local").join("bin"))
 }
 
-/// Builds a freedesktop.org `.desktop` entry for standalone desktop Zenko Browser.
+/// Builds a freedesktop.org `.desktop` entry for standalone desktop ZBrowser.
 pub fn build_standalone_desktop_entry(exec_bin: &Path, icon_path: &Path) -> String {
     let exec_str = exec_bin.display();
     let icon_str = icon_path.display();
@@ -88,7 +88,7 @@ Exec=\"{exec_str}\" --private\n"
     )
 }
 
-/// Writes the embedded Zenko Browser icon & `.desktop` entry into the user's XDG data dir
+/// Writes the embedded ZBrowser icon & `.desktop` entry into the user's XDG data dir
 /// (`~/.local/share/{icons/hicolor/256x256/apps,applications}/`) so Wayland compositors
 /// (KDE/GNOME/Hyprland) and X11 docks display the Zenko Fox-Z app icon automatically.
 /// Non-destructive: preserves an already-installed visible standalone `.desktop` entry.
@@ -129,7 +129,7 @@ pub fn install_xdg_app_icon_and_desktop() {
 /// Installs `zenko-browser` as a first-class standalone desktop browser for the current user:
 /// copies/links the binary to `~/.local/bin/zenko-browser`, installs the 256×256 hicolor icon,
 /// registers `~/.local/share/applications/zenko-browser.desktop` with `http`/`https` MIME types,
-/// and optionally sets Zenko Browser as the system default browser (`--set-default`).
+/// and optionally sets ZBrowser as the system default browser (`--set-default`).
 pub fn install_standalone_desktop_app(
     source_bin: &Path,
     set_default: bool,
@@ -368,7 +368,7 @@ where
     let mut removed = Vec::new();
     on_step(TuiStepEvent::Start {
         index: 0,
-        detail: "~/.local/bin/zenko-browser".into(),
+        detail: "~/.local/bin/zbrowser".into(),
     });
     if let Some(bin_dir) = user_local_bin_dir() {
         let bin_path = bin_dir.join(ZBROWSER_DESKTOP_BINARY);
@@ -9484,11 +9484,11 @@ mod tests {
         assert!(normalize_human_url_input("   ").is_none());
 
         let desktop = build_standalone_desktop_entry(
-            Path::new("/home/user/.local/bin/zenko-browser"),
-            Path::new("/home/user/.local/share/icons/hicolor/256x256/apps/zenko-browser.png"),
+            Path::new("/home/user/.local/bin/zbrowser"),
+            Path::new("/home/user/.local/share/icons/hicolor/256x256/apps/zbrowser.png"),
         );
-        assert!(desktop.contains("Name=Zenko Browser"));
-        assert!(desktop.contains("Exec=\"/home/user/.local/bin/zenko-browser\" %U"));
+        assert!(desktop.contains("Name=ZBrowser"));
+        assert!(desktop.contains("Exec=\"/home/user/.local/bin/zbrowser\" %U"));
         assert!(desktop.contains("x-scheme-handler/https;"));
         assert!(desktop.contains("[Desktop Action private-window]"));
         assert!(!desktop.contains("NoDisplay=true"));

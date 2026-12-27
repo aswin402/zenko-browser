@@ -17,8 +17,8 @@ name = "zenko-webkit"
 path = "src/main.rs"
 
 [[bin]]
-name = "zenko-browser"
-path = "src/bin/zenko_browser.rs"
+name = "zbrowser"
+path = "src/bin/zbrowser.rs"
 
 [dependencies]
 zenko-browser-core.workspace = true

@@ -82,7 +82,7 @@ pub struct BrowserEngineDescriptor {
 pub const ZBROWSER_ENGINE_DESCRIPTORS: &[BrowserEngineDescriptor] = &[
     BrowserEngineDescriptor {
         id: "webkit",
-        label: "Zenko Browser (Native WebKit2GTK)",
+        label: "ZBrowser (Native WebKit2GTK)",
         category: "primary",
         supports_gui: true,
         supports_headless: true,

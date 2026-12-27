@@ -1270,7 +1270,7 @@ mod tests {
         assert_eq!(tech.security_headers.grade, "A");
 
         // SERP pixel width & JSON-LD validation
-        let px = estimate_serp_pixel_width("Zenko Browser — Fast AI-Native Rust Desktop Browser", 20.0);
+        let px = estimate_serp_pixel_width("ZBrowser — Fast AI-Native Rust Desktop Browser", 20.0);
         assert!(px > 350 && px < 700);
         let schemas = validate_json_ld_blocks(&[
             r#"{"@context":"https://schema.org","@type":"Product","name":"Zenko"}"#.into(),

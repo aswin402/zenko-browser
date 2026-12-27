@@ -1,5 +1,5 @@
 //! Cross-platform native desktop installation (`--install-desktop` / `--uninstall-desktop`)
-//! for macOS (`~/Applications/Zenko Browser.app` + `~/.local/bin/zenko-browser`) and Windows
+//! for macOS (`~/Applications/ZBrowser.app` + `~/.local/bin/zenko-browser`) and Windows
 //! (`%LOCALAPPDATA%\ZenkoBrowser\zenko-browser.exe` + Start Menu shortcut).
 
 #![cfg(any(target_os = "macos", target_os = "windows"))]
@@ -14,7 +14,7 @@ use zenko_browser_core::{
 
 const ZENKO_BROWSER_ICON_PNG: &[u8] = include_bytes!("../../../assets/zenko-browser.png");
 
-/// Installs Zenko Browser as a standalone desktop application without progress UI callbacks.
+/// Installs ZBrowser as a standalone desktop application without progress UI callbacks.
 pub fn install_standalone_desktop_app(
     current_exe: &Path,
     set_default: bool,
@@ -156,7 +156,7 @@ where
     if set_default {
         on_step(TuiStepEvent::Skip {
             index: 4,
-            detail: "Select Zenko Browser in macOS System Settings -> Desktop & Dock".into(),
+            detail: "Select ZBrowser in macOS System Settings -> Desktop & Dock".into(),
         });
     } else {
         on_step(TuiStepEvent::Skip {
@@ -330,7 +330,7 @@ where
     if set_default {
         on_step(TuiStepEvent::Skip {
             index: 4,
-            detail: "Select Zenko Browser in Windows Settings -> Default apps".into(),
+            detail: "Select ZBrowser in Windows Settings -> Default apps".into(),
         });
     } else {
         on_step(TuiStepEvent::Skip {

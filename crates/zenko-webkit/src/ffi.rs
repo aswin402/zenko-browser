@@ -523,7 +523,7 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void, c_int, c_int, c_int, c_int) -> *mut c_void>,
     pub gdk_cairo_set_source_pixbuf: Option<unsafe extern "C" fn(*mut c_void, *mut c_void, f64, f64)>,
 
-    // Optional GdkPixbuf (embedded Zenko Browser PNG app & topbar icon + shell background images)
+    // Optional GdkPixbuf (embedded ZBrowser PNG app & topbar icon + shell background images)
     pub gdk_pixbuf_loader_new: Option<unsafe extern "C" fn() -> *mut c_void>,
     pub gdk_pixbuf_loader_write: Option<unsafe extern "C" fn(*mut c_void, *const u8, usize, *mut *mut GError) -> GBoolean>,
     pub gdk_pixbuf_loader_close: Option<unsafe extern "C" fn(*mut c_void, *mut *mut GError) -> GBoolean>,

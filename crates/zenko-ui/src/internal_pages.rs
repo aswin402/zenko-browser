@@ -1,4 +1,4 @@
-//! Zero-network 60/30/10 native internal pages for Zenko Browser:
+//! Zero-network 60/30/10 native internal pages for ZBrowser:
 //! - `zenko://bookmarks` — Playlist/category-organized Bookmarks manager with full live CRUD
 //! - `zenko://settings` — Extensible multi-section Browser Settings workbench (persists to `zenko.toml`)
 //!
@@ -1684,7 +1684,7 @@ body.searching .sec.has-matches {{ display: block; }}
 }}
 .btn-row {{ display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }}
 
-/* Product signature element: live Zenko Browser chrome preview */
+/* Product signature element: live ZBrowser chrome preview */
 .preview-frame {{
   border-radius: 12px;
   padding: 8px;
@@ -3016,13 +3016,13 @@ kbd {{
       <div class="band">
         <div class="band-meta">
           <h2 class="band-title">Desktop integration</h2>
-          <p class="band-desc">Hand off external links from your desktop environment directly to Zenko Browser.</p>
+          <p class="band-desc">Hand off external links from your desktop environment directly to ZBrowser.</p>
         </div>
         <div class="panel">
           <div class="row" data-search="system default browser xdg http https desktop">
             <div class="row-copy">
               <div class="row-label">System default browser</div>
-              <div class="row-hint">Register Zenko Browser for http:// and https:// links via xdg-settings.</div>
+              <div class="row-hint">Register ZBrowser for http:// and https:// links via xdg-settings.</div>
             </div>
             <button class="btn primary" id="btnSetDefault" type="button">Set as default</button>
           </div>
@@ -4211,7 +4211,7 @@ kbd {{
       <div class="band">
         <div class="band-meta">
           <h2 class="band-title">Keyboard shortcuts</h2>
-          <p class="band-desc">Native GTK3 shortcuts active in every Zenko Browser window.</p>
+          <p class="band-desc">Native GTK3 shortcuts active in every ZBrowser window.</p>
         </div>
         <div class="panel">
           <div class="row stack" data-search="keyboard shortcuts hotkeys ctrl sidebar bookmarks settings devtools">
@@ -4256,7 +4256,7 @@ kbd {{
       <div class="band">
         <div class="band-meta">
           <h2 class="band-title">Local runtime paths</h2>
-          <p class="band-desc">Owner-only files shared between standalone Zenko Browser and Zenko Agent.</p>
+          <p class="band-desc">Owner-only files shared between standalone ZBrowser and Zenko Agent.</p>
         </div>
         <div class="panel" id="pathsCard"></div>
       </div>
@@ -4960,7 +4960,7 @@ function renderLivePreview(th) {{
       </div>
       <div class="pv-page" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}};height:68px">
         <div class="pv-page-top">
-          <span style="font-family:${{esc(pvDisp)}}">Zenko Browser</span>
+          <span style="font-family:${{esc(pvDisp)}}">ZBrowser</span>
           <span class="pv-page-meta" style="color:${{mut}}">${{esc(fontObj ? fontObj.label : 'SF Pro')}}</span>
         </div>
         <div class="pv-accent-bar" style="background:${{acc}}"></div>
@@ -4972,7 +4972,7 @@ function renderLivePreview(th) {{
         </div>
         <div class="pv-page" style="background:${{surf}};border:1px solid ${{bdr}};color:${{txt}}">
           <div class="pv-page-top">
-            <span style="font-family:${{esc(pvDisp)}}">Zenko Browser</span>
+            <span style="font-family:${{esc(pvDisp)}}">ZBrowser</span>
             <span class="pv-page-meta" style="color:${{mut}}">${{esc(fontObj ? fontObj.label : 'SF Pro')}}</span>
           </div>
           <div class="pv-accent-bar" style="background:${{acc}}"></div>

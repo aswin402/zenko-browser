@@ -486,12 +486,14 @@ fn discover_zenko_browser_artifact(bin_name: &str) -> Option<PathBuf> {
         true if !bin_name.ends_with(".exe") => format!("{bin_name}.exe"),
         _ => bin_name.to_string(),
     };
-    if let Ok(override_dir) = std::env::var("ZENKO_BROWSER_BIN_DIR") {
-        let trimmed = override_dir.trim();
-        if !trimmed.is_empty() {
-            let cand = expand_tilde(trimmed).join(&exe_name);
-            if is_executable_file(&cand) {
-                return Some(cand);
+    for env_var in ["ZBROWSER_BIN_DIR", "ZENKO_BROWSER_BIN_DIR"] {
+        if let Ok(override_dir) = std::env::var(env_var) {
+            let trimmed = override_dir.trim();
+            if !trimmed.is_empty() {
+                let cand = expand_tilde(trimmed).join(&exe_name);
+                if is_executable_file(&cand) {
+                    return Some(cand);
+                }
             }
         }
     }
@@ -552,10 +554,18 @@ fn discover_zenko_browser_artifact(bin_name: &str) -> Option<PathBuf> {
     find_in_path(&exe_name)
 }
 
-/// Discovers the standalone desktop `zenko-browser` binary next to the current executable,
-/// in a sibling `../zenko-browser` checkout, in `~/.local/bin`, or on `PATH` (falling back to `zenko-webkit`).
+/// Discovers the standalone desktop `zbrowser` binary next to the current executable,
+/// in a sibling `../zenko-browser` checkout, in `~/.local/bin`, or on `PATH`
+/// (with seamless legacy fallback to `zenko-browser` and `zenko-webkit`).
 pub fn discover_desktop_browser_binary() -> Option<PathBuf> {
-    discover_zenko_browser_artifact(ZBROWSER_DESKTOP_BINARY).or_else(discover_webkit_sidecar)
+    [
+        ZBROWSER_DESKTOP_BINARY,
+        "zenko-browser",
+        ZBROWSER_WEBKIT_SIDECAR_BINARY,
+        "zenko-webkit",
+    ]
+    .iter()
+    .find_map(|name| discover_zenko_browser_artifact(name))
 }
 
 /// Returns the standalone desktop browser UNIX socket path if present on disk.
@@ -563,10 +573,19 @@ pub fn browser_ipc_socket_path(data_dir: &Path) -> PathBuf {
     data_dir.join(ZBROWSER_IPC_SOCKET_NAME)
 }
 
-/// Discovers the native `zenko-webkit` Linux sidecar binary next to the current executable,
+/// Discovers the native ZBrowser Linux WebKit sidecar binary next to the current executable,
 /// in a sibling `../zenko-browser` checkout, in `~/.local/bin`, or on `PATH`.
+/// Falls back directly to the unified `zbrowser` / `zenko-browser` desktop binary (which runs
+/// identically in `--rpc` sidecar mode), eliminating spurious Firefox fallbacks.
 pub fn discover_webkit_sidecar() -> Option<PathBuf> {
-    discover_zenko_browser_artifact(ZBROWSER_WEBKIT_SIDECAR_BINARY)
+    [
+        ZBROWSER_WEBKIT_SIDECAR_BINARY,
+        "zenko-webkit",
+        ZBROWSER_DESKTOP_BINARY,
+        "zenko-browser",
+    ]
+    .iter()
+    .find_map(|name| discover_zenko_browser_artifact(name))
 }
 
 /// Discovers `Xvfb` on `PATH` or standard Linux X11 paths for isolated headless WebKit rendering.

@@ -793,7 +793,7 @@ pub struct BrowserConfig {
     pub viewport_width: u32,
     #[serde(default = "default_browser_viewport_height")]
     pub viewport_height: u32,
-    /// Default free search engine used by Zenko Browser's address bar (`duckduckgo`, `brave`,
+    /// Default free search engine used by ZBrowser's address bar (`duckduckgo`, `brave`,
     /// `startpage`, `qwant`, `ecosia`, `mojeek`, `wikipedia`, `google`).
     #[serde(default = "default_browser_search_engine")]
     pub search_engine: String,
@@ -805,7 +805,7 @@ pub struct BrowserConfig {
     #[serde(default = "default_true")]
     pub save_history: bool,
     /// Preserve authentic native browser prototypes/fidelity (`fetch.toString()`, hardware media,
-    /// clean non-automated signatures) so mainstream sites don't reject Zenko Browser.
+    /// clean non-automated signatures) so mainstream sites don't reject ZBrowser.
     #[serde(default = "default_true")]
     pub stealth_fidelity: bool,
     /// Emit verbose WebKit/GStreamer/network debug diagnostics for troubleshooting.
@@ -825,7 +825,7 @@ pub struct BrowserConfig {
     /// Optional user-defined per-domain engine overrides (`{"github.com": "obscura", "figma.com": "cdp"}`).
     #[serde(default)]
     pub domain_backends: std::collections::BTreeMap<String, String>,
-    /// Restore previously open HTTP(S) tabs automatically when opening Zenko Browser in GUI mode.
+    /// Restore previously open HTTP(S) tabs automatically when opening ZBrowser in GUI mode.
     #[serde(default)]
     pub restore_last_session: bool,
     /// Continuously checkpoint open tabs & automatically restore them when reopening after a crash.

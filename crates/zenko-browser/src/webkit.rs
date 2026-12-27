@@ -438,7 +438,7 @@ impl WebKitBackend {
         }
         if spec.mode == BrowserDisplayMode::Attach {
             return Err(BrowserError::Tool(
-                "no live standalone `zenko-browser` desktop session found on UNIX socket; launch `zenko browser open` or use `cdp` backend for external Chrome DevTools.".into(),
+                "no live standalone `zbrowser` desktop session found on UNIX socket; launch `zenko browser open` or use `cdp` backend for external Chrome DevTools.".into(),
             ));
         }
         let sidecar_path = discover_webkit_sidecar().ok_or_else(|| {
@@ -472,7 +472,7 @@ impl WebKitBackend {
             (BrowserDisplayMode::Gui, None) => (None, None, detect_desktop_display()),
             (BrowserDisplayMode::Attach, _) => {
                 return Err(BrowserError::Tool(
-                    "no running standalone Zenko Browser socket available to attach".into(),
+                    "no running standalone ZBrowser socket available to attach".into(),
                 ));
             }
         };
@@ -483,6 +483,9 @@ impl WebKitBackend {
             .stderr(Stdio::piped())
             .kill_on_drop(true);
 
+        // Explicitly force NDJSON sidecar RPC mode so the unified `zbrowser` desktop binary
+        // seamlessly serves both standalone GUI launches and automated `--rpc` sessions.
+        cmd.arg("--rpc");
         cmd.arg("--mode").arg(match spec.mode {
             BrowserDisplayMode::Gui => "gui",
             BrowserDisplayMode::Headless | BrowserDisplayMode::Attach => "headless",

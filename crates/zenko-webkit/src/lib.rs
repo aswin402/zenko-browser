@@ -1,10 +1,10 @@
-//! `zenko-webkit` / `zenko-browser` — Ultra-light native Linux WebKit2GTK-4.1 browser engine.
+//! `zenko-webkit` / `zbrowser` — Ultra-light native Linux WebKit2GTK-4.1 browser engine.
 //!
 //! Supports two first-class modes behind one compact native binary:
-//! 1. **Standalone Desktop Browser (`zenko-browser`, or `zenko-webkit --standalone`)**:
+//! 1. **Standalone Desktop Browser (`zbrowser`, or `zenko-webkit --standalone`)**:
 //!    Launches immediately into a persistent 60/30/10 GTK3 window with `zenko://home`,
 //!    bookmarks, frecency history, encrypted `SecretVault` login bar, `!bang` shortcuts,
-//!    single-instance URL forwarding, and an owner-only UNIX domain socket (`zenko-browser.sock`)
+//!    single-instance URL forwarding, and an owner-only UNIX domain socket (`zbrowser.sock`)
 //!    so Zenko Agent can attach live without opening a duplicate window.
 //! 2. **Sidecar RPC Mode (`zenko-webkit`, default for agent automation)**:
 //!    Speaks framed 1-line NDJSON over stdin/stdout (zero open TCP ports), hibernating cleanly
@@ -82,14 +82,14 @@ fn apply_desktop_webkit_env_defaults(gui: bool) {
 
 fn print_help(default_standalone: bool) {
     let bin = match default_standalone {
-        true => "zenko-browser",
+        true => "zbrowser",
         false => "zenko-webkit",
     };
     println!(
-        "{ZBROWSER_APP_NAME} v{} — Ultra-light native cross-platform browser powered by Zenko\n\n\
+        "{ZBROWSER_APP_NAME} v{} — Ultra-light native cross-platform AI browser\n\n\
 USAGE:\n  {bin} [OPTIONS] [URL ...]\n  {bin} customize [--json '<json>' | --file <path> | status | image-import <src> | widget-list | ...]\n  {bin} env <manifest|list|set|delete|status|audit|enable-keyring|import-bitwarden|import-csv> [OPTIONS]\n  {bin} audit <redirects|json|a11y|seo|tech|canvas> [OPTIONS]\n\n\
 OPTIONS:\n  \
-  --standalone            Launch as standalone desktop browser (default for zenko-browser)\n  \
+  --standalone            Launch as standalone desktop browser (default for zbrowser)\n  \
   --rpc                   Launch in stdin/stdout NDJSON sidecar mode (default for zenko-webkit)\n  \
   --private               Open an ephemeral private window (no saved cookies/history/IPC)\n  \
   --new-window            Open a new window instead of forwarding URLs to a running instance\n  \
@@ -127,15 +127,15 @@ fn run_customize_cli(raw_args: &[String]) -> i32 {
         match raw_args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "zenko-browser customize — Live AI & CLI customization interface\n\n\
+                    "zbrowser customize — Live AI & CLI customization interface\n\n\
 USAGE:\n  \
-  zenko-browser customize --json '{{\"op\":\"status\"}}'\n  \
-  zenko-browser customize --file <payload.json>\n  \
-  zenko-browser customize status\n  \
-  zenko-browser customize image-import <path-or-url> [--target home|shell|both] [--dim 45] [--blur 0]\n  \
-  zenko-browser customize widget-list | bg-list | font-list | icon-pack-list\n  \
-  zenko-browser customize widget-delete <id> | bg-delete <id> | font-delete <id> | icon-pack-delete <id>\n  \
-  zenko-browser customize reset [--scope home|shell_bg|theme|all]\n\n\
+  zbrowser customize --json '{{\"op\":\"status\"}}'\n  \
+  zbrowser customize --file <payload.json>\n  \
+  zbrowser customize status\n  \
+  zbrowser customize image-import <path-or-url> [--target home|shell|both] [--dim 45] [--blur 0]\n  \
+  zbrowser customize widget-list | bg-list | font-list | icon-pack-list\n  \
+  zbrowser customize widget-delete <id> | bg-delete <id> | font-delete <id> | icon-pack-delete <id>\n  \
+  zbrowser customize reset [--scope home|shell_bg|theme|all]\n\n\
 OPTIONS:\n  \
   --data-dir <path>   Override Zenko data directory\n  \
   --socket <path>     Override live IPC socket path"
@@ -340,7 +340,7 @@ fn run_env_cli(raw_args: &[String]) -> i32 {
         match raw_args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "zenko-browser env — Autonomous Zero-Exposure Credential & Env Handle CLI\n\n\
+                    "zbrowser env — Autonomous Zero-Exposure Credential & Env Handle CLI\n\n\
 SUBCOMMANDS:\n  \
   manifest                           Print AI-safe non-secret {{env:ALIAS}} manifest\n  \
   list                               List all env handles (non-secret metadata)\n  \
@@ -717,7 +717,7 @@ fn run_focus_cli(args: &[String]) -> i32 {
         },
         "block" => {
             let Some(dom) = filtered.get(1).map(String::as_str) else {
-                eprintln!("{}", serde_json::json!({ "ok": false, "error": "usage: zenko-browser focus block <domain> [daily_limit_mins] [redirect_url]" }));
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "usage: zbrowser focus block <domain> [daily_limit_mins] [redirect_url]" }));
                 return 1;
             };
             let mins = filtered
@@ -738,7 +738,7 @@ fn run_focus_cli(args: &[String]) -> i32 {
         }
         "unblock" => {
             let Some(dom) = filtered.get(1).map(String::as_str) else {
-                eprintln!("{}", serde_json::json!({ "ok": false, "error": "usage: zenko-browser focus unblock <domain>" }));
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "usage: zbrowser focus unblock <domain>" }));
                 return 1;
             };
             match zenko_browser_core::remove_focus_block_rule(&data_dir, dom) {
@@ -754,7 +754,7 @@ fn run_focus_cli(args: &[String]) -> i32 {
         }
         "recat" => {
             let (Some(dom), Some(cat_s)) = (filtered.get(1), filtered.get(2)) else {
-                eprintln!("{}", serde_json::json!({ "ok": false, "error": "usage: zenko-browser focus recat <domain> <work|dev|learning|social|entertainment|news|shopping|other>" }));
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "usage: zbrowser focus recat <domain> <work|dev|learning|social|entertainment|news|shopping|other>" }));
                 return 1;
             };
             let cat = zenko_browser_core::SiteCategory::from_str_lossy(cat_s);
@@ -858,15 +858,15 @@ fn run_audit_cli(raw_args: &[String]) -> i32 {
     let sub = raw_args.first().map(String::as_str).unwrap_or("--help");
     if matches!(sub, "-h" | "--help" | "help") {
         println!(
-            "zenko-browser audit — Native Web Studio CLI (A11y, SEO Pro, Tech v2, Redirect Path, JSON Studio, Canvas)\n\n\
+            "zbrowser audit — Native Web Studio CLI (A11y, SEO Pro, Tech v2, Redirect Path, JSON Studio, Canvas)\n\n\
 USAGE:\n  \
-  zenko-browser audit redirects <url> [--allow-local]\n  \
-  zenko-browser audit robots <url> [--allow-local]\n  \
-  zenko-browser audit json <file|-> [--path '$.items[*]'] [--ts|--rust|--schema|--csv] [--name Root]\n  \
-  zenko-browser audit a11y [--socket <path>]          (queries active desktop tab)\n  \
-  zenko-browser audit seo [--socket <path>]           (queries active desktop tab)\n  \
-  zenko-browser audit tech [--socket <path>]          (queries active desktop tab)\n  \
-  zenko-browser audit canvas <action> [--socket <path>]\n\n\
+  zbrowser audit redirects <url> [--allow-local]\n  \
+  zbrowser audit robots <url> [--allow-local]\n  \
+  zbrowser audit json <file|-> [--path '$.items[*]'] [--ts|--rust|--schema|--csv] [--name Root]\n  \
+  zbrowser audit a11y [--socket <path>]          (queries active desktop tab)\n  \
+  zbrowser audit seo [--socket <path>]           (queries active desktop tab)\n  \
+  zbrowser audit tech [--socket <path>]          (queries active desktop tab)\n  \
+  zbrowser audit canvas <action> [--socket <path>]\n\n\
 CANVAS ACTIONS:\n  \
   visbug_toggle | disable_css | outline_headings | outline_blocks | show_ids_classes |\n  \
   image_alt_overlay | highlight_links | fill_dummy_forms | reset_all"
@@ -1043,7 +1043,7 @@ CANVAS ACTIONS:\n  \
                         "{}",
                         serde_json::json!({
                             "ok": false,
-                            "error": format!("no running zenko-browser instance listening on {}", sock_path.display())
+                            "error": format!("no running zbrowser instance listening on {}", sock_path.display())
                         })
                     );
                     1
@@ -1057,7 +1057,7 @@ CANVAS ACTIONS:\n  \
         other => {
             eprintln!(
                 "{}",
-                serde_json::json!({ "ok": false, "error": format!("unknown audit subcommand `{other}` (use `zenko-browser audit --help`)") })
+                serde_json::json!({ "ok": false, "error": format!("unknown audit subcommand `{other}` (use `zbrowser audit --help`)") })
             );
             1
         }
@@ -1263,7 +1263,7 @@ pub fn run_cli(default_standalone: bool) {
     #[cfg(target_os = "linux")]
     {
         if install_desktop {
-            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("zenko-browser"));
+            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("zbrowser"));
             let res = if !json_output && tui::is_interactive_tty() {
                 let exe_bg = exe.clone();
                 tui::run_animated_steps(
@@ -1294,7 +1294,7 @@ pub fn run_cli(default_standalone: bool) {
                 }
                 Err(err) => {
                     if json_output || !tui::is_interactive_tty() {
-                        eprintln!("zenko-browser install failed: {err}");
+                        eprintln!("zbrowser install failed: {err}");
                     }
                     std::process::exit(1);
                 }
@@ -1326,7 +1326,7 @@ pub fn run_cli(default_standalone: bool) {
                 }
                 Err(err) => {
                     if json_output || !tui::is_interactive_tty() {
-                        eprintln!("zenko-browser uninstall failed: {err}");
+                        eprintln!("zbrowser uninstall failed: {err}");
                     }
                     std::process::exit(1);
                 }
@@ -1411,7 +1411,7 @@ pub fn run_cli(default_standalone: bool) {
             None
         };
 
-        // Single-instance desktop UX: if an existing standalone Zenko Browser is already
+        // Single-instance desktop UX: if an existing standalone ZBrowser is already
         // listening on our UNIX socket, forward any URLs + focus its window and exit cleanly.
         if standalone
             && !new_window
@@ -1568,7 +1568,7 @@ pub fn run_cli(default_standalone: bool) {
             let _ = std::fs::remove_dir_all(&resolved_profile_dir);
         }
         if let Err(err) = res {
-            eprintln!("zenko-browser error: {err}");
+            eprintln!("zbrowser error: {err}");
             std::process::exit(1);
         }
     }
@@ -1576,7 +1576,7 @@ pub fn run_cli(default_standalone: bool) {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         if install_desktop {
-            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("zenko-browser"));
+            let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("zbrowser"));
             let res = if !json_output && tui::is_interactive_tty() {
                 let exe_bg = exe.clone();
                 tui::run_animated_steps(
@@ -1607,7 +1607,7 @@ pub fn run_cli(default_standalone: bool) {
                 }
                 Err(err) => {
                     if json_output || !tui::is_interactive_tty() {
-                        eprintln!("zenko-browser install failed: {err}");
+                        eprintln!("zbrowser install failed: {err}");
                     }
                     std::process::exit(1);
                 }
@@ -1641,7 +1641,7 @@ pub fn run_cli(default_standalone: bool) {
                 }
                 Err(err) => {
                     if json_output || !tui::is_interactive_tty() {
-                        eprintln!("zenko-browser uninstall failed: {err}");
+                        eprintln!("zbrowser uninstall failed: {err}");
                     }
                     std::process::exit(1);
                 }
@@ -1809,7 +1809,7 @@ pub fn run_cli(default_standalone: bool) {
             let _ = std::fs::remove_dir_all(&resolved_profile_dir);
         }
         if let Err(err) = res {
-            eprintln!("zenko-browser error: {err}");
+            eprintln!("zbrowser error: {err}");
             std::process::exit(1);
         }
     }
@@ -1845,7 +1845,7 @@ pub fn run_cli(default_standalone: bool) {
             theme_overridden,
             initial_urls,
         );
-        eprintln!("zenko-browser supports Linux (WebKit2GTK), macOS (WKWebView), and Windows (WebView2)");
+        eprintln!("zbrowser supports Linux (WebKit2GTK), macOS (WKWebView), and Windows (WebView2)");
         std::process::exit(1);
     }
 }

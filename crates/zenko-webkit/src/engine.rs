@@ -8559,7 +8559,7 @@ extern "C" fn on_internal_script_message(
                     .map(|s| s.success())
                     .unwrap_or(false);
                 let msg = match ok {
-                    true => "Zenko Browser set as system default",
+                    true => "ZBrowser set as system default",
                     false => "xdg-settings unavailable on this system",
                 };
                 let cfg = StandaloneBrowserSettings::load_or_default(
@@ -9176,7 +9176,7 @@ fn create_container_window(
                 }
             }
         }
-        let title_c = WebKitApi::cstring("Zenko Browser");
+        let title_c = WebKitApi::cstring("ZBrowser");
         (api.gtk_window_set_title)(window, title_c.as_ptr());
         (api.gtk_window_set_default_size)(window, width.max(320), height.max(320));
         (api.gtk_window_resize)(window, width.max(320), height.max(320));

@@ -1,4 +1,4 @@
-# Zenko Browser
+# ZBrowser
 
 **Ultra-light, AI-native cross-platform desktop browser & multi-engine automation runtime written in pure Rust.**
 

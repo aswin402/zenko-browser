@@ -6,7 +6,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-description = "Core types, constants, registries, config, secret redaction, and ChaCha20-Poly1305 vault for Zenko Browser"
+description = "Core types, constants, registries, config, secret redaction, and ChaCha20-Poly1305 vault for ZBrowser"
 
 [dependencies]
 base64.workspace = true

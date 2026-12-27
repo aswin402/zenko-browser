@@ -368,7 +368,7 @@ fn print_summary_card(title: &str, res: &Result<Value, String>, theme: &BrowserT
             } else {
                 let _ = writeln!(
                     out,
-                    "   {accent}{bold}Ready{reset}     {muted}Run{reset} {bold}{text}zenko-browser{reset} {muted}or launch from your app menu.{reset}"
+                    "   {accent}{bold}Ready{reset}     {muted}Run{reset} {bold}{text}zbrowser{reset} {muted}or launch from your app menu.{reset}"
                 );
             }
         }
@@ -416,7 +416,7 @@ mod tests {
             false,
         );
         assert_eq!(plain.len(), 5);
-        assert!(plain[0].contains("Zenko Browser v0.1.1"));
+        assert!(plain[0].contains("ZBrowser v0.1.1"));
         assert!(plain[1].contains("33%") && plain[1].contains("[1/3]"));
         assert!(plain[2].contains("✓ Step A → /tmp/bin"));
         assert!(plain[3].contains("Step B (writing)"));

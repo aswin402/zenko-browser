@@ -1,4 +1,4 @@
-//! Core serializable data types for Zenko Browser (zero agent-runtime coupling).
+//! Core serializable data types for ZBrowser (zero agent-runtime coupling).
 
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +61,7 @@ impl BrowserDisplayMode {
     }
 }
 
-/// Declarative `zbrowser` rendering engine / browser selector supporting Zenko Browser (`webkit`),
+/// Declarative `zbrowser` rendering engine / browser selector supporting ZBrowser (`webkit`),
 /// Firefox (`firefox`), user-choice Chromium/WebKit apps (`helium`, `safari`, `brave`, `vivaldi`, `edge`),
 /// Chrome/Chromium (`cdp`), and specialized headless engines (`moli`, `obscura`, `lightpanda`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -559,7 +559,7 @@ pub struct BrowserRecipe {
     pub run_count: u32,
 }
 
-/// Active theme palette & chrome styling forwarded to native Zenko Browser & in-viewport overlay (60/30/10).
+/// Active theme palette & chrome styling forwarded to native ZBrowser & in-viewport overlay (60/30/10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrowserThemeColors {
     pub bg: String,

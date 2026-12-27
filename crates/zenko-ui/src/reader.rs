@@ -1,4 +1,4 @@
-//! Native Reader Mode (`F9` / Speedreader-style) for Zenko Browser:
+//! Native Reader Mode (`F9` / Speedreader-style) for ZBrowser:
 //! - Pure-DOM deterministic Readability scoring algorithm (zero regex, zero external deps)
 //! - Safe Rust HTML escaping & 60/30/10 typography renderer inheriting active `BrowserThemeColors`
 //!   and the user's chosen font preset (from 14 flagship/modern/luxury/mono presets).
