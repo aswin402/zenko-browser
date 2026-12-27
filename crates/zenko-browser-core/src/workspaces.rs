@@ -258,6 +258,18 @@ impl WorkspaceStore {
         Ok(ws)
     }
 
+    pub fn rename_workspace(&mut self, id: &str, new_name: &str) -> bool {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+        let Some(ws) = self.workspaces.iter_mut().find(|w| w.id == id) else {
+            return false;
+        };
+        ws.name = trimmed.chars().take(24).collect();
+        true
+    }
+
     pub fn delete_workspace(&mut self, id: &str) -> bool {
         if self.workspaces.len() <= 1 {
             return false;
@@ -290,7 +302,7 @@ impl WorkspaceStore {
             self.essentials.remove(pos);
             return false;
         }
-        if self.essentials.len() >= 8 {
+        if self.essentials.len() >= 12 {
             self.essentials.pop();
         }
         let clean_title = match title.trim() {
@@ -620,6 +632,13 @@ pub const ZBROWSER_PALETTE_COMMANDS: &[PaletteCommandDescriptor] = &[
         category: "Tabs",
         shortcut: "Ctrl+T",
         keywords: "open create blank home",
+    },
+    PaletteCommandDescriptor {
+        id: "open_history",
+        label: "Open History Graph (Obsidian Visual Map)",
+        category: "Navigation",
+        shortcut: "Ctrl+H",
+        keywords: "history graph obsidian nodes trail visits search",
     },
     PaletteCommandDescriptor {
         id: "reopen_closed_tab",

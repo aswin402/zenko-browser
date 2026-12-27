@@ -505,13 +505,22 @@ impl BrowserBookmark {
 }
 
 /// Persistent browsing history entry stored in `browser_history.json` (sensitive query tokens stripped).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrowserHistoryEntry {
     pub url: String,
     pub title: String,
     pub visited_at: String,
     #[serde(default = "default_one_u32")]
     pub visit_count: u32,
+    /// Sanitized URL navigated from (creates directed trail edges in `zenko://history` Obsidian Graph).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub referrer: String,
+    /// Decoded search query if this URL was a search results page (creates search hub nodes).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub search_query: String,
+    /// Bounded list of unique sanitized referrer URLs that led to this page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_from: Vec<String>,
 }
 
 fn default_one_u32() -> u32 {

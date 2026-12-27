@@ -14,28 +14,29 @@
 #![cfg(target_os = "linux")]
 
 use crate::chrome::{
-    ChromeExtraCallbacks, ChromeHandles, SidebarBookmarksCallbacks, SidebarTabCallbacks,
-    SidebarTabRenderItem, apply_chrome_icons, apply_devtools_stage_frame,
-    apply_gtk_prefer_dark_theme, apply_shell_layout_chrome,
-    apply_sidebar_stage_frame, apply_theme_css_with_shell_and_font, apply_viewport_stage_geometry,
-    attach_minimal_chrome,
+    ChromeExtraCallbacks, ChromeHandles, SidebarBookmarksCallbacks, SidebarEssentialCallbacks,
+    SidebarEssentialRenderItem, SidebarTabCallbacks, SidebarTabRenderItem,
+    SidebarWorkspaceCallbacks, apply_chrome_icons, apply_devtools_stage_frame,
+    apply_gtk_prefer_dark_theme, apply_shell_layout_chrome, apply_sidebar_stage_frame,
+    apply_theme_css_full, apply_viewport_stage_geometry, attach_minimal_chrome,
     build_webkit_scrollbar_user_css, compute_devtools_pane_size, decode_shell_image_pixbuf,
     draw_nav_overlay_cairo, draw_shell_animated_bg_cairo, draw_shell_custom_layers_cairo,
-    draw_shell_image_bg_cairo, ease_in_out_cubic, ease_out_cubic,
-    focus_url_bar, hide_find_bar, hide_glance_bar, hide_palette_bar, hide_shield_bar,
-    hide_sidebar_bm_folder_bar, hide_vault_prompt, is_find_bar_visible, is_glance_bar_visible,
-    is_palette_bar_visible, is_shield_bar_visible, is_sidebar_bm_folder_bar_visible,
-    is_sidebar_visible, is_vault_bar_visible, make_clean_tab_title,
-    normalize_human_url_input_with_bangs, pick_native_file_gtk, refresh_url_autocomplete,
-    set_compact_mode_chrome,
-    set_devtools_button_active, set_sidebar_bookmarks_mode,
+    draw_shell_image_bg_cairo, ease_in_out_cubic, ease_out_cubic, focus_url_bar, hide_find_bar,
+    hide_glance_bar, hide_palette_bar, hide_shield_bar, hide_sidebar_bm_folder_bar,
+    hide_site_perm_bar, hide_vault_prompt, hide_ws_create_bar, is_find_bar_visible,
+    is_glance_bar_visible, is_palette_bar_visible, is_shield_bar_visible,
+    is_sidebar_bm_folder_bar_visible, is_sidebar_visible, is_site_perm_bar_visible,
+    is_vault_bar_visible, make_clean_tab_title, normalize_human_url_input_with_bangs,
+    pick_native_file_gtk, refresh_url_autocomplete, set_compact_mode_chrome,
+    set_devtools_button_active, set_search_bar_chrome_visibility, set_sidebar_bookmarks_mode,
     set_sidebar_visible, set_widget_name, show_find_bar, show_glance_bar, show_palette_bar,
-    show_screenshot_popover, show_shield_bar, show_sidebar_bm_folder_bar, show_vault_prompt,
-    sidebar_effective_width,
-    sync_sidebar_bookmarks_tree, sync_sidebar_tabs,
+    show_screenshot_popover, show_shield_bar, show_sidebar_bm_folder_bar, show_site_perm_bar,
+    show_vault_prompt, show_ws_create_bar, sidebar_effective_width, sync_sidebar_bookmarks_tree,
+    sync_sidebar_essentials, sync_sidebar_tabs, sync_sidebar_workspaces, sync_site_perm_panel,
     update_bookmark_star_with_style, update_download_pill, update_header_progress,
     update_header_title, update_reload_button_loading, update_shield_badge, update_zoom_pill,
 };
+use crate::history_graph::{build_history_graph_state_payload, render_history_graph_page_html};
 use crate::content_filter::{
     append_local_cdn_script, apply_google_fonts_block_rule, build_shield_bundle_cached,
     build_shield_bundle_full, create_filter_store, headless_asset_filter_spec,
@@ -119,12 +120,12 @@ use zenko_browser_core::{
     ActiveTabTimer, AdblockEngine, AdblockLevel, AdblockRuleSet, AdblockStats, AgentAccessPolicy,
     BROWSER_DIR_MODE_OWNER_ONLY, BROWSER_FILE_MODE_OWNER_ONLY, BookmarkBulkAction,
     BookmarkSortMode, BrowserBookmark, BrowserConfig,
-    BrowserThemeColors, BrowserVault, ColorBreakdown, CustomBang, DownloadRisk,
-    EffectiveMemoryBudget, EnvSecretKind, FocusDecision, GoogleFontsMode, HomePageConfig,
-    HomeWidgetsData,
-    NavigationPrivacyOptions, NetworkProxySpec, RgbColor, SavedLoginMeta, ShellAnimLayer,
-    ShellBackgroundConfig, SiteCategory, StandaloneBrowserSettings, UriMatchMode,
-    VaultCredentialPolicy, CanvasToolAction,
+    BrowserThemeColors, BrowserVault, ChromeSearchBarConfig, ChromeTabsConfig, ColorBreakdown,
+    CustomBang, DownloadRisk, EffectiveMemoryBudget, EnvSecretKind, FocusDecision,
+    GoogleFontsMode, HomePageConfig, HomeWidgetsData, NavigationPrivacyOptions, NetworkProxySpec,
+    RgbColor, SavedLoginMeta, ShellAnimLayer, ShellBackgroundConfig, SiteCategory,
+    SitePermissionsStore, StandaloneBrowserSettings, UriMatchMode, VaultCredentialPolicy,
+    WorkspaceStore, CanvasToolAction,
     WEB_STUDIO_A11Y_PROBE_JS, WEB_STUDIO_ASSETS_PROBE_JS, WEB_STUDIO_JSON_PAGE_PROBE_JS,
     WEB_STUDIO_PALETTE_PROBE_JS, WEB_STUDIO_SEO_PROBE_JS, WEB_STUDIO_SEO_PRO_PROBE_JS,
     WEB_STUDIO_TECH_PROBE_JS, ZBROWSER_ANIM_FRAME_MS, ZBROWSER_APP_ID, ZBROWSER_ASSET_URI_PREFIX,
@@ -134,7 +135,7 @@ use zenko_browser_core::{
     ZBROWSER_CRASH_PAGE_URI, ZBROWSER_DEVTOOLS_ANIM_CLOSE_MS, ZBROWSER_DEVTOOLS_ANIM_OPEN_MS,
     ZBROWSER_DEVTOOLS_MIN_PANE_PX, ZBROWSER_DEVTOOLS_MIN_VIEWPORT_PX, ZBROWSER_DEVTOOLS_PAGE_URI,
     ZBROWSER_ERROR_PAGE_URI, ZBROWSER_FOCUS_PAGE_URI, ZBROWSER_HISTORY_FILENAME,
-    ZBROWSER_HISTORY_FLUSH_DEBOUNCE_MS,
+    ZBROWSER_HISTORY_FLUSH_DEBOUNCE_MS, ZBROWSER_HISTORY_PAGE_URI,
     ZBROWSER_HOVER_PRECONNECT_MAX_CACHE, ZBROWSER_IDLE_TAB_POLL_MS, ZBROWSER_INTERNAL_MSG_HANDLER,
     ZBROWSER_INTERNAL_SCHEME, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOCAL_CDN_SCHEME,
     ZBROWSER_LOCAL_CDN_URI_PREFIX, ZBROWSER_LOCAL_CDN_WEBEXT_BASENAME,
@@ -144,7 +145,8 @@ use zenko_browser_core::{
     ZBROWSER_NAV_TAB_VEIL_START, ZBROWSER_NAV_TRANSITION_MS, ZBROWSER_PALETTE_FLOAT_WIDTH_PX,
     ZBROWSER_PALETTE_PAGE_URI, ZBROWSER_PRECONNECT_MSG_HANDLER, ZBROWSER_READER_PAGE_URI,
     ZBROWSER_RESIZE_SYNC_TIMEOUT_MS, ZBROWSER_REVERSE_IMAGE_ENGINES, ZBROWSER_SAVED_LOGINS_FILENAME,
-    ZBROWSER_SESSION_RESTORE_MAX_TABS, ZBROWSER_SETTINGS_PAGE_URI, ZBROWSER_SHIELD_MSG_HANDLER,
+    ZBROWSER_SESSION_LOCK_FILENAME, ZBROWSER_SESSION_RESTORE_MAX_TABS, ZBROWSER_SETTINGS_PAGE_URI,
+    ZBROWSER_SHIELD_MSG_HANDLER,
     ZBROWSER_SIDEBAR_CLOSE_MS, ZBROWSER_SIDEBAR_HOTEDGE_PX, ZBROWSER_SIDEBAR_HOVER_ENTER_DELAY_MS,
     ZBROWSER_SIDEBAR_HOVER_HIDE_MS, ZBROWSER_SIDEBAR_SYNC_DEBOUNCE_MS,
     ZBROWSER_SIDEBAR_TRANSITION_MS, ZBROWSER_SIDEBAR_WIDTH_PX, ZBROWSER_START_PAGE_URI,
@@ -169,10 +171,11 @@ use zenko_browser_core::{
     build_fullpage_autoscroll_prep_js, build_hover_inspector_toggle_js,
     build_picked_color_popover_js, build_reverse_image_search_url, build_seo_pro_report,
     build_typography_probe_js, build_visbug_toolkit_js, build_vision_simulator_js,
-    build_webdev_action_js, canonical_origin, classify_download_filename,
+    build_webdev_action_js, canonical_origin, classify_download_filename, clear_all_history,
     compute_effective_memory_budget, create_bookmark_category, current_utc_rfc3339,
     deduplicate_bookmarks, delete_agent_env_handle, delete_bookmark_category, delete_bookmark_item,
-    delete_custom_bang, delete_pinned_shortcut, detect_idn_spoof, detect_tech_stack,
+    delete_custom_bang, delete_history_domain, delete_history_url, delete_pinned_shortcut,
+    detect_idn_spoof, detect_tech_stack,
     detect_tech_stack_v2, diff_json, expand_local_asset_path, export_a11y_markdown,
     extract_url_host, find_browser_search_engine, find_container_preset, find_memory_saver_preset,
     flatten_json_table, generate_json_graph_svg, generate_json_schema, generate_rust_serde_structs,
@@ -181,15 +184,16 @@ use zenko_browser_core::{
     import_image_asset_from_data_url, import_image_asset_from_local_path,
     is_credential_origin_match, is_domain_in_list, is_local_or_private_host,
     list_agent_env_handles, load_bookmark_categories, load_bookmarks_store, load_custom_bangs,
-    load_custom_studio, load_home_widgets_data, load_pinned_shortcuts,
-    load_vault_credential_policy, load_zoom_memory, match_credential_uri,
+    load_custom_studio, load_home_widgets_data, load_pinned_shortcuts, load_site_permissions,
+    load_vault_credential_policy, load_workspace_store, load_zoom_memory, match_credential_uri,
     parse_bitwarden_json_export, parse_hex_rgb, parse_network_proxy_spec,
-    parse_password_csv_export, parse_totp_spec, record_history_visit_with_timestamp,
+    parse_password_csv_export, parse_totp_spec, record_history_visit_with_referrer,
     remove_vault_credential_policy, rename_bookmark_category, resolve_asset_file_path,
     resolve_font_spec, sample_system_health, sanitize_asset_filename, sanitize_bulk_folder_name,
     sanitize_credential_meta_url, sanitize_navigation_url, save_custom_adblock_rules,
-    save_home_widgets_data, save_standalone_browser_settings, save_vault_credential_policy,
-    save_zoom_memory, step_zoom_level, strip_tracking_params, update_bookmark_item,
+    save_home_widgets_data, save_site_permissions, save_standalone_browser_settings,
+    save_vault_credential_policy, save_workspace_store, save_zoom_memory, step_zoom_level,
+    strip_tracking_params, update_bookmark_item,
     upsert_agent_env_handle, upsert_bookmark_item, upsert_custom_bang, upsert_pinned_shortcut,
     vault_totp_key_for_login, write_owner_only_atomic,
 };
@@ -251,6 +255,11 @@ pub struct SidecarLaunchConfig {
     pub remember_sessions: bool,
     pub save_history: bool,
     pub restore_session: bool,
+    pub restore_on_crash: bool,
+    pub auto_open_pinned_sites: bool,
+    pub glance_trigger: String,
+    pub search_bar: ChromeSearchBarConfig,
+    pub tabs_ui: ChromeTabsConfig,
     pub lazy_session_restore: bool,
     pub memory_saver_mode: String,
     pub bfcache_enabled: bool,
@@ -299,6 +308,8 @@ struct TabEntry {
     view: *mut c_void,
     isolated: bool,
     container_id: String,
+    workspace_id: String,
+    previous_url: String,
     muted: bool,
     sleeping_url: Option<String>,
     saved_title: String,
@@ -454,6 +465,8 @@ struct SavedSessionTab {
     url: String,
     #[serde(default)]
     title: String,
+    #[serde(default)]
+    workspace_id: String,
 }
 
 struct PendingScriptDialog {
@@ -622,6 +635,16 @@ struct EngineState {
     remember_sessions: bool,
     save_history: bool,
     restore_session: bool,
+    restore_on_crash: bool,
+    auto_open_pinned_sites: bool,
+    glance_trigger: String,
+    search_bar_cfg: ChromeSearchBarConfig,
+    tabs_ui_cfg: ChromeTabsConfig,
+    workspaces: WorkspaceStore,
+    ws_renaming_id: Option<String>,
+    site_permissions: SitePermissionsStore,
+    session_checkpoint_dirty: bool,
+    recovered_from_crash: bool,
     lazy_session_restore: bool,
     memory_saver_mode: String,
     bfcache_enabled: bool,
@@ -673,7 +696,7 @@ struct EngineState {
     active_bookmarked: bool,
     bookmarked_urls: HashSet<String>,
     sidebar_sync_timer: c_uint,
-    pending_history_entries: Vec<(String, String)>,
+    pending_history_entries: Vec<(String, String, Option<String>)>,
     history_flush_timer: c_uint,
     url_prefetch_timer: c_uint,
     url_prefetch_candidate: String,
@@ -1099,6 +1122,10 @@ extern "C" fn on_idle_tab_hibernate_tick(_user_data: *mut c_void) -> GBoolean {
         if budget.force_trim && slept == 0 && reaped == 0 {
             state.clear_web_caches();
         }
+        if state.gui && !state.private_mode && state.restore_on_crash && state.session_checkpoint_dirty {
+            state.save_session_urls();
+            state.session_checkpoint_dirty = false;
+        }
         G_SOURCE_CONTINUE
     })
 }
@@ -1376,11 +1403,12 @@ extern "C" fn on_history_flush_timer(_user: *mut c_void) -> GBoolean {
         let want_ac = state.gui && !state.chrome.url_completion_store.is_null();
         std::thread::spawn(move || {
             let mut wrote = false;
-            for (url, title) in batch {
+            for (url, title, referrer) in batch {
                 if record_standalone_history_if_allowed(
                     &data_dir,
                     &url,
                     &title,
+                    referrer.as_deref(),
                     standalone,
                     save_history,
                     private_mode,
@@ -1894,6 +1922,78 @@ fn on_chrome_nav_action(action: &'static str) {
                 state.open_internal_page(ZBROWSER_SETTINGS_PAGE_URI);
                 return;
             }
+            "open_history" => {
+                state.open_internal_page(ZBROWSER_HISTORY_PAGE_URI);
+                return;
+            }
+            "ws_create_cancel" => {
+                state.ws_renaming_id = None;
+                hide_ws_create_bar(&state.api, &state.chrome);
+                return;
+            }
+            "site_settings_popover" => {
+                if is_site_perm_bar_visible(&state.api, &state.chrome) {
+                    hide_site_perm_bar(&state.api, &state.chrome);
+                } else {
+                    hide_shield_bar(&state.api, &state.chrome);
+                    state.open_site_perm_bar();
+                }
+                return;
+            }
+            "site_perm_close" => {
+                hide_site_perm_bar(&state.api, &state.chrome);
+                return;
+            }
+            "site_perm_pin" => {
+                if let Some(id) = state.tabs.get(state.active_idx).map(|t| t.id.clone()) {
+                    state.toggle_pin_essential_by_tab_id(&id);
+                    if is_site_perm_bar_visible(&state.api, &state.chrome) {
+                        state.open_site_perm_bar();
+                    }
+                }
+                return;
+            }
+            "site_perm_clear_data" => {
+                let host = state
+                    .active_view()
+                    .and_then(|v| extract_url_host(&state.tab_url_and_title(v).0))
+                    .unwrap_or_default();
+                if !host.is_empty() {
+                    state.site_permissions.clear_host(&host);
+                    let _ = save_site_permissions(&state.data_dir, &state.site_permissions);
+                    state.clear_web_caches();
+                    update_download_pill(
+                        &state.api,
+                        &state.chrome,
+                        Some(&format!("✓ Cleared site cache & permissions for {host}")),
+                    );
+                    state.open_site_perm_bar();
+                }
+                return;
+            }
+            "site_perm_cycle_camera"
+            | "site_perm_cycle_microphone"
+            | "site_perm_cycle_location"
+            | "site_perm_cycle_notifications"
+            | "site_perm_cycle_clipboard"
+            | "site_perm_cycle_autoplay" => {
+                let perm_key = action.trim_start_matches("site_perm_cycle_");
+                let host = state
+                    .active_view()
+                    .and_then(|v| extract_url_host(&state.tab_url_and_title(v).0))
+                    .unwrap_or_default();
+                if !host.is_empty() {
+                    let next = state.site_permissions.cycle(&host, perm_key);
+                    let _ = save_site_permissions(&state.data_dir, &state.site_permissions);
+                    state.open_site_perm_bar();
+                    update_download_pill(
+                        &state.api,
+                        &state.chrome,
+                        Some(&format!("{host} · {perm_key} -> {next}")),
+                    );
+                }
+                return;
+            }
             "reopen_closed_tab" => {
                 if let Some(url) = state.closed_tabs.pop() {
                     state.create_tab(Some(&url), false);
@@ -2070,17 +2170,91 @@ fn on_chrome_nav_action(action: &'static str) {
                 state.close_glance_preview();
                 return;
             }
+            "glance_back" => {
+                if !state.glance_view.is_null() {
+                    unsafe {
+                        if (state.api.webkit_web_view_can_go_back)(state.glance_view) != 0 {
+                            (state.api.webkit_web_view_go_back)(state.glance_view);
+                        }
+                    }
+                }
+                return;
+            }
+            "glance_forward" => {
+                if !state.glance_view.is_null() {
+                    unsafe {
+                        if (state.api.webkit_web_view_can_go_forward)(state.glance_view) != 0 {
+                            (state.api.webkit_web_view_go_forward)(state.glance_view);
+                        }
+                    }
+                }
+                return;
+            }
+            "glance_reload" => {
+                if !state.glance_view.is_null() {
+                    unsafe { (state.api.webkit_web_view_reload)(state.glance_view) };
+                }
+                return;
+            }
             "glance_expand" => {
-                let u = state.glance_url.clone();
+                let u = match state.glance_view.is_null() {
+                    true => state.glance_url.clone(),
+                    false => {
+                        let live = state.tab_url_and_title(state.glance_view).0;
+                        if live.starts_with("http://") || live.starts_with("https://") {
+                            live
+                        } else {
+                            state.glance_url.clone()
+                        }
+                    }
+                };
                 state.close_glance_preview();
                 if !u.is_empty() {
                     state.create_tab(Some(&u), false);
                 }
                 return;
             }
+            "glance_bg_tab" => {
+                let u = match state.glance_view.is_null() {
+                    true => state.glance_url.clone(),
+                    false => {
+                        let live = state.tab_url_and_title(state.glance_view).0;
+                        if live.starts_with("http://") || live.starts_with("https://") {
+                            live
+                        } else {
+                            state.glance_url.clone()
+                        }
+                    }
+                };
+                if !u.is_empty() {
+                    let prev = state.active_idx;
+                    state.create_tab(Some(&u), false);
+                    if prev < state.tabs.len() {
+                        state.active_idx = prev;
+                        unsafe {
+                            (state.api.gtk_notebook_set_current_page)(state.notebook, prev as c_int);
+                        }
+                        state.sync_active_header();
+                    }
+                    update_download_pill(&state.api, &state.chrome, Some("✓ Opened in background tab"));
+                }
+                state.close_glance_preview();
+                return;
+            }
             "glance_copy" => {
-                if !state.glance_url.is_empty() {
-                    let clean = strip_tracking_params(&state.glance_url);
+                let live_u = match state.glance_view.is_null() {
+                    true => state.glance_url.clone(),
+                    false => {
+                        let live = state.tab_url_and_title(state.glance_view).0;
+                        if live.starts_with("http://") || live.starts_with("https://") {
+                            live
+                        } else {
+                            state.glance_url.clone()
+                        }
+                    }
+                };
+                if !live_u.is_empty() {
+                    let clean = strip_tracking_params(&live_u);
                     if copy_text_to_clipboard(&state.api, &clean) {
                         update_download_pill(&state.api, &state.chrome, Some("✓ Clean link copied"));
                     }
@@ -2635,6 +2809,16 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
             return;
         };
         match action {
+            "toggle_pin_essential" => state.toggle_pin_essential_by_tab_id(tab_id),
+            "toggle_bookmark" => state.toggle_bookmark_by_tab_id(tab_id),
+            "glance_tab" => {
+                if let Some(tab) = state.tabs.iter().find(|t| t.id == tab_id) {
+                    let (url, _) = state.tab_effective_url_and_title(tab);
+                    if url.starts_with("http://") || url.starts_with("https://") {
+                        state.open_glance_preview(&url);
+                    }
+                }
+            }
             "mute" => state.toggle_tab_mute(tab_id),
             "sleep" => state.toggle_tab_sleep(tab_id),
             "duplicate" => state.duplicate_tab_by_id(tab_id),
@@ -2693,6 +2877,166 @@ fn on_sidebar_tab_context_action(tab_id: &str, action: &'static str) {
                         state.load_start_page_on_active();
                     }
                 }
+            }
+            _ => {}
+        }
+    });
+}
+
+fn on_sidebar_move_tab_workspace(tab_id: &str, ws_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        if let Some(tab) = state.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.workspace_id = ws_id.to_string();
+            state.session_checkpoint_dirty = true;
+            state.last_sidebar_key.clear();
+            state.sync_workspaces_and_essentials_ui();
+            state.sync_sidebar_tabs_ui();
+        }
+    });
+}
+
+fn on_sidebar_ws_select(ws_id: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        state.switch_workspace(ws_id);
+    });
+}
+
+fn on_sidebar_ws_action(ws_id: &str, action: &'static str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        match action {
+            "ws_rename" => {
+                let cur_name = state
+                    .workspaces
+                    .workspaces
+                    .iter()
+                    .find(|w| w.id == ws_id)
+                    .map(|w| w.name.clone())
+                    .unwrap_or_default();
+                state.ws_renaming_id = Some(ws_id.to_string());
+                show_ws_create_bar(&state.api, &state.chrome, &cur_name);
+            }
+            "ws_delete" => {
+                if state.workspaces.delete_workspace(ws_id) {
+                    let fallback = state.workspaces.active_workspace_id.clone();
+                    for tab in &mut state.tabs {
+                        if tab.workspace_id == ws_id {
+                            tab.workspace_id = fallback.clone();
+                        }
+                    }
+                    let _ = save_workspace_store(&state.data_dir, &state.workspaces);
+                    state.session_checkpoint_dirty = true;
+                    state.last_sidebar_key.clear();
+                    state.sync_workspaces_and_essentials_ui();
+                    state.sync_sidebar_tabs_ui();
+                }
+            }
+            _ => {}
+        }
+    });
+}
+
+fn on_sidebar_ws_add_clicked() {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        state.ws_renaming_id = None;
+        show_ws_create_bar(&state.api, &state.chrome, "");
+    });
+}
+
+fn on_ws_create_submit(raw_name: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        let trimmed = raw_name.trim();
+        let renaming = state.ws_renaming_id.take();
+        if !trimmed.is_empty() {
+            match renaming {
+                Some(ws_id) => {
+                    let _ = state.workspaces.rename_workspace(&ws_id, trimmed);
+                }
+                None => {
+                    if let Ok(created) = state.workspaces.add_workspace(trimmed, "default") {
+                        state.workspaces.active_workspace_id = created.id.clone();
+                    }
+                }
+            }
+            let _ = save_workspace_store(&state.data_dir, &state.workspaces);
+            state.last_sidebar_key.clear();
+            state.sync_workspaces_and_essentials_ui();
+            state.sync_sidebar_tabs_ui();
+        }
+        hide_ws_create_bar(&state.api, &state.chrome);
+    });
+}
+
+fn on_sidebar_essential_activate(url: &str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        state.activate_or_open_essential(url);
+    });
+}
+
+fn on_sidebar_essential_action(url: &str, action: &'static str) {
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        let Some(state) = borrow.as_mut() else {
+            return;
+        };
+        match action {
+            "ess_open" => state.activate_or_open_essential(url),
+            "ess_glance" => state.open_glance_preview(url),
+            "ess_reload" => {
+                state.activate_or_open_essential(url);
+                if let Some(view) = state.active_view() {
+                    unsafe { (state.api.webkit_web_view_reload)(view) };
+                }
+            }
+            "ess_copy" => {
+                let clean = strip_tracking_params(url);
+                if copy_text_to_clipboard(&state.api, &clean) {
+                    update_download_pill(&state.api, &state.chrome, Some("✓ Clean link copied"));
+                }
+            }
+            "ess_unpin" => {
+                let _ = state.workspaces.toggle_essential("", url);
+                let _ = save_workspace_store(&state.data_dir, &state.workspaces);
+                state.last_sidebar_key.clear();
+                state.sync_workspaces_and_essentials_ui();
+                state.sync_sidebar_tabs_ui();
             }
             _ => {}
         }
@@ -2844,12 +3188,19 @@ extern "C" fn on_view_decide_policy(
             }
         }
 
-        // 1. Glance (`Alt + Left Click` on a link)
+        // 1. Glance (`Alt+Click` / `Shift+Click` configurable via `glance_trigger`)
+        let glance_mod_hit = match state.glance_trigger.as_str() {
+            "shift_click" => (mods & GDK_SHIFT_MASK) != 0 && (mods & GDK_CONTROL_MASK) == 0,
+            "alt_or_shift" => {
+                (mods & (GDK_MOD1_MASK | GDK_SHIFT_MASK)) != 0 && (mods & GDK_CONTROL_MASK) == 0
+            }
+            _ => (mods & GDK_MOD1_MASK) != 0,
+        };
         if state.gui
             && view != state.glance_view
             && nav_type == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED
             && btn == 1
-            && (mods & GDK_MOD1_MASK) != 0
+            && glance_mod_hit
         {
             unsafe { ignore_fn(decision) };
             state.open_glance_preview(&clean_uri);
@@ -3415,6 +3766,7 @@ extern "C" fn on_window_key_press(
         (true, false, false, 0x006d | 0x004d) => Some("mute_tab"),
         (true, true, false, 0x0063 | 0x0043) => Some("compact_toggle"),
         (true, false, false, 0x002c) => Some("open_settings"),
+        (true, false, false, 0x0068 | 0x0048) => Some("open_history"),
         (true, false, false, 0x0062 | 0x0042) => Some("toggle_sidebar"),
         (true, false, false, 0x0066 | 0x0046) => Some("find_open"),
         (false, true, false, 0xff51) => Some("back"),
@@ -3583,6 +3935,10 @@ extern "C" fn on_window_key_press(
                 state.open_internal_page(ZBROWSER_SETTINGS_PAGE_URI);
                 handled = true;
             }
+            "open_history" => {
+                state.open_internal_page(ZBROWSER_HISTORY_PAGE_URI);
+                handled = true;
+            }
             "toggle_sidebar" => {
                 state.toggle_sidebar_pin();
                 handled = true;
@@ -3595,6 +3951,9 @@ extern "C" fn on_window_key_press(
                 if is_palette_bar_visible(&state.api, &state.chrome) {
                     state.close_palette(false);
                     handled = true;
+                } else if is_site_perm_bar_visible(&state.api, &state.chrome) {
+                    hide_site_perm_bar(&state.api, &state.chrome);
+                    handled = true;
                 } else if is_shield_bar_visible(&state.api, &state.chrome) {
                     hide_shield_bar(&state.api, &state.chrome);
                     handled = true;
@@ -3604,6 +3963,16 @@ extern "C" fn on_window_key_press(
                 } else if is_sidebar_bm_folder_bar_visible(&state.api, &state.chrome) {
                     state.sidebar_bm_renaming_cat = None;
                     hide_sidebar_bm_folder_bar(&state.api, &state.chrome);
+                    handled = true;
+                } else if !state.chrome.sidebar_ws_create_bar.is_null()
+                    && state
+                        .api
+                        .gtk_widget_get_visible
+                        .map(|f| unsafe { f(state.chrome.sidebar_ws_create_bar) != 0 })
+                        .unwrap_or(false)
+                {
+                    state.ws_renaming_id = None;
+                    hide_ws_create_bar(&state.api, &state.chrome);
                     handled = true;
                 } else if is_find_bar_visible(&state.api, &state.chrome) {
                     state.close_find_bar();
@@ -3925,12 +4294,17 @@ extern "C" fn on_view_load_overlay_sync(
                     loaded_url.starts_with("http://") || loaded_url.starts_with("https://");
                 let mut isolated_tab = false;
                 let mut tab_muted = false;
+                let mut prev_referrer: Option<String> = None;
                 if let Some(tab) = state.tabs.iter_mut().find(|t| t.view == view) {
                     tab.main_frame_committed = true;
                     tab.is_loading = false;
                     tab.load_progress = 1.0;
                     if is_http {
                         tab.crash_count = 0;
+                        if !tab.previous_url.is_empty() && tab.previous_url != loaded_url {
+                            prev_referrer = Some(tab.previous_url.clone());
+                        }
+                        tab.previous_url = loaded_url.clone();
                     }
                     isolated_tab = tab.isolated;
                     tab_muted = tab.muted;
@@ -3985,7 +4359,13 @@ extern "C" fn on_view_load_overlay_sync(
                     && !isolated_tab
                     && is_http
                 {
-                    state.queue_history_visit(loaded_url, loaded_title);
+                    state.queue_history_visit(loaded_url, loaded_title, prev_referrer);
+                }
+                if is_http {
+                    state.session_checkpoint_dirty = true;
+                }
+                if is_active && is_site_perm_bar_visible(&state.api, &state.chrome) {
+                    state.open_site_perm_bar();
                 }
                 if let Some(ref cfg_json) = state.overlay_config_json {
                     let expr = format!(
@@ -4308,7 +4688,7 @@ extern "C" fn on_shell_bg_image_ready(user_data: *mut c_void) -> GBoolean {
             state.shell_bg_image_path = Some(msg.path);
             state.reload_shell_bg_pixbuf();
             let font = resolve_font_spec(&state.data_dir, &state.font_preset);
-            apply_theme_css_with_shell_and_font(
+            apply_theme_css_full(
                 &state.api,
                 state.chrome.css_provider,
                 &state.theme,
@@ -4316,6 +4696,8 @@ extern "C" fn on_shell_bg_image_ready(user_data: *mut c_void) -> GBoolean {
                 Some(&font.gtk_family),
                 &state.shell_bg,
                 state.shell_bg_image_path.as_deref(),
+                &state.search_bar_cfg,
+                &state.tabs_ui_cfg,
             );
             state.queue_shell_bg_redraw();
         }
@@ -5073,8 +5455,8 @@ extern "C" fn on_download_started(_ctx: *mut c_void, download: *mut c_void, _use
 }
 
 /// Native permission-request gate (`camera`, `microphone`, `geolocation`, `notifications`,
-/// `clipboard`, `pointer-lock`): denies unsolicited permission prompts by default for BOTH
-/// AI-agent headless sessions and human GUI sessions, preventing stealth sensor/location leaks.
+/// `clipboard`): strictly denies unsolicited prompts in headless/AI sessions and respects
+/// user-saved per-site permissions (`browser_site_permissions.json`) in human GUI sessions.
 extern "C" fn on_view_permission_request(
     view: *mut c_void,
     request: *mut c_void,
@@ -5090,16 +5472,76 @@ extern "C" fn on_view_permission_request(
         let Some(state) = borrow.as_mut() else {
             return 0;
         };
+        let perm_kind: &'static str = if let Some(is_a) = state.api.g_type_check_instance_is_a {
+            unsafe {
+                if state
+                    .api
+                    .webkit_geolocation_permission_request_get_type
+                    .is_some_and(|gt| is_a(request, gt()) != 0)
+                {
+                    "location"
+                } else if state
+                    .api
+                    .webkit_user_media_permission_request_get_type
+                    .is_some_and(|gt| is_a(request, gt()) != 0)
+                {
+                    "user_media"
+                } else if state
+                    .api
+                    .webkit_notification_permission_request_get_type
+                    .is_some_and(|gt| is_a(request, gt()) != 0)
+                {
+                    "notifications"
+                } else if state
+                    .api
+                    .webkit_clipboard_permission_request_get_type
+                    .is_some_and(|gt| is_a(request, gt()) != 0)
+                {
+                    "clipboard"
+                } else {
+                    "unknown"
+                }
+            }
+        } else {
+            "unknown"
+        };
+
+        let host = if !view.is_null() {
+            let (u, _) = state.tab_url_and_title(view);
+            extract_url_host(&u).unwrap_or_default()
+        } else {
+            String::new()
+        };
+
+        let allowed = state.gui
+            && !host.is_empty()
+            && match perm_kind {
+                "user_media" => {
+                    state.site_permissions.get(&host, "camera") == "allow"
+                        || state.site_permissions.get(&host, "microphone") == "allow"
+                }
+                "location" | "notifications" | "clipboard" => {
+                    state.site_permissions.get(&host, perm_kind) == "allow"
+                }
+                _ => false,
+            };
+
+        if allowed
+            && let Some(allow_fn) = state.api.webkit_permission_request_allow
+        {
+            unsafe { allow_fn(request) };
+            return 1;
+        }
         if let Some(deny) = state.api.webkit_permission_request_deny {
             unsafe { deny(request) };
             state.permissions_blocked_count = state.permissions_blocked_count.saturating_add(1);
-            if state.gui && !view.is_null() {
-                let (u, _) = state.tab_url_and_title(view);
-                let host = extract_url_host(&u).unwrap_or_else(|| "site".into());
+            if state.gui && !host.is_empty() {
                 update_download_pill(
                     &state.api,
                     &state.chrome,
-                    Some(&format!("⊘ Blocked permission request on {host}")),
+                    Some(&format!(
+                        "⊘ Blocked {perm_kind} on {host} — click ⚙ in URL bar to allow"
+                    )),
                 );
             }
             return 1;
@@ -5194,6 +5636,7 @@ fn is_trusted_internal_uri(uri: &str) -> bool {
     trimmed.starts_with(ZBROWSER_START_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_BOOKMARKS_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_SETTINGS_PAGE_URI)
+        || trimmed.starts_with(ZBROWSER_HISTORY_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_CRASH_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_ERROR_PAGE_URI)
         || trimmed.starts_with(ZBROWSER_READER_PAGE_URI)
@@ -5472,6 +5915,39 @@ extern "C" fn drop_inspect_point_ctx(data: *mut c_void, _closure: *mut c_void) {
     }
 }
 
+struct ContextGlanceLinkCtx {
+    link_uri: String,
+}
+
+extern "C" fn on_context_menu_glance_link(
+    _action: *mut c_void,
+    _param: *mut c_void,
+    user_data: *mut c_void,
+) {
+    if user_data.is_null() {
+        return;
+    }
+    let ctx = unsafe { &*(user_data as *const ContextGlanceLinkCtx) };
+    let uri = ctx.link_uri.clone();
+    ENGINE.with(|cell| {
+        let Ok(mut borrow) = cell.try_borrow_mut() else {
+            return;
+        };
+        if let Some(state) = borrow.as_mut() {
+            let clean = sanitize_navigation_url(&uri, &state.navigation_privacy_options());
+            state.open_glance_preview(&clean);
+        }
+    });
+}
+
+extern "C" fn drop_context_glance_link_ctx(user_data: *mut c_void, _closure: *mut c_void) {
+    if !user_data.is_null() {
+        unsafe {
+            let _ = Box::from_raw(user_data as *mut ContextGlanceLinkCtx);
+        }
+    }
+}
+
 /// Unified right-click context menu hook: strips WebKit's legacy unthemed Inspector action,
 /// appends native Image Reverse Search / Save Image actions when clicking an image, and appends
 /// our themed Zenko DevTools "Inspect Element" action targeted at the clicked coordinates.
@@ -5576,6 +6052,38 @@ extern "C" fn on_view_context_menu(
                 menu_append(context_menu, item);
             }
             (state.api.g_object_unref)(gact);
+
+            // Zen-style "Preview Link (Glance)" when right-clicking any HTTP(S) hyperlink
+            if !hit_test.is_null()
+                && let (Some(is_link), Some(get_link_uri)) = (
+                    state.api.webkit_hit_test_result_context_is_link,
+                    state.api.webkit_hit_test_result_get_link_uri,
+                )
+                && is_link(hit_test) != 0
+            {
+                let link_uri = WebKitApi::cstr_to_string(get_link_uri(hit_test));
+                if link_uri.starts_with("http://") || link_uri.starts_with("https://") {
+                    let g_id = WebKitApi::cstring("zenko-glance-link");
+                    let ga = action_new(g_id.as_ptr(), ptr::null());
+                    if !ga.is_null() {
+                        let lc = Box::new(ContextGlanceLinkCtx { link_uri });
+                        (state.api.g_signal_connect_data)(
+                            ga,
+                            sig_act.as_ptr(),
+                            on_context_menu_glance_link as *const c_void,
+                            Box::into_raw(lc) as *mut c_void,
+                            drop_context_glance_link_ctx as *const c_void,
+                            0,
+                        );
+                        let g_lbl = WebKitApi::cstring("Preview Link (Glance)");
+                        let mi = item_from_gaction(ga, g_lbl.as_ptr(), ptr::null_mut());
+                        if !mi.is_null() {
+                            menu_append(context_menu, mi);
+                        }
+                        (state.api.g_object_unref)(ga);
+                    }
+                }
+            }
 
             // Native Reverse Image Search (replaces Search by Image) + Save Image to Downloads
             if !hit_test.is_null()
@@ -7097,6 +7605,69 @@ extern "C" fn on_internal_script_message(
                 );
                 state.push_settings_sync(active_view, &loaded.browser, Some(&msg));
             }
+            "history_open_url" => {
+                if let Some(u) = obj.get("url").and_then(Value::as_str)
+                    && (u.starts_with("http://") || u.starts_with("https://"))
+                {
+                    state.create_tab(Some(u), false);
+                }
+            }
+            "history_glance_url" => {
+                if let Some(u) = obj.get("url").and_then(Value::as_str)
+                    && (u.starts_with("http://") || u.starts_with("https://"))
+                {
+                    state.open_glance_preview(u);
+                }
+            }
+            "history_delete_url" => {
+                let url = obj.get("url").and_then(Value::as_str).unwrap_or("");
+                if delete_history_url(&state.data_dir, url) {
+                    state.refresh_autocomplete();
+                    state.push_history_sync(active_view, Some("Removed node from history"));
+                }
+            }
+            "history_delete_domain" => {
+                let dom = obj.get("domain").and_then(Value::as_str).unwrap_or("");
+                let removed = delete_history_domain(&state.data_dir, dom);
+                if removed > 0 {
+                    state.refresh_autocomplete();
+                    state.push_history_sync(
+                        active_view,
+                        Some(&format!("Removed {removed} visit(s) for {dom}")),
+                    );
+                }
+            }
+            "history_clear_all" => {
+                if clear_all_history(&state.data_dir) {
+                    state.pending_history_entries.clear();
+                    state.refresh_autocomplete();
+                    state.push_history_sync(active_view, Some("Cleared all browsing history"));
+                }
+            }
+            "session_restore_now" => {
+                let n = state.restore_saved_session_now();
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &state.effective_config_path(),
+                );
+                let msg = match n {
+                    0 => "No saved session tabs found".to_string(),
+                    1 => "Restored 1 tab from saved session".to_string(),
+                    k => format!("Restored {k} tabs from saved session"),
+                };
+                state.push_settings_sync(active_view, &loaded.browser, Some(&msg));
+            }
+            "session_save_checkpoint" => {
+                state.save_session_urls();
+                state.session_checkpoint_dirty = false;
+                let loaded = StandaloneBrowserSettings::load_or_default(
+                    &state.effective_config_path(),
+                );
+                state.push_settings_sync(
+                    active_view,
+                    &loaded.browser,
+                    Some("Saved crash-recovery session checkpoint"),
+                );
+            }
             "settings_save" => {
                 let Some(patch) = obj.get("patch").and_then(Value::as_object) else {
                     return;
@@ -7114,6 +7685,23 @@ extern "C" fn on_internal_script_message(
                 if let Some(v) = patch.get("restore_last_session").and_then(Value::as_bool) {
                     bcfg.restore_last_session = v;
                     state.restore_session = v;
+                }
+                if let Some(v) = patch.get("restore_on_crash").and_then(Value::as_bool) {
+                    bcfg.restore_on_crash = v;
+                    state.restore_on_crash = v;
+                }
+                if let Some(v) = patch.get("auto_open_pinned_sites").and_then(Value::as_bool) {
+                    bcfg.auto_open_pinned_sites = v;
+                    state.auto_open_pinned_sites = v;
+                }
+                if let Some(gt) = patch.get("glance_trigger").and_then(Value::as_str) {
+                    let norm = match gt.trim().to_ascii_lowercase().as_str() {
+                        "shift_click" => "shift_click",
+                        "alt_or_shift" => "alt_or_shift",
+                        _ => "alt_click",
+                    };
+                    bcfg.glance_trigger = norm.to_string();
+                    state.glance_trigger = norm.to_string();
                 }
                 if let Some(v) = patch.get("lazy_session_restore").and_then(Value::as_bool) {
                     bcfg.lazy_session_restore = v;
@@ -7389,12 +7977,32 @@ extern "C" fn on_internal_script_message(
                     bcfg.home = clean_home.clone();
                     state.home_config = clean_home;
                 }
+                if let Some(sb_val) = patch.get("search_bar")
+                    && let Ok(parsed_sb) =
+                        serde_json::from_value::<ChromeSearchBarConfig>(sb_val.clone())
+                {
+                    let clean_sb = parsed_sb.sanitized();
+                    bcfg.search_bar = clean_sb.clone();
+                    state.search_bar_cfg = clean_sb;
+                }
+                if let Some(tb_val) = patch.get("tabs_ui")
+                    && let Ok(parsed_tb) =
+                        serde_json::from_value::<ChromeTabsConfig>(tb_val.clone())
+                {
+                    let clean_tb = parsed_tb.sanitized();
+                    bcfg.tabs_ui = clean_tb.clone();
+                    state.tabs_ui_cfg = clean_tb;
+                }
                 let next_theme = patch
                     .get("theme")
                     .and_then(|v| serde_json::from_value::<BrowserThemeColors>(v.clone()).ok())
                     .unwrap_or_else(|| state.theme.clone());
                 state.apply_live_theme(next_theme);
                 state.sync_shell_bg_live();
+                set_search_bar_chrome_visibility(&state.api, &state.chrome, &state.search_bar_cfg);
+                state.last_sidebar_key.clear();
+                state.sync_workspaces_and_essentials_ui();
+                state.sync_sidebar_tabs_ui();
                 if layout_changed {
                     let next_layout = state.shell_layout.clone();
                     state.apply_shell_layout(&next_layout);
@@ -8601,6 +9209,7 @@ fn create_container_window(
                 ChromeExtraCallbacks {
                     on_sidebar_hover_enter,
                     on_sidebar_hover_leave,
+                    on_ws_create_submit,
                 },
             );
             if !handles.viewport_stage.is_null() {
@@ -8702,6 +9311,10 @@ impl EngineState {
                 render_bookmarks_page_html(&self.data_dir, &self.theme),
                 ZBROWSER_BOOKMARKS_PAGE_URI,
             ),
+            "history" => (
+                render_history_graph_page_html(&self.data_dir, &self.theme, &self.font_preset),
+                ZBROWSER_HISTORY_PAGE_URI,
+            ),
             "settings" => {
                 let cfg_path = StandaloneBrowserSettings::default_config_path();
                 let mut loaded = StandaloneBrowserSettings::load_or_default(&cfg_path);
@@ -8709,6 +9322,11 @@ impl EngineState {
                 loaded.browser.remember_sessions = self.remember_sessions;
                 loaded.browser.save_history = self.save_history;
                 loaded.browser.restore_last_session = self.restore_session;
+                loaded.browser.restore_on_crash = self.restore_on_crash;
+                loaded.browser.auto_open_pinned_sites = self.auto_open_pinned_sites;
+                loaded.browser.glance_trigger = self.glance_trigger.clone();
+                loaded.browser.search_bar = self.search_bar_cfg.clone();
+                loaded.browser.tabs_ui = self.tabs_ui_cfg.clone();
                 loaded.browser.lazy_session_restore = self.lazy_session_restore;
                 loaded.browser.memory_saver_mode = self.memory_saver_mode.clone();
                 loaded.browser.bfcache_enabled = self.bfcache_enabled;
@@ -8939,6 +9557,296 @@ impl EngineState {
                 fire_and_forget_js(self.api, tab.view, &expr);
             }
         }
+    }
+
+    fn push_history_sync(&self, view: *mut c_void, toast: Option<&str>) {
+        let payload = build_history_graph_state_payload(&self.data_dir, toast);
+        let expr = format!(
+            "window.__zenkoHistoryApply && window.__zenkoHistoryApply({})",
+            safe_json_for_script(&payload)
+        );
+        fire_and_forget_js(self.api, view, &expr);
+    }
+
+    fn open_site_perm_bar(&mut self) {
+        if !self.gui || self.chrome.site_perm_bar.is_null() {
+            return;
+        }
+        let (url, _) = self
+            .active_view()
+            .map(|v| self.tab_url_and_title(v))
+            .unwrap_or_default();
+        let host = extract_url_host(&url).unwrap_or_default();
+        let pinned = self.workspaces.is_essential(&url);
+        let zoom = self
+            .active_view()
+            .and_then(|v| self.api.webkit_web_view_get_zoom_level.map(|f| unsafe { f(v) }))
+            .unwrap_or(1.0);
+        let zoom_pct = (zoom * 100.0).round() as i32;
+        sync_site_perm_panel(
+            &self.api,
+            &self.chrome,
+            &host,
+            &self.site_permissions,
+            self.active_bookmarked,
+            pinned,
+            zoom_pct,
+        );
+        show_site_perm_bar(&self.api, &self.chrome);
+    }
+
+    fn toggle_pin_essential_by_tab_id(&mut self, tab_id: &str) {
+        let Some((url, title)) = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .map(|t| self.tab_effective_url_and_title(t))
+            .filter(|(u, _)| u.starts_with("http://") || u.starts_with("https://"))
+        else {
+            return;
+        };
+        let clean_t = make_clean_tab_title(&title, &url);
+        let pinned = self.workspaces.toggle_essential(&clean_t, &url);
+        let _ = save_workspace_store(&self.data_dir, &self.workspaces);
+        self.last_sidebar_key.clear();
+        self.sync_workspaces_and_essentials_ui();
+        self.sync_sidebar_tabs_ui();
+        update_download_pill(
+            &self.api,
+            &self.chrome,
+            Some(match pinned {
+                true => "✓ Pinned website to sidebar",
+                false => "Unpinned website from sidebar",
+            }),
+        );
+    }
+
+    fn toggle_bookmark_by_tab_id(&mut self, tab_id: &str) {
+        let Some((url, title)) = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .map(|t| self.tab_effective_url_and_title(t))
+            .filter(|(u, _)| u.starts_with("http://") || u.starts_with("https://"))
+        else {
+            return;
+        };
+        let bms = load_bookmarks_store(&self.data_dir);
+        if let Some(existing) = bms.iter().find(|b| b.url == url) {
+            let _ = delete_bookmark_item(&self.data_dir, &existing.id);
+            self.bookmarked_urls.remove(&url);
+            update_download_pill(&self.api, &self.chrome, Some("Removed bookmark"));
+        } else {
+            let clean = make_clean_tab_title(&title, &url);
+            let _ = upsert_bookmark_item(&self.data_dir, &clean, &url, "", Vec::new());
+            self.bookmarked_urls.insert(url);
+            update_download_pill(&self.api, &self.chrome, Some("★ Bookmarked page"));
+        }
+        self.last_sidebar_key.clear();
+        self.sync_active_header();
+        self.sync_sidebar_tabs_ui();
+        if self.sidebar_bookmarks_open {
+            self.sync_sidebar_bookmarks_tree_ui();
+        }
+    }
+
+    fn switch_workspace(&mut self, ws_id: &str) {
+        if !self.workspaces.workspaces.iter().any(|w| w.id == ws_id) {
+            return;
+        }
+        if self.workspaces.active_workspace_id == ws_id {
+            return;
+        }
+        self.workspaces.active_workspace_id = ws_id.to_string();
+        let _ = save_workspace_store(&self.data_dir, &self.workspaces);
+        // Focus the most recently active tab in this workspace, or create a clean tab in it
+        if let Some((best_idx, _)) = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.workspace_id == ws_id)
+            .max_by_key(|(_, t)| t.last_active_at)
+        {
+            self.active_idx = best_idx;
+            unsafe {
+                (self.api.gtk_notebook_set_current_page)(self.notebook, best_idx as c_int);
+            }
+            self.wake_tab_if_sleeping(best_idx);
+        } else {
+            self.create_tab(None, false);
+            if self.gui {
+                self.load_start_page_on_active();
+            }
+        }
+        self.session_checkpoint_dirty = true;
+        self.last_header_key.clear();
+        self.last_sidebar_key.clear();
+        self.sync_workspaces_and_essentials_ui();
+        self.sync_sidebar_tabs_ui();
+        self.sync_active_header();
+    }
+
+    fn activate_or_open_essential(&mut self, url: &str) {
+        let target_host = extract_url_host(url).unwrap_or_default();
+        let existing_idx = self
+            .tabs
+            .iter()
+            .position(|t| {
+                let (u, _) = self.tab_effective_url_and_title(t);
+                u.eq_ignore_ascii_case(url)
+            })
+            .or_else(|| {
+                if target_host.is_empty() {
+                    return None;
+                }
+                self.tabs.iter().position(|t| {
+                    let (u, _) = self.tab_effective_url_and_title(t);
+                    extract_url_host(&u)
+                        .is_some_and(|h| h.eq_ignore_ascii_case(&target_host))
+                })
+            });
+        if let Some(idx) = existing_idx {
+            self.active_idx = idx;
+            unsafe {
+                (self.api.gtk_notebook_set_current_page)(self.notebook, idx as c_int);
+            }
+            self.wake_tab_if_sleeping(idx);
+            self.last_header_key.clear();
+            self.last_sidebar_key.clear();
+            self.sync_active_header();
+            self.sync_workspaces_and_essentials_ui();
+            self.sync_sidebar_tabs_ui();
+            return;
+        }
+        self.create_tab(Some(url), false);
+        self.last_sidebar_key.clear();
+        self.sync_workspaces_and_essentials_ui();
+        self.sync_sidebar_tabs_ui();
+    }
+
+    fn sync_workspaces_and_essentials_ui(&mut self) {
+        if !self.gui {
+            return;
+        }
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        for ws in &self.workspaces.workspaces {
+            let c = self
+                .tabs
+                .iter()
+                .filter(|t| t.workspace_id == ws.id)
+                .count();
+            counts.push((ws.id.clone(), c));
+        }
+        sync_sidebar_workspaces(
+            &self.api,
+            &self.chrome,
+            &self.workspaces.workspaces,
+            &self.workspaces.active_workspace_id,
+            &counts,
+            SidebarWorkspaceCallbacks {
+                on_select: on_sidebar_ws_select,
+                on_action: on_sidebar_ws_action,
+                on_add_clicked: on_sidebar_ws_add_clicked,
+            },
+        );
+
+        let active_url = self
+            .tabs
+            .get(self.active_idx)
+            .map(|t| self.tab_effective_url_and_title(t).0)
+            .unwrap_or_default();
+        let active_host = extract_url_host(&active_url).unwrap_or_default();
+        let mut ess_items: Vec<SidebarEssentialRenderItem> =
+            Vec::with_capacity(self.workspaces.essentials.len());
+        for ess in &self.workspaces.essentials {
+            let ess_url = ess.url.as_str();
+            let ess_host = extract_url_host(ess_url).unwrap_or_default();
+            let mut fav = ptr::null_mut();
+            let mut title = match ess.title.trim().is_empty() {
+                true => ess_host.clone(),
+                false => ess.title.clone(),
+            };
+            for tab in &self.tabs {
+                let (tu, tt) = self.tab_effective_url_and_title(tab);
+                let host_match = !ess_host.is_empty()
+                    && extract_url_host(&tu).is_some_and(|h| h.eq_ignore_ascii_case(&ess_host));
+                if tu.eq_ignore_ascii_case(ess_url) || host_match {
+                    if !tt.trim().is_empty() {
+                        title = tt;
+                    }
+                    if !tab.view.is_null() && tab.sleeping_url.is_none() {
+                        fav = self
+                            .api
+                            .webkit_web_view_get_favicon
+                            .map(|f| unsafe { f(tab.view) })
+                            .unwrap_or(ptr::null_mut());
+                    }
+                    if !fav.is_null() {
+                        break;
+                    }
+                }
+            }
+            let is_active = active_url.eq_ignore_ascii_case(ess_url)
+                || (!ess_host.is_empty() && ess_host.eq_ignore_ascii_case(&active_host));
+            ess_items.push(SidebarEssentialRenderItem {
+                url: ess.url.clone(),
+                title,
+                favicon_surface: fav,
+                is_active,
+            });
+        }
+        sync_sidebar_essentials(
+            &self.api,
+            &self.chrome,
+            &ess_items,
+            &self.tabs_ui_cfg,
+            &self.theme,
+            &self.icon_pack,
+            SidebarEssentialCallbacks {
+                on_activate: on_sidebar_essential_activate,
+                on_action: on_sidebar_essential_action,
+            },
+        );
+    }
+
+    fn restore_saved_session_now(&mut self) -> usize {
+        let saved = self.load_saved_session_tabs();
+        if saved.is_empty() {
+            return 0;
+        }
+        let mut count = 0usize;
+        for entry in saved {
+            if self.lazy_session_restore {
+                let idx = self.create_deferred_tab(&entry.url, &entry.title);
+                if !entry.workspace_id.is_empty()
+                    && self
+                        .workspaces
+                        .workspaces
+                        .iter()
+                        .any(|w| w.id == entry.workspace_id)
+                    && let Some(t) = self.tabs.get_mut(idx)
+                {
+                    t.workspace_id = entry.workspace_id;
+                }
+            } else {
+                let idx = self.create_tab(Some(&entry.url), false);
+                if !entry.workspace_id.is_empty()
+                    && self
+                        .workspaces
+                        .workspaces
+                        .iter()
+                        .any(|w| w.id == entry.workspace_id)
+                    && let Some(t) = self.tabs.get_mut(idx)
+                {
+                    t.workspace_id = entry.workspace_id;
+                }
+            }
+            count += 1;
+        }
+        self.last_sidebar_key.clear();
+        self.sync_workspaces_and_essentials_ui();
+        self.sync_sidebar_tabs_ui();
+        count
     }
 
     fn push_bookmarks_sync(&self, view: *mut c_void, toast: Option<&str>) {
@@ -9178,7 +10086,7 @@ impl EngineState {
         };
 
         let font = resolve_font_spec(&self.data_dir, &self.font_preset);
-        apply_theme_css_with_shell_and_font(
+        apply_theme_css_full(
             &self.api,
             self.chrome.css_provider,
             &self.theme,
@@ -9186,6 +10094,8 @@ impl EngineState {
             Some(&font.gtk_family),
             &self.shell_bg,
             self.shell_bg_image_path.as_deref(),
+            &self.search_bar_cfg,
+            &self.tabs_ui_cfg,
         );
 
         if self.gui && self.shell_bg.mode == "animated" {
@@ -9250,12 +10160,21 @@ impl EngineState {
         self.compact_mode = bcfg.compact_mode;
         self.shell_bg = bcfg.shell_bg.clone();
         self.home_config = bcfg.home.clone();
+        self.search_bar_cfg = bcfg.search_bar.sanitized();
+        self.tabs_ui_cfg = bcfg.tabs_ui.sanitized();
+        self.glance_trigger = bcfg.glance_trigger.clone();
+        self.restore_on_crash = bcfg.restore_on_crash;
+        self.auto_open_pinned_sites = bcfg.auto_open_pinned_sites;
 
         if effect.reload_theme {
             self.apply_live_theme(effect.updated_theme);
         }
         if effect.reload_shell_bg || effect.reload_theme {
             self.sync_shell_bg_live();
+            set_search_bar_chrome_visibility(&self.api, &self.chrome, &self.search_bar_cfg);
+            self.last_sidebar_key.clear();
+            self.sync_workspaces_and_essentials_ui();
+            self.sync_sidebar_tabs_ui();
         }
         if effect.reload_shell_layout {
             if self.compact_mode != prev_compact {
@@ -9340,7 +10259,7 @@ impl EngineState {
         let font = resolve_font_spec(&self.data_dir, &self.font_preset);
         let custom_fonts_css = build_custom_fonts_face_css(&studio.fonts);
         crate::cairo_icons::clear_cairo_icon_cache();
-        apply_theme_css_with_shell_and_font(
+        apply_theme_css_full(
             &self.api,
             self.chrome.css_provider,
             &theme,
@@ -9348,6 +10267,8 @@ impl EngineState {
             Some(&font.gtk_family),
             &self.shell_bg,
             self.shell_bg_image_path.as_deref(),
+            &self.search_bar_cfg,
+            &self.tabs_ui_cfg,
         );
         apply_chrome_icons(
             &self.api,
@@ -9679,6 +10600,7 @@ impl EngineState {
                 entries.push(SavedSessionTab {
                     title: make_clean_tab_title(&title, &url),
                     url,
+                    workspace_id: tab.workspace_id.clone(),
                 });
             }
         }
@@ -10813,11 +11735,11 @@ impl EngineState {
         }
     }
 
-    fn queue_history_visit(&mut self, url: String, title: String) {
+    fn queue_history_visit(&mut self, url: String, title: String, referrer: Option<String>) {
         if self.pending_history_entries.len() >= 32 {
             self.pending_history_entries.remove(0);
         }
-        self.pending_history_entries.push((url, title));
+        self.pending_history_entries.push((url, title, referrer));
         if self.history_flush_timer != 0 {
             unsafe { (self.api.g_source_remove)(self.history_flush_timer) };
             self.history_flush_timer = 0;
@@ -10850,16 +11772,21 @@ impl EngineState {
             self.history_flush_timer = 0;
         }
         let batch = std::mem::take(&mut self.pending_history_entries);
-        for (url, title) in batch {
+        for (url, title, referrer) in batch {
             let _ = record_standalone_history_if_allowed(
                 &self.data_dir,
                 &url,
                 &title,
+                referrer.as_deref(),
                 self.standalone,
                 self.save_history,
                 self.private_mode,
                 false,
             );
+        }
+        if self.gui && !self.private_mode && self.restore_on_crash && self.session_checkpoint_dirty {
+            self.save_session_urls();
+            self.session_checkpoint_dirty = false;
         }
     }
 
@@ -10939,9 +11866,27 @@ impl EngineState {
         if !self.gui || self.chrome.sidebar_tabs_box.is_null() {
             return;
         }
+        let active_ws = self.workspaces.active_workspace_id.clone();
+        let ws_pairs: Vec<(String, String)> = self
+            .workspaces
+            .workspaces
+            .iter()
+            .map(|w| (w.id.clone(), w.name.clone()))
+            .collect();
+        let has_ws_tabs = self.tabs.iter().any(|t| t.workspace_id == active_ws);
         let mut items: Vec<SidebarTabRenderItem> = Vec::with_capacity(self.tabs.len());
-        let mut key = format!("{}|{}|{}|", self.active_idx, self.icon_pack, self.shell_layout);
+        let mut key = format!(
+            "{}|{}|{}|{}|{}|",
+            self.active_idx,
+            self.icon_pack,
+            self.shell_layout,
+            active_ws,
+            self.tabs_ui_cfg.pinned_columns,
+        );
         for (idx, tab) in self.tabs.iter().enumerate() {
+            if has_ws_tabs && tab.workspace_id != active_ws {
+                continue;
+            }
             let is_sleeping = tab.sleeping_url.is_some() || tab.view.is_null();
             let (url, title) = self.tab_effective_url_and_title(tab);
             let clean = make_clean_tab_title(&title, &url);
@@ -10961,6 +11906,8 @@ impl EngineState {
                     .map(|f| unsafe { f(tab.view) != 0 })
                     .unwrap_or(false),
             };
+            let is_pinned = self.workspaces.is_essential(&url);
+            let is_bookmarked = self.bookmarked_urls.contains(&url);
             key.push_str(&tab.id);
             key.push(':');
             key.push_str(&clean);
@@ -10972,6 +11919,8 @@ impl EngineState {
             key.push(if tab.is_loading { 'L' } else { 'I' });
             key.push(if is_playing_audio { 'P' } else { 'Q' });
             key.push(if tab.muted { 'M' } else { 'U' });
+            key.push(if is_pinned { 'E' } else { 'N' });
+            key.push(if is_bookmarked { 'B' } else { 'O' });
             key.push(';');
             items.push(SidebarTabRenderItem {
                 id: tab.id.clone(),
@@ -10983,24 +11932,31 @@ impl EngineState {
                 is_sleeping,
                 is_playing_audio,
                 is_muted: tab.muted,
+                is_pinned,
+                is_bookmarked,
                 container_id: tab.container_id.clone(),
+                workspace_id: tab.workspace_id.clone(),
+                workspaces: ws_pairs.clone(),
             });
         }
         if key == self.last_sidebar_key {
             return;
         }
         self.last_sidebar_key = key;
+        self.sync_workspaces_and_essentials_ui();
         sync_sidebar_tabs(
             &self.api,
             &self.chrome,
             &items,
             &self.theme,
             &self.icon_pack,
+            &self.tabs_ui_cfg,
             SidebarTabCallbacks {
                 on_select_tab: on_sidebar_select_tab,
                 on_close_tab: on_sidebar_close_tab,
                 on_toggle_mute_tab: on_sidebar_toggle_mute_tab,
                 on_context_action: on_sidebar_tab_context_action,
+                on_move_tab_workspace: on_sidebar_move_tab_workspace,
             },
         );
     }
@@ -14007,6 +14963,8 @@ impl EngineState {
             view,
             isolated: is_isolated,
             container_id: resolved_container,
+            workspace_id: self.workspaces.active_workspace_id.clone(),
+            previous_url: String::new(),
             muted: false,
             sleeping_url: None,
             saved_title: String::new(),
@@ -14031,6 +14989,7 @@ impl EngineState {
             page_bg: None,
         });
         self.active_idx = page_idx.min(self.tabs.len().saturating_sub(1));
+        self.session_checkpoint_dirty = true;
         self.sync_tab_bar_visibility();
         self.sync_active_header();
         apply_webkit_focus_state(&self.api, self.window, view, true);
@@ -14060,6 +15019,8 @@ impl EngineState {
                 view: ptr::null_mut(),
                 isolated: false,
                 container_id: "default".to_string(),
+                workspace_id: self.workspaces.active_workspace_id.clone(),
+                previous_url: String::new(),
                 muted: false,
                 sleeping_url: Some(url.to_string()),
                 saved_title: clean_title.clone(),
@@ -17137,6 +18098,16 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         remember_sessions: cfg.remember_sessions,
         save_history: cfg.save_history,
         restore_session: cfg.restore_session,
+        restore_on_crash: cfg.restore_on_crash,
+        auto_open_pinned_sites: cfg.auto_open_pinned_sites,
+        glance_trigger: cfg.glance_trigger.clone(),
+        search_bar_cfg: cfg.search_bar.sanitized(),
+        tabs_ui_cfg: cfg.tabs_ui.sanitized(),
+        workspaces: load_workspace_store(&cfg.data_dir),
+        ws_renaming_id: None,
+        site_permissions: load_site_permissions(&cfg.data_dir),
+        session_checkpoint_dirty: false,
+        recovered_from_crash: false,
         lazy_session_restore: cfg.lazy_session_restore,
         memory_saver_mode: find_memory_saver_preset(&cfg.memory_saver_mode)
             .id
@@ -17226,6 +18197,19 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         permissions_blocked_count: 0,
         idle_hibernate_timer: 0,
     };
+    // Crash-recovery lock file detection (`browser_session_dirty.lock`): if a previous non-private
+    // GUI run exited uncleanly (crash / kill / power loss), automatically restore the checkpoint!
+    let dirty_lock_path = state.data_dir.join(ZBROWSER_SESSION_LOCK_FILENAME);
+    let previous_run_crashed =
+        state.gui && !state.private_mode && dirty_lock_path.exists();
+    if state.gui && !state.private_mode {
+        let marker = format!("pid={}\nstarted={}\n", std::process::id(), current_utc_rfc3339());
+        let _ = write_owner_only_atomic(&dirty_lock_path, marker.as_bytes());
+    }
+    let should_restore_session = state.gui
+        && !state.private_mode
+        && (state.restore_session || (state.restore_on_crash && previous_run_crashed));
+
     let initial_urls = cfg.initial_urls;
     if !initial_urls.is_empty() {
         for raw in &initial_urls {
@@ -17243,17 +18227,28 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
                 state.load_start_page_on_active();
             }
         }
-    } else if state.gui && state.restore_session {
+    } else if should_restore_session {
         let restored = state.load_saved_session_tabs();
         if restored.is_empty() {
             state.create_tab(None, false);
             state.load_start_page_on_active();
         } else {
+            let restored_len = restored.len();
             for (idx, entry) in restored.into_iter().enumerate() {
-                if idx == 0 || !state.lazy_session_restore {
-                    state.create_tab(Some(&entry.url), false);
+                let tab_idx = if idx == 0 || !state.lazy_session_restore {
+                    state.create_tab(Some(&entry.url), false)
                 } else {
-                    state.create_deferred_tab(&entry.url, &entry.title);
+                    state.create_deferred_tab(&entry.url, &entry.title)
+                };
+                if !entry.workspace_id.is_empty()
+                    && state
+                        .workspaces
+                        .workspaces
+                        .iter()
+                        .any(|w| w.id == entry.workspace_id)
+                    && let Some(t) = state.tabs.get_mut(tab_idx)
+                {
+                    t.workspace_id = entry.workspace_id;
                 }
             }
             if state.lazy_session_restore && !state.tabs.is_empty() {
@@ -17261,6 +18256,14 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
                 unsafe {
                     (state.api.gtk_notebook_set_current_page)(state.notebook, 0);
                 }
+            }
+            if previous_run_crashed && !state.restore_session {
+                state.recovered_from_crash = true;
+                update_download_pill(
+                    &state.api,
+                    &state.chrome,
+                    Some(&format!("↻ Restored {restored_len} tab(s) after unexpected exit")),
+                );
             }
         }
     } else {
@@ -17274,6 +18277,8 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
         set_active_custom_icon_pack_override(
             initial_studio.find_icon_pack(&state.icon_pack).cloned(),
         );
+        set_search_bar_chrome_visibility(&state.api, &state.chrome, &state.search_bar_cfg);
+        state.sync_workspaces_and_essentials_ui();
         state.sync_sidebar_tabs_ui();
         state.sync_shield_badge_ui();
         state.sync_tab_bar_visibility();
@@ -17444,6 +18449,7 @@ pub fn run_sidecar(cfg: SidecarLaunchConfig) -> Result<(), String> {
             st.pending_vault_login = None;
             if st.gui && !st.private_mode {
                 st.save_session_urls();
+                let _ = std::fs::remove_file(st.data_dir.join(ZBROWSER_SESSION_LOCK_FILENAME));
             }
             unsafe {
                 if !st.palette_ucm.is_null() {
@@ -17604,6 +18610,7 @@ fn parse_saved_session_tabs(raw: &str) -> Vec<SavedSessionTab> {
         .map(|url| SavedSessionTab {
             title: String::new(),
             url,
+            workspace_id: String::new(),
         })
         .collect()
 }
@@ -17653,6 +18660,7 @@ fn record_standalone_history_if_allowed(
     data_dir: &Path,
     url: &str,
     title: &str,
+    referrer: Option<&str>,
     standalone: bool,
     save_history: bool,
     private_mode: bool,
@@ -17662,7 +18670,7 @@ fn record_standalone_history_if_allowed(
         return false;
     }
     let now = current_utc_rfc3339();
-    record_history_visit_with_timestamp(data_dir, url, title, &now)
+    record_history_visit_with_referrer(data_dir, url, title, referrer, &now)
 }
 
 #[cfg(test)]
@@ -17729,6 +18737,7 @@ mod tests {
             &dir,
             "https://private.example.com",
             "Private",
+            None,
             true,
             true,
             true,
@@ -17738,6 +18747,7 @@ mod tests {
             &dir,
             "https://isolated.example.com",
             "Isolated",
+            None,
             true,
             true,
             false,
@@ -17747,6 +18757,7 @@ mod tests {
             &dir,
             "https://sidecar.example.com",
             "Sidecar",
+            None,
             false,
             true,
             false,
@@ -17756,6 +18767,7 @@ mod tests {
             &dir,
             "https://disabled.example.com",
             "Disabled",
+            None,
             true,
             false,
             false,
@@ -17768,6 +18780,7 @@ mod tests {
             &dir,
             "https://docs.rs/zenko?token=secret999&q=browser",
             "Zenko Docs",
+            Some("https://duckduckgo.com/?q=zenko"),
             true,
             true,
             false,

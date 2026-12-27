@@ -19,13 +19,15 @@ use zenko_browser_core::{
     ZBROWSER_ADBLOCK_LIST_SOURCES, ZBROWSER_ADBLOCK_MAX_WEBKIT_RULES, ZBROWSER_APP_NAME,
     ZBROWSER_CHROME_STYLES, ZBROWSER_CLIPBOARD_AUTOCLEAR_SECS, ZBROWSER_COLOR_MODES,
     ZBROWSER_CONTAINER_PRESETS, ZBROWSER_ENGINE_DESCRIPTORS, ZBROWSER_FONT_PRESETS,
-    ZBROWSER_HOME_ALIGNMENTS, ZBROWSER_HOME_BACKDROPS, ZBROWSER_HOME_SEARCH_RADII,
-    ZBROWSER_HOME_SEARCH_SIZES, ZBROWSER_HOME_SEARCH_VARIANTS, ZBROWSER_HOME_SHORTCUT_COLUMNS,
-    ZBROWSER_HOME_SHORTCUT_STYLES, ZBROWSER_HOME_WIDGET_COLUMNS, ZBROWSER_HOME_WIDGETS,
-    ZBROWSER_ICON_PACKS, ZBROWSER_INTERNAL_MSG_HANDLER, ZBROWSER_IPC_SOCKET_NAME,
-    ZBROWSER_LOGIN_NEVER_FILENAME, ZBROWSER_MEMORY_SAVER_PRESETS, ZBROWSER_SAVED_LOGINS_FILENAME,
-    ZBROWSER_SEARCH_BANGS, ZBROWSER_SEARCH_ENGINES, ZBROWSER_SHELL_BG_ANIMATED,
-    ZBROWSER_SHELL_BG_GRADIENTS, ZBROWSER_SHELL_BG_MODES, ZBROWSER_SHELL_LAYOUTS,
+    ZBROWSER_GLANCE_TRIGGERS, ZBROWSER_HOME_ALIGNMENTS, ZBROWSER_HOME_BACKDROPS,
+    ZBROWSER_HOME_SEARCH_RADII, ZBROWSER_HOME_SEARCH_SIZES, ZBROWSER_HOME_SEARCH_VARIANTS,
+    ZBROWSER_HOME_SHORTCUT_COLUMNS, ZBROWSER_HOME_SHORTCUT_STYLES, ZBROWSER_HOME_WIDGET_COLUMNS,
+    ZBROWSER_HOME_WIDGETS, ZBROWSER_ICON_PACKS, ZBROWSER_INTERNAL_MSG_HANDLER,
+    ZBROWSER_IPC_SOCKET_NAME, ZBROWSER_LAST_SESSION_FILENAME, ZBROWSER_LOGIN_NEVER_FILENAME,
+    ZBROWSER_MEMORY_SAVER_PRESETS, ZBROWSER_SAVED_LOGINS_FILENAME, ZBROWSER_SEARCH_BANGS,
+    ZBROWSER_SEARCH_BAR_DENSITIES, ZBROWSER_SEARCH_BAR_STYLES, ZBROWSER_SEARCH_ENGINES,
+    ZBROWSER_SHELL_BG_ANIMATED, ZBROWSER_SHELL_BG_GRADIENTS, ZBROWSER_SHELL_BG_MODES,
+    ZBROWSER_SHELL_LAYOUTS, ZBROWSER_TABS_DENSITIES, ZBROWSER_TABS_STYLES,
     ZBROWSER_THEME_PRESETS, ZBROWSER_VAULT_AUDIT_MAX_ENTRIES, ZBROWSER_VAULT_ENC_FILENAME,
     ZBROWSER_VAULT_KEY_FILENAME, ZBROWSER_WINDOW_CONTROL_STYLES, find_font_preset,
     list_agent_env_handles, load_bookmark_categories, load_bookmarks_store,
@@ -400,6 +402,12 @@ pub fn build_settings_state_payload_with_vault(
         .map(|&n| json!({ "id": n.to_string(), "label": format!("{n} columns") }))
         .collect();
 
+    let saved_session_count: usize = std::fs::read_to_string(data_dir.join(ZBROWSER_LAST_SESSION_FILENAME))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
+        .map(|v| v.len())
+        .unwrap_or(0);
+
     let mut payload = json!({
         "version": env!("CARGO_PKG_VERSION"),
         "app_name": ZBROWSER_APP_NAME,
@@ -475,6 +483,27 @@ pub fn build_settings_state_payload_with_vault(
         "toast": toast.unwrap_or(""),
     });
     if let Some(obj) = payload.as_object_mut() {
+        obj.insert(
+            "search_bar_styles".into(),
+            json!(ZBROWSER_SEARCH_BAR_STYLES.iter().map(|&(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>()),
+        );
+        obj.insert(
+            "search_bar_densities".into(),
+            json!(ZBROWSER_SEARCH_BAR_DENSITIES.iter().map(|&(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>()),
+        );
+        obj.insert(
+            "tabs_styles".into(),
+            json!(ZBROWSER_TABS_STYLES.iter().map(|&(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>()),
+        );
+        obj.insert(
+            "tabs_densities".into(),
+            json!(ZBROWSER_TABS_DENSITIES.iter().map(|&(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>()),
+        );
+        obj.insert(
+            "glance_triggers".into(),
+            json!(ZBROWSER_GLANCE_TRIGGERS.iter().map(|&(id, label)| json!({ "id": id, "label": label })).collect::<Vec<_>>()),
+        );
+        obj.insert("saved_session_count".into(), json!(saved_session_count));
         obj.insert(
             "local_cdn_stats".into(),
             json!(zenko_browser_core::load_local_cdn_stats(data_dir)),
@@ -2413,6 +2442,11 @@ body.searching .sec.has-matches {{ display: block; }}
   border-radius: 9px;
   flex-shrink: 0;
 }}
+.row.stack .seg-tabs {{
+  margin-top: 10px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}}
 .seg-btn {{
   appearance: none;
   -webkit-appearance: none;
@@ -2930,9 +2964,40 @@ kbd {{
           <div class="row row-toggle" data-search="restore previous session startup tabs reopen">
             <div class="row-copy">
               <div class="row-label">Restore previous session</div>
-              <div class="row-hint">Reopen your last HTTP(S) tabs on launch; skipped in --private windows.</div>
+              <div class="row-hint">Always reopen your last HTTP(S) tabs &amp; workspaces on launch (skipped in --private windows).</div>
             </div>
             <label class="switch"><input type="checkbox" id="cfgRestore" aria-label="Restore previous session" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="crash recovery restore session unexpected exit checkpoint">
+            <div class="row-copy">
+              <div class="row-label">Auto-restore after crash</div>
+              <div class="row-hint">Continuously checkpoints open tabs &amp; restores them automatically if Zenko crashes or closes unexpectedly.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgRestoreOnCrash" aria-label="Auto-restore after crash" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="pinned websites essentials persist startup sidebar grid">
+            <div class="row-copy">
+              <div class="row-label">Keep pinned websites ready</div>
+              <div class="row-hint">Persist pinned websites in the sidebar icon grid across launches for instant 1-click access.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgAutoOpenPinned" aria-label="Keep pinned websites ready" /><span class="slider"></span></label>
+          </div>
+          <div class="row" data-search="session checkpoint restore saved tabs backup">
+            <div class="row-copy">
+              <div class="row-label">Session checkpoint</div>
+              <div class="row-hint" id="sessionCheckpointHint">Saved checkpoint ready for crash recovery.</div>
+            </div>
+            <div class="btn-row">
+              <button class="btn" id="btnSessionCheckpoint" type="button">Save checkpoint</button>
+              <button class="btn primary" id="btnSessionRestoreNow" type="button">Restore saved session</button>
+            </div>
+          </div>
+          <div class="row stack" data-search="glance link preview modal alt click shift click dialog zen">
+            <div class="row-copy">
+              <div class="row-label">Glance link preview trigger</div>
+              <div class="row-hint">Open links in a centered floating modal preview (also available via right-click -&gt; Preview Link).</div>
+            </div>
+            <div class="seg-tabs" id="glanceTriggerGroup" role="radiogroup" aria-label="Glance trigger"></div>
           </div>
           <div class="row" data-search="default window viewport width height size pixels">
             <div class="row-copy">
@@ -3188,6 +3253,79 @@ kbd {{
               <div class="row-hint">Hide the left sidebar and top bar for maximum reading space (toggle anytime with Ctrl+Alt+C).</div>
             </div>
             <label class="switch"><input type="checkbox" id="cfgCompactMode" aria-label="Compact mode" /><span class="slider"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="band">
+        <div class="band-meta">
+          <h2 class="band-title">Search bar &amp; tabs</h2>
+          <p class="band-desc">Customize the desktop URL search bar shape, density, sidebar tab style, and pinned website grid layout.</p>
+          <p class="band-summary" id="sumSearchTabs"></p>
+        </div>
+        <div class="panel">
+          <div class="row stack" data-search="search bar url style rounded pill flat floating address bar">
+            <div class="row-copy">
+              <div class="row-label">Search bar style</div>
+              <div class="row-hint">Shape and elevation of the sidebar and top bar address pill.</div>
+            </div>
+            <div class="seg-tabs" id="sbStyleGroup" role="radiogroup" aria-label="Search bar style"></div>
+          </div>
+          <div class="row stack" data-search="search bar density height compact balanced roomy default tall">
+            <div class="row-copy">
+              <div class="row-label">Search bar height</div>
+              <div class="row-hint">Compact (32px), Balanced (36px), or Roomy (40px).</div>
+            </div>
+            <div class="seg-tabs" id="sbDensityGroup" role="radiogroup" aria-label="Search bar density"></div>
+          </div>
+          <div class="row row-toggle" data-search="search bar shield badge privacy url">
+            <div class="row-copy">
+              <div class="row-label">Show Shield icon in search bar</div>
+              <div class="row-hint">Quick-toggle Zenko Shield protection on the left side of the address bar.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgSbShield" aria-label="Show Shield icon in search bar" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="search bar full url protocol https">
+            <div class="row-copy">
+              <div class="row-label">Show full URL protocol</div>
+              <div class="row-hint">Keep https:// visible in the address bar while browsing.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgSbProtocol" aria-label="Show full URL protocol" /><span class="slider"></span></label>
+          </div>
+          <div class="row stack" data-search="tabs style pill minimal card compact sidebar tabs">
+            <div class="row-copy">
+              <div class="row-label">Sidebar tab style</div>
+              <div class="row-hint">Visual treatment for tabs inside the left sidebar.</div>
+            </div>
+            <div class="seg-tabs" id="tabsStyleGroup" role="radiogroup" aria-label="Sidebar tab style"></div>
+          </div>
+          <div class="row stack" data-search="tabs density compact comfortable spacious row height">
+            <div class="row-copy">
+              <div class="row-label">Tab row density</div>
+              <div class="row-hint">Compact (26px), Comfortable (32px), or Spacious (38px).</div>
+            </div>
+            <div class="seg-tabs" id="tabsDensityGroup" role="radiogroup" aria-label="Tab density"></div>
+          </div>
+          <div class="row stack" data-search="pinned websites grid columns essentials icons sidebar">
+            <div class="row-copy">
+              <div class="row-label">Pinned websites grid columns</div>
+              <div class="row-hint">Responsive icon-only pinned websites layout above Tabs (Auto adapts 1–4 columns).</div>
+            </div>
+            <div class="seg-tabs" id="pinnedColsGroup" role="radiogroup" aria-label="Pinned grid columns"></div>
+          </div>
+          <div class="row row-toggle" data-search="tabs close button hover minimal">
+            <div class="row-copy">
+              <div class="row-label">Reveal tab close button on hover</div>
+              <div class="row-hint">Keep tabs clean until hovered, matching the three-dots menu reveal.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgTabsCloseHover" aria-label="Reveal tab close button on hover" /><span class="slider"></span></label>
+          </div>
+          <div class="row row-toggle" data-search="tabs audio mute indicator badge">
+            <div class="row-copy">
+              <div class="row-label">Show tab audio &amp; mute badge</div>
+              <div class="row-hint">Display inline mute/playing indicator on tabs producing audio.</div>
+            </div>
+            <label class="switch"><input type="checkbox" id="cfgTabsAudio" aria-label="Show tab audio badge" /><span class="slider"></span></label>
           </div>
         </div>
       </div>
@@ -5078,10 +5216,58 @@ function hydrateControls() {{
   if (curEng) document.getElementById('engNote').textContent = curEng.privacy_note;
 
   document.getElementById('cfgRestore').checked = Boolean(cfg.restore_last_session);
+  document.getElementById('cfgRestoreOnCrash').checked = cfg.restore_on_crash !== false;
+  document.getElementById('cfgAutoOpenPinned').checked = cfg.auto_open_pinned_sites !== false;
+  const savedCnt = Number(STATE.saved_session_count || 0);
+  const cpHint = document.getElementById('sessionCheckpointHint');
+  if (cpHint) {{
+    cpHint.textContent = savedCnt > 0
+      ? `${{savedCnt}} HTTP(S) tab(s) saved in crash-recovery checkpoint.`
+      : 'No saved tabs in checkpoint yet — tabs auto-save continuously while browsing.';
+  }}
+  renderSegPills('glanceTriggerGroup', STATE.glance_triggers || [], cfg.glance_trigger || 'alt_click', (val) => {{
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ glance_trigger: val }});
+    saveCurrentSettings(null);
+  }});
+  const sbCfg = Object.assign({{ style: 'rounded', density: 'default', show_shield: true, show_protocol: false }}, cfg.search_bar || {{}});
+  const tbCfg = Object.assign({{ style: 'pill', density: 'comfortable', pinned_columns: 0, close_on_hover: true, show_audio_badge: true }}, cfg.tabs_ui || {{}});
+  document.getElementById('cfgSbShield').checked = sbCfg.show_shield !== false;
+  document.getElementById('cfgSbProtocol').checked = Boolean(sbCfg.show_protocol);
+  document.getElementById('cfgTabsCloseHover').checked = tbCfg.close_on_hover !== false;
+  document.getElementById('cfgTabsAudio').checked = tbCfg.show_audio_badge !== false;
+  renderSegPills('sbStyleGroup', STATE.search_bar_styles || [], sbCfg.style, (val) => {{
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ search_bar: Object.assign({{}}, sbCfg, {{ style: val }}) }});
+    saveCurrentSettings(null);
+  }});
+  renderSegPills('sbDensityGroup', STATE.search_bar_densities || [], sbCfg.density, (val) => {{
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ search_bar: Object.assign({{}}, sbCfg, {{ density: val }}) }});
+    saveCurrentSettings(null);
+  }});
+  renderSegPills('tabsStyleGroup', STATE.tabs_styles || [], tbCfg.style, (val) => {{
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ tabs_ui: Object.assign({{}}, tbCfg, {{ style: val }}) }});
+    saveCurrentSettings(null);
+  }});
+  renderSegPills('tabsDensityGroup', STATE.tabs_densities || [], tbCfg.density, (val) => {{
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ tabs_ui: Object.assign({{}}, tbCfg, {{ density: val }}) }});
+    saveCurrentSettings(null);
+  }});
+  renderSegPills('pinnedColsGroup', [
+    {{ id: '0', label: 'Auto' }},
+    {{ id: '3', label: '3' }},
+    {{ id: '4', label: '4' }},
+    {{ id: '5', label: '5' }},
+  ], String(tbCfg.pinned_columns || 0), (val) => {{
+    STATE.config = Object.assign({{}}, STATE.config || {{}}, {{ tabs_ui: Object.assign({{}}, tbCfg, {{ pinned_columns: Number(val) || 0 }}) }});
+    saveCurrentSettings(null);
+  }});
+  const sumSt = document.getElementById('sumSearchTabs');
+  if (sumSt) {{
+    sumSt.textContent = `Search bar: ${{sbCfg.style}} · ${{sbCfg.density}} · Tabs: ${{tbCfg.style}} · ${{tbCfg.density}}`;
+  }}
   document.getElementById('cfgWidth').value = cfg.viewport_width || 1280;
   document.getElementById('cfgHeight').value = cfg.viewport_height || 840;
   document.getElementById('sumGeneral').textContent =
-    `${{curEng ? curEng.label : 'DuckDuckGo'}} · ${{cfg.viewport_width || 1280}} × ${{cfg.viewport_height || 840}} px · Session restore ${{cfg.restore_last_session ? 'on' : 'off'}}`;
+    `${{curEng ? curEng.label : 'DuckDuckGo'}} · ${{cfg.viewport_width || 1280}} × ${{cfg.viewport_height || 840}} px · Crash restore ${{cfg.restore_on_crash !== false ? 'on' : 'off'}}`;
 
   renderColorModeGrid();
   renderPresetGrid();
@@ -5627,9 +5813,20 @@ function saveCurrentSettings(themePatch) {{
     animated_id: document.getElementById('cfgShellBgAnim').value || 'aurora_drift',
     dim: Math.max(0, Math.min(90, Number(document.getElementById('cfgShellBgDim').value) || 0)),
   }};
+  const curSbCfg = Object.assign({{ style: 'rounded', density: 'default', show_shield: true, show_protocol: false }}, (STATE.config && STATE.config.search_bar) || {{}});
+  curSbCfg.show_shield = document.getElementById('cfgSbShield') ? document.getElementById('cfgSbShield').checked : true;
+  curSbCfg.show_protocol = document.getElementById('cfgSbProtocol') ? document.getElementById('cfgSbProtocol').checked : false;
+  const curTbCfg = Object.assign({{ style: 'pill', density: 'comfortable', pinned_columns: 0, close_on_hover: true, show_audio_badge: true }}, (STATE.config && STATE.config.tabs_ui) || {{}});
+  curTbCfg.close_on_hover = document.getElementById('cfgTabsCloseHover') ? document.getElementById('cfgTabsCloseHover').checked : true;
+  curTbCfg.show_audio_badge = document.getElementById('cfgTabsAudio') ? document.getElementById('cfgTabsAudio').checked : true;
   const patch = {{
     search_engine: document.getElementById('cfgSearch').value,
     restore_last_session: document.getElementById('cfgRestore').checked,
+    restore_on_crash: document.getElementById('cfgRestoreOnCrash') ? document.getElementById('cfgRestoreOnCrash').checked : true,
+    auto_open_pinned_sites: document.getElementById('cfgAutoOpenPinned') ? document.getElementById('cfgAutoOpenPinned').checked : true,
+    glance_trigger: (STATE.config && STATE.config.glance_trigger) || 'alt_click',
+    search_bar: curSbCfg,
+    tabs_ui: curTbCfg,
     lazy_session_restore: document.getElementById('cfgLazyRestore').checked,
     memory_saver_mode: document.getElementById('cfgMemorySaver').value || 'balanced',
     bfcache_enabled: document.getElementById('cfgBfcache').checked,
@@ -5682,6 +5879,11 @@ function saveCurrentSettings(themePatch) {{
     color_mode: patch.color_mode,
     shell_layout: patch.shell_layout,
     shell_bg: shellBgCfg,
+    search_bar: curSbCfg,
+    tabs_ui: curTbCfg,
+    glance_trigger: patch.glance_trigger,
+    restore_on_crash: patch.restore_on_crash,
+    auto_open_pinned_sites: patch.auto_open_pinned_sites,
     home: homeCfg,
   }});
   applyLiveCssVars(nextTheme);
@@ -5990,8 +6192,31 @@ function renderHomePreview(hc, th) {{
   }}
 }}
 
+function renderSegPills(containerId, items, activeId, onPick) {{
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  while (el.firstChild) el.removeChild(el.firstChild);
+  (items || []).forEach((it) => {{
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'seg-btn' + (String(it.id) === String(activeId) ? ' active' : '');
+    btn.textContent = it.label || it.id;
+    btn.setAttribute('aria-checked', String(String(it.id) === String(activeId)));
+    btn.addEventListener('click', () => {{
+      if (btn.classList.contains('active')) return;
+      Array.from(el.children).forEach((c) => {{
+        c.classList.toggle('active', c === btn);
+        c.setAttribute('aria-checked', String(c === btn));
+      }});
+      onPick(String(it.id));
+    }});
+    el.appendChild(btn);
+  }});
+}}
+
 [
-  'cfgRestore', 'cfgLazyRestore', 'cfgBfcache', 'cfgHoverPreconnect',
+  'cfgRestore', 'cfgRestoreOnCrash', 'cfgAutoOpenPinned', 'cfgLazyRestore', 'cfgBfcache', 'cfgHoverPreconnect',
+  'cfgSbShield', 'cfgSbProtocol', 'cfgTabsCloseHover', 'cfgTabsAudio',
   'cfgWidth', 'cfgHeight', 'cfgCompactMode',
   'cfgShellBgImageUrl', 'cfgShellBgDim',
   'cfgHomeClock', 'cfgHomeClock24', 'cfgHomeDate', 'cfgHomeGreeting',
@@ -6004,6 +6229,13 @@ function renderHomePreview(hc, th) {{
 ].forEach((id) => {{
   const el = document.getElementById(id);
   if (el) el.addEventListener('change', () => saveCurrentSettings(null));
+}});
+
+document.getElementById('btnSessionRestoreNow')?.addEventListener('click', () => {{
+  postInternal({{ op: 'session_restore_now' }});
+}});
+document.getElementById('btnSessionCheckpoint')?.addEventListener('click', () => {{
+  postInternal({{ op: 'session_save_checkpoint' }});
 }});
 
 document.getElementById('cfgHomeGreeting').addEventListener('input', (e) => {{

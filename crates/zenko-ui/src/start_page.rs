@@ -3789,12 +3789,14 @@ mod tests {
                 title: "Tokio Docs".into(),
                 visited_at: "2026-12-20T00:00:00Z".into(),
                 visit_count: 1,
+                ..BrowserHistoryEntry::default()
             },
             BrowserHistoryEntry {
                 url: "https://youtube.com/".into(),
                 title: "YouTube".into(),
                 visited_at: "2026-12-19T00:00:00Z".into(),
                 visit_count: 25,
+                ..BrowserHistoryEntry::default()
             },
         ];
         let _ = std::fs::write(

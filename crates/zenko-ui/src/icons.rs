@@ -182,6 +182,11 @@ pub enum ChromeIcon {
     Edit,
     MoveFolder,
     BookmarkPlus,
+    Sliders,
+    MoreHorizontal,
+    History,
+    Layers,
+    ExternalLink,
 }
 
 impl ChromeIcon {
@@ -236,6 +241,11 @@ impl ChromeIcon {
             Self::Edit => "edit",
             Self::MoveFolder => "move_folder",
             Self::BookmarkPlus => "bookmark_plus",
+            Self::Sliders => "sliders",
+            Self::MoreHorizontal => "more_horizontal",
+            Self::History => "history",
+            Self::Layers => "layers",
+            Self::ExternalLink => "external_link",
         }
     }
 
@@ -329,6 +339,17 @@ fn extended_icon_inner_svg(pack: IconPackStyle, icon: ChromeIcon) -> Option<&'st
         ChromeIcon::Edit => r#"<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>"#,
         ChromeIcon::MoveFolder => r#"<path d="M7 10l-4 4 4 4"/><path d="M3 14h11"/><path d="M17 6l4 4-4 4"/><path d="M21 10H10"/>"#,
         ChromeIcon::BookmarkPlus => r#"<path d="M6 4h12a1 1 0 0 1 1 1v16l-7-4-7 4V5a1 1 0 0 1 1-1z"/><path d="M12 8v5M9.5 10.5h5"/>"#,
+        ChromeIcon::Sliders => r#"<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--bg, #0a0a0b)"/><circle cx="15" cy="17" r="2.2" fill="var(--bg, #0a0a0b)"/>"#,
+        ChromeIcon::MoreHorizontal => r#"<circle cx="5.5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor" stroke="none"/>"#,
+        ChromeIcon::History => match duotone {
+            true => r#"<circle cx="6" cy="7" r="2.6" fill="currentColor" fill-opacity="0.24"/><circle cx="18" cy="7" r="2.6" fill="currentColor" fill-opacity="0.24"/><circle cx="12" cy="17.5" r="2.8" fill="currentColor" fill-opacity="0.24"/><path d="M8.5 7.5h7M7.4 9.2l3.4 5.9M16.6 9.2l-3.4 5.9"/>"#,
+            false => r#"<circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="7" r="2.5"/><circle cx="12" cy="17.5" r="2.7"/><path d="M8.5 7h7M7.3 9.2l3.4 5.9M16.7 9.2l-3.4 5.9"/>"#,
+        },
+        ChromeIcon::Layers => match duotone {
+            true => r#"<polygon fill="currentColor" fill-opacity="0.2" points="12 3 21 8 12 13 3 8 12 3"/><path d="M3 12.5l9 5 9-5M3 17l9 5 9-5"/>"#,
+            false => r#"<polygon points="12 3 21 8 12 13 3 8 12 3"/><path d="M3 12.5l9 5 9-5M3 17l9 5 9-5"/>"#,
+        },
+        ChromeIcon::ExternalLink => r#"<path d="M14 4h6v6"/><path d="M20 4l-9.5 9.5"/><path d="M18 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4.5"/>"#,
         _ => return None,
     })
 }

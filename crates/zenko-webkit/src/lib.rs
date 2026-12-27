@@ -37,8 +37,8 @@ pub mod engine_cross;
 pub mod install_cross;
 
 pub use zenko_ui::{
-    devtools, icons, internal_pages, palette, palette_ranker, protocol, reader, sidebar_shell,
-    start_page, tui,
+    devtools, history_graph, icons, internal_pages, palette, palette_ranker, protocol, reader,
+    sidebar_shell, start_page, tui,
 };
 
 use std::path::PathBuf;
@@ -1498,6 +1498,11 @@ pub fn run_cli(default_standalone: bool) {
         let compact_mode = zcfg.browser.compact_mode;
         let forgetful_domains = zcfg.browser.forgetful_domains.clone();
         let https_http_allowlist = zcfg.browser.https_http_allowlist.clone();
+        let restore_on_crash = zcfg.browser.restore_on_crash;
+        let auto_open_pinned_sites = zcfg.browser.auto_open_pinned_sites;
+        let glance_trigger = zcfg.browser.glance_trigger.clone();
+        let search_bar = zcfg.browser.search_bar.sanitized();
+        let tabs_ui = zcfg.browser.tabs_ui.sanitized();
         let lazy_session_restore = zcfg.browser.lazy_session_restore;
         let memory_saver_mode = zcfg.browser.memory_saver_mode.clone();
         let bfcache_enabled = zcfg.browser.bfcache_enabled;
@@ -1539,6 +1544,11 @@ pub fn run_cli(default_standalone: bool) {
             remember_sessions,
             save_history,
             restore_session,
+            restore_on_crash,
+            auto_open_pinned_sites,
+            glance_trigger,
+            search_bar,
+            tabs_ui,
             lazy_session_restore,
             memory_saver_mode,
             bfcache_enabled,

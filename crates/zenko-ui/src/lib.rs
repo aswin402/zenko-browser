@@ -3,6 +3,7 @@
 //! shared cleanly across Linux (`WebKit2GTK`), macOS (`WKWebView`), and Windows (`WebView2`).
 
 pub mod devtools;
+pub mod history_graph;
 pub mod home_backgrounds;
 pub mod icons;
 pub mod internal_pages;

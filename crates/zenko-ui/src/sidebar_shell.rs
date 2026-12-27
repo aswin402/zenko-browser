@@ -64,6 +64,7 @@ pub fn render_sidebar_shell_html(
         "command": ico(ChromeIcon::Command),
         "reload": ico(ChromeIcon::Reload),
         "shield": ico(ChromeIcon::Shield),
+        "sliders": ico(ChromeIcon::Sliders),
         "star": ico(ChromeIcon::Bookmark),
         "star_filled": ico(ChromeIcon::BookmarkFilled),
         "back": ico(ChromeIcon::Back),
@@ -72,7 +73,8 @@ pub fn render_sidebar_shell_html(
         "forward": ico(ChromeIcon::Forward),
         "reader": ico(ChromeIcon::Reader),
         "camera": ico(ChromeIcon::Camera),
-        "devtools": ico(ChromeIcon::DevTools),
+        "history": ico(ChromeIcon::History),
+        "more": ico(ChromeIcon::MoreHorizontal),
         "takeover": ico(ChromeIcon::Pause),
         "takeover_play": ico(ChromeIcon::Play),
         "pin": ico(ChromeIcon::Pin),
@@ -457,36 +459,70 @@ body[data-shell-bg="custom"] .tab-row.active {{
   cursor: pointer;
 }}
 .status-pill:hover {{ color: var(--text); border-color: var(--accent); }}
-.util-row {{
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-  padding-top: 8px;
-  margin-top: 6px;
-  border-top: 1px solid var(--border);
+.ws-bar {{
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-bottom: 6px;
 }}
-.settings-btn {{
-  appearance: none;
-  width: 100%;
-  height: 34px;
-  margin-top: 4px;
-  border-radius: 10px;
+.ws-pill {{
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  font: inherit;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+  font: 500 11px var(--font-ui);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }}
-.settings-btn:hover {{
+.ws-pill:hover {{ background: var(--surface); border-color: var(--border); color: var(--text); }}
+.ws-pill.active {{ background: var(--surface); border-color: var(--accent); color: var(--text); font-weight: 600; }}
+.ws-add {{
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}}
+.ws-add:hover {{ background: var(--surface); border-color: var(--border); color: var(--text); }}
+.ess-grid {{
+  display: grid;
+  grid-template-columns: repeat(var(--ess-cols, 4), minmax(0, 1fr));
+  gap: 5px;
+  padding: 2px 0 8px 0;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}}
+.ess-tile {{
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
   background: var(--surface);
-  border-color: var(--border);
-  color: var(--text);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}}
+.ess-tile:hover {{ border-color: var(--muted); color: var(--text); }}
+.ess-tile.active {{ border-color: var(--accent); color: var(--text); }}
+.util-row {{
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 3px;
+  padding-top: 8px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
 }}
 .hidden {{ display: none !important; }}
 
@@ -603,10 +639,12 @@ body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
     </div>
   </div>
 
+  <div class="ws-bar" id="wsBar"></div>
+
   <div class="url-pill">
     <button class="url-side shield" id="btnShield" title="Zenko Privacy Shield"></button>
     <input id="urlInput" type="text" autocomplete="off" spellcheck="false" placeholder="Search or URL — Ctrl+L" aria-label="Address bar" />
-    <button class="url-side star" id="btnStar" title="Bookmark current page"></button>
+    <button class="url-side star" id="btnSiteSettings" title="Site Settings & Permissions"></button>
   </div>
 
   <div class="quick-row">
@@ -617,6 +655,7 @@ body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
   </div>
 
   <div id="tabsPane" style="display:flex;flex-direction:column;flex:1;min-height:0">
+    <div class="ess-grid hidden" id="essGrid"></div>
     <div class="sec-head"><span class="sec-lbl">Tabs</span></div>
     <div class="scroll-area" id="tabsList"></div>
   </div>
@@ -657,14 +696,11 @@ body[data-layout="top_bar"] .settings-btn > span:last-child {{ display: none; }}
   <div class="util-row">
     <button class="quick-btn" id="btnReader" title="Reader Mode (F9)"></button>
     <button class="quick-btn" id="btnShot" title="Capture Screenshot"></button>
-    <button class="quick-btn" id="btnDevTools" title="DevTools & Web Studio (F12)"></button>
+    <button class="quick-btn" id="btnHistory" title="History Graph (Ctrl+H)"></button>
     <button class="quick-btn" id="btnTakeover" title="Pause / Resume AI Takeover"></button>
     <button class="quick-btn" id="btnPin" title="Pin Left Sidebar"></button>
+    <button class="quick-btn" id="btnSettings" title="Browser Settings (Ctrl+,)"></button>
   </div>
-
-  <button class="settings-btn" id="btnSettings" title="Browser Settings">
-    <span id="icoSettings"></span><span>Settings</span>
-  </button>
 </div>
 <script>
 const ICONS = {icons_json};
@@ -696,11 +732,11 @@ function mountStaticIcons() {{
   const map = {{
     btnMin: 'win_min', btnMax: 'win_max', btnCloseWin: 'win_close',
     btnHome: 'home', btnPalette: 'command', btnReload: 'reload',
-    btnShield: 'shield', btnBack: 'back', btnNewTab: 'plus',
+    btnShield: 'shield', btnSiteSettings: 'sliders', btnBack: 'back', btnNewTab: 'plus',
     btnBmToggle: 'bookmarks', btnForward: 'forward',
     btnBmAddPage: 'bm_plus', btnBmNewFolder: 'folder_plus', btnBmClose: 'close_sm',
-    btnReader: 'reader', btnShot: 'camera', btnDevTools: 'devtools',
-    btnTakeover: 'takeover', btnPin: 'pin', icoSettings: 'settings'
+    btnReader: 'reader', btnShot: 'camera', btnHistory: 'history',
+    btnTakeover: 'takeover', btnPin: 'pin', btnSettings: 'settings'
   }};
   for (const [id, k] of Object.entries(map)) {{
     const el = document.getElementById(id);
@@ -715,15 +751,26 @@ function renderState() {{
     const u = String(STATE.active_url || '');
     urlEl.value = (u === 'zenko://home' || u === 'about:blank') ? '' : u;
   }}
-  const star = document.getElementById('btnStar');
-  star.innerHTML = STATE.active_bookmarked ? ICONS.star_filled : ICONS.star;
-  star.classList.toggle('on', !!STATE.active_bookmarked);
+  const wsBar = document.getElementById('wsBar');
+  const wss = STATE.workspaces || [];
+  if (wsBar) {{
+    wsBar.innerHTML = wss.map((w) => `<button class="ws-pill${{w.id === STATE.active_workspace_id ? ' active' : ''}}" data-ws-id="${{esc(w.id)}}" title="${{esc(w.name)}}">${{esc(w.name)}}</button>`).join('') +
+      `<button class="ws-add" id="btnWsAdd" title="New Workspace">+</button>`;
+  }}
+
+  const essGrid = document.getElementById('essGrid');
+  const ess = STATE.essentials || [];
+  if (essGrid) {{
+    essGrid.classList.toggle('hidden', ess.length === 0);
+    const cols = STATE.pinned_columns || Math.min(4, Math.max(1, ess.length));
+    essGrid.style.setProperty('--ess-cols', String(cols));
+    essGrid.innerHTML = ess.map((u) => `<button class="ess-tile${{u === STATE.active_url ? ' active' : ''}}" data-ess-url="${{esc(u)}}" title="${{esc(u)}}">${{ICONS.globe}}</button>`).join('');
+  }}
 
   const bmOpen = !!STATE.bookmarks_open;
   document.getElementById('tabsPane').classList.toggle('hidden', bmOpen);
   document.getElementById('bmPane').classList.toggle('hidden', !bmOpen);
   document.getElementById('btnBmToggle').classList.toggle('active', bmOpen);
-  document.getElementById('btnDevTools').classList.toggle('active', !!STATE.devtools_open);
   document.getElementById('btnPin').classList.toggle('active', !!STATE.sidebar_pinned);
   document.getElementById('btnTakeover').classList.toggle('active', !!STATE.human_takeover);
 
@@ -733,14 +780,17 @@ function renderState() {{
   tabsList.innerHTML = tabs.map((t) => {{
     const iconSvg = (t.url || '').startsWith('zenko://settings')
       ? ICONS.settings
-      : (t.url || '').startsWith('zenko://home')
-        ? ICONS.home
-        : ICONS.globe;
+      : (t.url || '').startsWith('zenko://history')
+        ? ICONS.history
+        : (t.url || '').startsWith('zenko://home')
+          ? ICONS.home
+          : ICONS.globe;
     const cls = 'tab-row' + (t.active ? ' active' : '') + (t.suspended ? ' sleeping' : '');
     return `<div class="${{cls}}" data-tab-id="${{esc(t.id)}}" title="${{esc(t.url || t.title)}}">
       <span class="tab-ico">${{iconSvg}}</span>
       <span class="tab-title">${{esc(t.title || t.url || 'New Tab')}}</span>
       ${{t.muted ? `<button class="row-mini" data-mute-id="${{esc(t.id)}}" title="Unmute">${{ICONS.volume_mute}}</button>` : ''}}
+      <button class="row-mini" data-more-id="${{esc(t.id)}}" title="Tab menu (Pin, Bookmark, Glance)">${{ICONS.more}}</button>
       <button class="row-mini del" data-close-id="${{esc(t.id)}}" title="Close tab">${{ICONS.close_sm}}</button>
     </div>`;
   }}).join('');
@@ -1111,10 +1161,10 @@ document.getElementById('dragBar').addEventListener('mousedown', (e) => {{
 const clicks = {{
   btnMin: 'win_minimize', btnMax: 'win_maximize', btnCloseWin: 'win_close',
   btnHome: 'open_home', btnPalette: 'open_palette', btnReload: 'reload',
-  btnShield: 'open_settings_privacy', btnStar: 'toggle_bookmark',
+  btnShield: 'open_settings_privacy', btnSiteSettings: 'site_settings_popover',
   btnBack: 'back', btnNewTab: 'new_tab', btnBmToggle: 'toggle_bookmarks_panel',
   btnForward: 'forward', btnBmAddPage: 'bm_add_current', btnBmClose: 'toggle_bookmarks_panel',
-  btnReader: 'reader_toggle', btnShot: 'screenshot', btnDevTools: 'devtools_toggle',
+  btnReader: 'reader_toggle', btnShot: 'screenshot', btnHistory: 'open_history',
   btnTakeover: 'takeover_toggle', btnPin: 'toggle_sidebar_pin', btnSettings: 'open_settings'
 }};
 for (const [id, op] of Object.entries(clicks)) {{
@@ -1199,9 +1249,22 @@ document.getElementById('bmFolderInput').addEventListener('keydown', (e) => {{
   if (e.key === 'Escape') document.getElementById('bmFolderBar').classList.remove('open');
 }});
 
+document.getElementById('wsBar').addEventListener('click', (e) => {{
+  const ws = e.target.closest('[data-ws-id]');
+  if (ws) {{ post('workspace_select', {{ id: ws.dataset.wsId }}); return; }}
+  if (e.target.closest('#btnWsAdd')) {{ post('workspace_create'); }}
+}});
+
+document.getElementById('essGrid').addEventListener('click', (e) => {{
+  const tile = e.target.closest('[data-ess-url]');
+  if (tile) post('essential_activate', {{ url: tile.dataset.essUrl }});
+}});
+
 document.getElementById('tabsList').addEventListener('click', (e) => {{
   const close = e.target.closest('[data-close-id]');
   if (close) {{ e.stopPropagation(); post('close_tab', {{ id: close.dataset.closeId }}); return; }}
+  const more = e.target.closest('[data-more-id]');
+  if (more) {{ e.stopPropagation(); post('tab_menu', {{ id: more.dataset.moreId }}); return; }}
   const mute = e.target.closest('[data-mute-id]');
   if (mute) {{ e.stopPropagation(); post('toggle_mute', {{ id: mute.dataset.muteId }}); return; }}
   const row = e.target.closest('[data-tab-id]');

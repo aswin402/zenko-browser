@@ -14,10 +14,10 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use zenko_browser_core::{
-    BrowserConfig, BrowserThemeColors, CustomBackgroundSpec, CustomFontSpec, CustomIconPackSpec,
-    CustomWidgetSpec, HomePageConfig, ShellAnimLayer, ShellBackgroundConfig,
-    StandaloneBrowserSettings, ZBROWSER_CUSTOMIZE_OPS, ZBROWSER_HOME_BACKDROPS,
-    ZBROWSER_HOME_WIDGETS, custom_studio_summary_json, delete_custom_background,
+    BrowserConfig, BrowserThemeColors, ChromeSearchBarConfig, ChromeTabsConfig,
+    CustomBackgroundSpec, CustomFontSpec, CustomIconPackSpec, CustomWidgetSpec, HomePageConfig,
+    ShellAnimLayer, ShellBackgroundConfig, StandaloneBrowserSettings, ZBROWSER_CUSTOMIZE_OPS,
+    ZBROWSER_HOME_BACKDROPS, ZBROWSER_HOME_WIDGETS, custom_studio_summary_json, delete_custom_background,
     delete_custom_font, delete_custom_icon_pack, delete_custom_widget, expand_local_asset_path,
     find_theme_preset, import_font_asset_from_data_url, import_font_asset_from_local_path,
     load_custom_studio, resolve_is_dark_mode, resolve_theme_for_mode,
@@ -320,7 +320,12 @@ pub fn execute_customize_op(
                     "icon_pack": settings.browser.icon_pack,
                     "shell_layout": settings.browser.shell_layout,
                     "compact_mode": settings.browser.compact_mode,
+                    "restore_on_crash": settings.browser.restore_on_crash,
+                    "auto_open_pinned_sites": settings.browser.auto_open_pinned_sites,
+                    "glance_trigger": settings.browser.glance_trigger,
                     "shell_bg": settings.browser.shell_bg,
+                    "search_bar": settings.browser.search_bar,
+                    "tabs_ui": settings.browser.tabs_ui,
                     "home": settings.browser.home,
                 },
                 "theme": settings.browser_theme,
@@ -420,6 +425,44 @@ pub fn execute_customize_op(
                 settings.browser.home = merge_home_patch(&settings.browser.home, hp, data_dir);
                 effect.reload_home = true;
             }
+            if let Some(sb) = patch.get("search_bar") {
+                let mut cur = serde_json::to_value(&settings.browser.search_bar).unwrap_or_else(|_| json!({}));
+                if let (Some(dst), Some(src)) = (cur.as_object_mut(), sb.as_object()) {
+                    for (k, v) in src {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+                if let Ok(parsed) = serde_json::from_value::<ChromeSearchBarConfig>(cur) {
+                    settings.browser.search_bar = parsed.sanitized();
+                    effect.reload_shell_bg = true;
+                }
+            }
+            if let Some(tb) = patch.get("tabs_ui") {
+                let mut cur = serde_json::to_value(&settings.browser.tabs_ui).unwrap_or_else(|_| json!({}));
+                if let (Some(dst), Some(src)) = (cur.as_object_mut(), tb.as_object()) {
+                    for (k, v) in src {
+                        dst.insert(k.clone(), v.clone());
+                    }
+                }
+                if let Ok(parsed) = serde_json::from_value::<ChromeTabsConfig>(cur) {
+                    settings.browser.tabs_ui = parsed.sanitized();
+                    effect.reload_shell_bg = true;
+                }
+            }
+            if let Some(gt) = patch.get("glance_trigger").and_then(Value::as_str) {
+                settings.browser.glance_trigger = match gt.trim().to_ascii_lowercase().as_str() {
+                    "shift_click" => "shift_click",
+                    "alt_or_shift" => "alt_or_shift",
+                    _ => "alt_click",
+                }
+                .to_string();
+            }
+            if let Some(v) = patch.get("restore_on_crash").and_then(Value::as_bool) {
+                settings.browser.restore_on_crash = v;
+            }
+            if let Some(v) = patch.get("auto_open_pinned_sites").and_then(Value::as_bool) {
+                settings.browser.auto_open_pinned_sites = v;
+            }
             if let Some(shortcuts) = patch.get("shortcuts").and_then(Value::as_array) {
                 for sc in shortcuts {
                     let url = sc.get("url").and_then(Value::as_str).unwrap_or("");
@@ -448,6 +491,10 @@ pub fn execute_customize_op(
                     "icon_pack": settings.browser.icon_pack,
                     "shell_layout": settings.browser.shell_layout,
                     "shell_bg": settings.browser.shell_bg,
+                    "search_bar": settings.browser.search_bar,
+                    "tabs_ui": settings.browser.tabs_ui,
+                    "glance_trigger": settings.browser.glance_trigger,
+                    "restore_on_crash": settings.browser.restore_on_crash,
                     "home": settings.browser.home,
                 },
                 "theme": settings.browser_theme,

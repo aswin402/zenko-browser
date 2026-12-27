@@ -511,6 +511,193 @@ fn default_menu_position() -> String {
     ZBROWSER_DEFAULT_MENU_POSITION.to_string()
 }
 
+/// Customizable desktop URL / Search Bar appearance (`[browser.search_bar]` in `zenko.toml`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChromeSearchBarConfig {
+    /// Visual style (`pill` | `rounded` | `flat` | `floating`).
+    #[serde(default = "default_chrome_search_style")]
+    pub style: String,
+    /// Bar height density (`compact` | `default` | `tall`).
+    #[serde(default = "default_chrome_search_density")]
+    pub density: String,
+    /// Show Zenko Shield quick button on the left side of the address bar.
+    #[serde(default = "default_true")]
+    pub show_shield: bool,
+    /// Show full `https://` URL vs clean domain highlight.
+    #[serde(default = "default_true")]
+    pub show_protocol: bool,
+}
+
+impl Default for ChromeSearchBarConfig {
+    fn default() -> Self {
+        Self {
+            style: default_chrome_search_style(),
+            density: default_chrome_search_density(),
+            show_shield: true,
+            show_protocol: true,
+        }
+    }
+}
+
+impl ChromeSearchBarConfig {
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let s_lc = self.style.trim().to_ascii_lowercase();
+        let style = ZBROWSER_SEARCH_BAR_STYLES
+            .iter()
+            .find(|(k, _)| *k == s_lc)
+            .map_or_else(default_chrome_search_style, |(k, _)| (*k).to_string());
+        let d_lc = self.density.trim().to_ascii_lowercase();
+        let density = ZBROWSER_SEARCH_BAR_DENSITIES
+            .iter()
+            .find(|(k, _)| *k == d_lc)
+            .map_or_else(default_chrome_search_density, |(k, _)| (*k).to_string());
+        Self {
+            style,
+            density,
+            show_shield: self.show_shield,
+            show_protocol: self.show_protocol,
+        }
+    }
+}
+
+fn default_chrome_search_style() -> String {
+    "rounded".to_string()
+}
+fn default_chrome_search_density() -> String {
+    "default".to_string()
+}
+
+/// Customizable Sidebar Tabs & Pinned Essentials Grid appearance (`[browser.tabs_ui]` in `zenko.toml`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChromeTabsConfig {
+    /// Tab row style (`pill` | `minimal` | `card` | `compact`).
+    #[serde(default = "default_chrome_tabs_style")]
+    pub style: String,
+    /// Tab row vertical spacing (`compact` | `comfortable` | `spacious`).
+    #[serde(default = "default_chrome_tabs_density")]
+    pub density: String,
+    /// Pinned websites grid columns (`0` = responsive auto, or `3`..=`5`).
+    #[serde(default)]
+    pub pinned_columns: u8,
+    /// Reveal tab close (`×`) and menu (`⋯`) buttons on hover only.
+    #[serde(default = "default_true")]
+    pub close_on_hover: bool,
+    /// Show playing audio / mute badges on tabs.
+    #[serde(default = "default_true")]
+    pub show_audio_badge: bool,
+}
+
+impl Default for ChromeTabsConfig {
+    fn default() -> Self {
+        Self {
+            style: default_chrome_tabs_style(),
+            density: default_chrome_tabs_density(),
+            pinned_columns: 0,
+            close_on_hover: true,
+            show_audio_badge: true,
+        }
+    }
+}
+
+impl ChromeTabsConfig {
+    #[must_use]
+    pub fn sanitized(&self) -> Self {
+        let s_lc = self.style.trim().to_ascii_lowercase();
+        let style = ZBROWSER_TABS_STYLES
+            .iter()
+            .find(|(k, _)| *k == s_lc)
+            .map_or_else(default_chrome_tabs_style, |(k, _)| (*k).to_string());
+        let d_lc = self.density.trim().to_ascii_lowercase();
+        let density = ZBROWSER_TABS_DENSITIES
+            .iter()
+            .find(|(k, _)| *k == d_lc)
+            .map_or_else(default_chrome_tabs_density, |(k, _)| (*k).to_string());
+        let pinned_columns = match self.pinned_columns {
+            3..=5 => self.pinned_columns,
+            _ => 0,
+        };
+        Self {
+            style,
+            density,
+            pinned_columns,
+            close_on_hover: self.close_on_hover,
+            show_audio_badge: self.show_audio_badge,
+        }
+    }
+}
+
+fn default_chrome_tabs_style() -> String {
+    "pill".to_string()
+}
+fn default_chrome_tabs_density() -> String {
+    "comfortable".to_string()
+}
+fn default_glance_trigger() -> String {
+    "alt_click".to_string()
+}
+
+/// Per-origin user permission policy (`ask` | `allow` | `block`), stored owner-only `0600`
+/// in `~/.zenko/browser_site_permissions.json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SitePermissionsStore {
+    #[serde(default)]
+    pub hosts: std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+}
+
+impl SitePermissionsStore {
+    pub fn get(&self, host: &str, key: &str) -> &str {
+        let h = host.trim().to_ascii_lowercase();
+        self.hosts
+            .get(&h)
+            .and_then(|m| m.get(key))
+            .map(String::as_str)
+            .unwrap_or("block")
+    }
+
+    pub fn set(&mut self, host: &str, key: &str, decision: &str) -> String {
+        let h = host.trim().to_ascii_lowercase();
+        let norm = match decision.trim().to_ascii_lowercase().as_str() {
+            "allow" => "allow",
+            "ask" => "ask",
+            _ => "block",
+        }
+        .to_string();
+        if !h.is_empty() && ZBROWSER_SITE_PERMISSION_KEYS.iter().any(|(k, _)| *k == key) {
+            let entry = self.hosts.entry(h).or_default();
+            entry.insert(key.to_string(), norm.clone());
+        }
+        norm
+    }
+
+    pub fn cycle(&mut self, host: &str, key: &str) -> String {
+        let next = match self.get(host, key) {
+            "block" => "allow",
+            "allow" => "ask",
+            _ => "block",
+        };
+        self.set(host, key, next)
+    }
+
+    pub fn clear_host(&mut self, host: &str) {
+        self.hosts.remove(&host.trim().to_ascii_lowercase());
+    }
+}
+
+pub fn load_site_permissions(data_dir: &Path) -> SitePermissionsStore {
+    let path = data_dir.join(ZBROWSER_SITE_PERMISSIONS_FILENAME);
+    std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<SitePermissionsStore>(&raw).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_site_permissions(data_dir: &Path, store: &SitePermissionsStore) -> Result<()> {
+    std::fs::create_dir_all(data_dir)?;
+    let bytes = serde_json::to_vec_pretty(store)?;
+    write_owner_only_atomic(&data_dir.join(ZBROWSER_SITE_PERMISSIONS_FILENAME), &bytes)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrowserConfig {
     #[serde(default = "default_true")]
@@ -641,6 +828,15 @@ pub struct BrowserConfig {
     /// Restore previously open HTTP(S) tabs automatically when opening Zenko Browser in GUI mode.
     #[serde(default)]
     pub restore_last_session: bool,
+    /// Continuously checkpoint open tabs & automatically restore them when reopening after a crash.
+    #[serde(default = "default_true")]
+    pub restore_on_crash: bool,
+    /// Keep pinned websites ("Essentials") loaded/ready at the top of the sidebar across restarts.
+    #[serde(default = "default_true")]
+    pub auto_open_pinned_sites: bool,
+    /// Zen Glance floating link-preview trigger (`alt_click` | `shift_click` | `alt_or_shift`).
+    #[serde(default = "default_glance_trigger")]
+    pub glance_trigger: String,
     /// Defer loading background restored tabs until clicked (`0 MB` until activated, Firefox/Brave-style).
     #[serde(default = "default_true")]
     pub lazy_session_restore: bool,
@@ -674,6 +870,12 @@ pub struct BrowserConfig {
     /// Start page (`zenko://home`) layout, clock, shortcuts, and backdrop customization.
     #[serde(default)]
     pub home: HomePageConfig,
+    /// Desktop URL / Search Bar customization.
+    #[serde(default)]
+    pub search_bar: ChromeSearchBarConfig,
+    /// Desktop Sidebar Tabs & Pinned Grid customization.
+    #[serde(default)]
+    pub tabs_ui: ChromeTabsConfig,
     /// Visual agent overlay customization (Border Beam, Bibata Cursor, Floating Menu, Page-Agent HUD).
     #[serde(default)]
     pub overlay: BrowserOverlayConfig,
@@ -725,6 +927,9 @@ impl Default for BrowserConfig {
             auto_domain_routing: true,
             domain_backends: std::collections::BTreeMap::new(),
             restore_last_session: false,
+            restore_on_crash: true,
+            auto_open_pinned_sites: true,
+            glance_trigger: default_glance_trigger(),
             lazy_session_restore: true,
             memory_saver_mode: default_memory_saver_mode(),
             bfcache_enabled: true,
@@ -736,6 +941,8 @@ impl Default for BrowserConfig {
             font_preset: default_browser_font_preset(),
             icon_pack: default_browser_icon_pack(),
             home: HomePageConfig::default(),
+            search_bar: ChromeSearchBarConfig::default(),
+            tabs_ui: ChromeTabsConfig::default(),
             overlay: BrowserOverlayConfig::default(),
         }
     }
@@ -950,6 +1157,49 @@ mod tests {
         assert_eq!(bad_shell.animated_id, "aurora_drift");
         assert_eq!(bad_shell.dim, 90);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_bar_tabs_and_site_permissions_sanitize_and_roundtrip() {
+        let sb = ChromeSearchBarConfig {
+            style: "unknown".into(),
+            density: "giant".into(),
+            show_shield: false,
+            show_protocol: true,
+        }
+        .sanitized();
+        assert_eq!(sb.style, "rounded");
+        assert_eq!(sb.density, "default");
+        assert!(!sb.show_shield);
+        assert!(sb.show_protocol);
+
+        let tb = ChromeTabsConfig {
+            style: "bogus".into(),
+            density: "tiny".into(),
+            pinned_columns: 9,
+            close_on_hover: false,
+            show_audio_badge: true,
+        }
+        .sanitized();
+        assert_eq!(tb.style, "pill");
+        assert_eq!(tb.density, "comfortable");
+        assert_eq!(tb.pinned_columns, 0);
+        assert!(!tb.close_on_hover);
+
+        let dir = std::env::temp_dir().join(format!("zenko_sperm_{}", crate::new_id()));
+        let mut store = SitePermissionsStore::default();
+        assert_eq!(store.get("example.com", "camera"), "block");
+        assert_eq!(store.cycle("example.com", "camera"), "allow");
+        assert_eq!(store.cycle("example.com", "camera"), "ask");
+        assert_eq!(store.cycle("example.com", "camera"), "block");
+        store.set("Example.COM", "notifications", "allow");
+        store.set("example.com", "bogus_key", "allow");
+        save_site_permissions(&dir, &store).expect("save site perms");
+
+        let reloaded = load_site_permissions(&dir);
+        assert_eq!(reloaded.get("example.com", "notifications"), "allow");
+        assert_eq!(reloaded.get("example.com", "bogus_key"), "block");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

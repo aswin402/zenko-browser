@@ -40,7 +40,9 @@ pub use crypto::*;
 pub use custom_studio::*;
 pub use error::{BrowserError, Result};
 pub use history::{
-    current_utc_rfc3339, format_unix_secs_rfc3339, record_history_visit_with_timestamp,
+    build_history_graph_payload, clear_all_history, current_utc_rfc3339, delete_history_domain,
+    delete_history_url, extract_search_query_from_url, format_unix_secs_rfc3339,
+    load_history_entries, record_history_visit_with_referrer, record_history_visit_with_timestamp,
     sanitize_history_url,
 };
 pub use home_widgets::*;

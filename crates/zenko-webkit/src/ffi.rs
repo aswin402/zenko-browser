@@ -289,6 +289,7 @@ pub struct WebKitApi {
     pub g_object_ref_sink: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
     pub g_object_unref: unsafe extern "C" fn(*mut c_void),
     pub g_type_from_name: Option<unsafe extern "C" fn(*const c_char) -> GType>,
+    pub g_type_check_instance_is_a: Option<unsafe extern "C" fn(*mut c_void, GType) -> GBoolean>,
     // True C-variadic function pointer signatures to obey SysV x86_64 (`%al`) & AArch64 varargs ABI.
     pub g_object_set: Option<unsafe extern "C" fn(*mut c_void, *const c_char, ...)>,
     pub g_object_new: unsafe extern "C" fn(GType, *const c_char, ...) -> *mut c_void,
@@ -441,7 +442,9 @@ pub struct WebKitApi {
     pub gtk_widget_set_halign: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_widget_set_valign: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_widget_set_margin_top: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_widget_set_margin_bottom: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_widget_set_margin_start: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
+    pub gtk_widget_set_margin_end: Option<unsafe extern "C" fn(*mut c_void, c_int)>,
     pub gtk_widget_draw: Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
     pub gtk_widget_queue_draw: Option<unsafe extern "C" fn(*mut c_void)>,
     pub gtk_entry_new: Option<unsafe extern "C" fn() -> *mut c_void>,
@@ -783,7 +786,12 @@ pub struct WebKitApi {
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
     pub webkit_settings_set_enable_webrtc:
         Option<unsafe extern "C" fn(*mut c_void, GBoolean)>,
+    pub webkit_permission_request_allow: Option<unsafe extern "C" fn(*mut c_void)>,
     pub webkit_permission_request_deny: Option<unsafe extern "C" fn(*mut c_void)>,
+    pub webkit_geolocation_permission_request_get_type: Option<unsafe extern "C" fn() -> GType>,
+    pub webkit_user_media_permission_request_get_type: Option<unsafe extern "C" fn() -> GType>,
+    pub webkit_notification_permission_request_get_type: Option<unsafe extern "C" fn() -> GType>,
+    pub webkit_clipboard_permission_request_get_type: Option<unsafe extern "C" fn() -> GType>,
     pub webkit_settings_set_user_agent:
         Option<unsafe extern "C" fn(*mut c_void, *const c_char)>,
     pub webkit_website_policies_new_with_policies:
@@ -815,6 +823,10 @@ pub struct WebKitApi {
     pub webkit_hit_test_result_context_is_image:
         Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
     pub webkit_hit_test_result_get_image_uri:
+        Option<unsafe extern "C" fn(*mut c_void) -> *const c_char>,
+    pub webkit_hit_test_result_context_is_link:
+        Option<unsafe extern "C" fn(*mut c_void) -> GBoolean>,
+    pub webkit_hit_test_result_get_link_uri:
         Option<unsafe extern "C" fn(*mut c_void) -> *const c_char>,
     pub webkit_script_dialog_ref: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
     pub webkit_script_dialog_unref: Option<unsafe extern "C" fn(*mut c_void)>,
@@ -1015,6 +1027,7 @@ impl WebKitApi {
                 g_object_ref_sink: load_sym(gobj, "g_object_ref_sink")?,
                 g_object_unref: load_sym(gobj, "g_object_unref")?,
                 g_type_from_name: load_opt_sym(gobj, "g_type_from_name"),
+                g_type_check_instance_is_a: load_opt_sym(gobj, "g_type_check_instance_is_a"),
                 g_object_set: load_opt_sym(gobj, "g_object_set"),
                 g_object_new: load_sym(gobj, "g_object_new")?,
                 g_signal_connect_data: load_sym(gobj, "g_signal_connect_data")?,
@@ -1177,7 +1190,9 @@ impl WebKitApi {
                 gtk_widget_set_halign: load_opt_sym(gtk, "gtk_widget_set_halign"),
                 gtk_widget_set_valign: load_opt_sym(gtk, "gtk_widget_set_valign"),
                 gtk_widget_set_margin_top: load_opt_sym(gtk, "gtk_widget_set_margin_top"),
+                gtk_widget_set_margin_bottom: load_opt_sym(gtk, "gtk_widget_set_margin_bottom"),
                 gtk_widget_set_margin_start: load_opt_sym(gtk, "gtk_widget_set_margin_start"),
+                gtk_widget_set_margin_end: load_opt_sym(gtk, "gtk_widget_set_margin_end"),
                 gtk_widget_draw: load_opt_sym(gtk, "gtk_widget_draw"),
                 gtk_widget_queue_draw: load_opt_sym(gtk, "gtk_widget_queue_draw"),
                 gtk_entry_new: load_opt_sym(gtk, "gtk_entry_new"),
@@ -1605,9 +1620,29 @@ impl WebKitApi {
                     wk,
                     "webkit_settings_set_enable_webrtc",
                 ),
+                webkit_permission_request_allow: load_opt_sym(
+                    wk,
+                    "webkit_permission_request_allow",
+                ),
                 webkit_permission_request_deny: load_opt_sym(
                     wk,
                     "webkit_permission_request_deny",
+                ),
+                webkit_geolocation_permission_request_get_type: load_opt_sym(
+                    wk,
+                    "webkit_geolocation_permission_request_get_type",
+                ),
+                webkit_user_media_permission_request_get_type: load_opt_sym(
+                    wk,
+                    "webkit_user_media_permission_request_get_type",
+                ),
+                webkit_notification_permission_request_get_type: load_opt_sym(
+                    wk,
+                    "webkit_notification_permission_request_get_type",
+                ),
+                webkit_clipboard_permission_request_get_type: load_opt_sym(
+                    wk,
+                    "webkit_clipboard_permission_request_get_type",
                 ),
                 webkit_settings_set_user_agent: load_opt_sym(
                     wk,
@@ -1669,6 +1704,14 @@ impl WebKitApi {
                 webkit_hit_test_result_get_image_uri: load_opt_sym(
                     wk,
                     "webkit_hit_test_result_get_image_uri",
+                ),
+                webkit_hit_test_result_context_is_link: load_opt_sym(
+                    wk,
+                    "webkit_hit_test_result_context_is_link",
+                ),
+                webkit_hit_test_result_get_link_uri: load_opt_sym(
+                    wk,
+                    "webkit_hit_test_result_get_link_uri",
                 ),
                 webkit_script_dialog_ref: load_opt_sym(wk, "webkit_script_dialog_ref"),
                 webkit_script_dialog_unref: load_opt_sym(wk, "webkit_script_dialog_unref"),

@@ -2020,6 +2020,63 @@ pub const ZBROWSER_ENVIRONMENT_POLICY: &str = "browser_policy: Prefer `zsearch` 
 /// Cross-platform desktop packaging, IPC, and WebView shell constants.
 pub const ZBROWSER_SIDEBAR_PAGE_URI: &str = "zenko://sidebar";
 pub const ZBROWSER_FOCUS_PAGE_URI: &str = "zenko://focus";
+pub const ZBROWSER_HISTORY_PAGE_URI: &str = "zenko://history";
+pub const ZBROWSER_SITE_PERMISSIONS_FILENAME: &str = "browser_site_permissions.json";
+pub const ZBROWSER_SESSION_LOCK_FILENAME: &str = "browser_session_dirty.lock";
+
+/// Declarative Search/Address Bar customization style presets.
+pub const ZBROWSER_SEARCH_BAR_STYLES: &[(&str, &str)] = &[
+    ("pill", "Rounded Pill"),
+    ("rounded", "Soft Square"),
+    ("flat", "Minimal Flat"),
+    ("floating", "Floating Accent"),
+];
+pub const ZBROWSER_SEARCH_BAR_DENSITIES: &[(&str, &str)] = &[
+    ("compact", "Compact (32px)"),
+    ("default", "Balanced (36px)"),
+    ("tall", "Roomy (40px)"),
+];
+
+/// Declarative Sidebar Tabs & Pinned Essentials customization presets.
+pub const ZBROWSER_TABS_STYLES: &[(&str, &str)] = &[
+    ("pill", "Rounded Pill"),
+    ("minimal", "Minimal Ghost"),
+    ("card", "Outlined Card"),
+    ("compact", "Compact Strip"),
+];
+pub const ZBROWSER_TABS_DENSITIES: &[(&str, &str)] = &[
+    ("compact", "Compact"),
+    ("comfortable", "Comfortable"),
+    ("spacious", "Spacious"),
+];
+
+/// Declarative Zen Glance link preview activation triggers.
+pub const ZBROWSER_GLANCE_TRIGGERS: &[(&str, &str)] = &[
+    ("alt_click", "Alt + Click"),
+    ("shift_click", "Shift + Click"),
+    ("alt_or_shift", "Alt or Shift + Click"),
+];
+
+/// Declarative per-site permission categories managed via the URL bar Site Settings button.
+pub const ZBROWSER_SITE_PERMISSION_KEYS: &[(&str, &str)] = &[
+    ("camera", "Camera"),
+    ("microphone", "Microphone"),
+    ("geolocation", "Location"),
+    ("notifications", "Notifications"),
+    ("clipboard", "Clipboard"),
+    ("autoplay", "Autoplay"),
+];
+
+/// Declarative search engine query parameter keys for Obsidian History Graph query-node extraction.
+pub const ZBROWSER_SEARCH_QUERY_PARAM_KEYS: &[&str] = &[
+    "p",
+    "q",
+    "query",
+    "search_query",
+    "text",
+    "wd",
+];
+
 pub const ZBROWSER_TIME_TRACKER_FILENAME: &str = "browser_time_tracker.json";
 pub const ZBROWSER_TIME_TRACKER_MAX_DAYS: usize = 90;
 pub const ZBROWSER_TIME_TRACKER_MAX_SESSION_SLICE_SECS: u64 = 900;
