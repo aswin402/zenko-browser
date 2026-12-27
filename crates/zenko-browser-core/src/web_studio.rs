@@ -560,6 +560,19 @@ pub const ZBROWSER_TECH_SIGNATURES: &[TechSignature] = &[
     TechSignature { name: "Hugo", category: "Static Site", kind: TechSignalKind::GeneratorContains, needle: "hugo", high_confidence: true },
     TechSignature { name: "Docusaurus", category: "Docs", kind: TechSignalKind::GeneratorContains, needle: "docusaurus", high_confidence: true },
     TechSignature { name: "VitePress", category: "Docs", kind: TechSignalKind::GeneratorContains, needle: "vitepress", high_confidence: true },
+    TechSignature { name: "MediaWiki", category: "Wiki / CMS", kind: TechSignalKind::GeneratorContains, needle: "mediawiki", high_confidence: true },
+    TechSignature { name: "Ruby on Rails", category: "Framework", kind: TechSignalKind::MetaNameContains, needle: "csrf-param", high_confidence: true },
+    TechSignature { name: "Hotwire Turbo", category: "Framework", kind: TechSignalKind::HtmlAttrContains, needle: "data-turbo", high_confidence: true },
+    TechSignature { name: "Hotwire Turbo", category: "Framework", kind: TechSignalKind::Global, needle: "__zenko_turbo_found__", high_confidence: true },
+    TechSignature { name: "React", category: "Framework", kind: TechSignalKind::Global, needle: "__zenko_react_partial__", high_confidence: true },
+    TechSignature { name: "GitHub Primer", category: "CSS / UI", kind: TechSignalKind::LinkContains, needle: "primer", high_confidence: true },
+    TechSignature { name: "GitHub Primer", category: "CSS / UI", kind: TechSignalKind::HtmlAttrContains, needle: "data-color-mode", high_confidence: false },
+    TechSignature { name: "Tachyons CSS", category: "CSS / UI", kind: TechSignalKind::LinkContains, needle: "tachyons", high_confidence: true },
+    TechSignature { name: "Astro", category: "Framework", kind: TechSignalKind::Global, needle: "__zenko_astro_found__", high_confidence: true },
+    TechSignature { name: "OpenGraph", category: "SEO / Metadata", kind: TechSignalKind::MetaNameContains, needle: "og:title", high_confidence: true },
+    TechSignature { name: "PWA Manifest", category: "Web Standard", kind: TechSignalKind::Global, needle: "__zenko_pwa_manifest__", high_confidence: true },
+    TechSignature { name: "OpenSearch", category: "Search", kind: TechSignalKind::Global, needle: "__zenko_opensearch__", high_confidence: true },
+    TechSignature { name: "JSON-LD / Schema.org", category: "SEO / Metadata", kind: TechSignalKind::Global, needle: "__zenko_jsonld__", high_confidence: true },
 
     // Hosting, CDN, Auth, BaaS, Payments, Analytics, Security
     TechSignature { name: "Cloudflare", category: "CDN / Hosting", kind: TechSignalKind::ScriptContains, needle: "cloudflareinsights.com", high_confidence: true },
@@ -1309,6 +1322,15 @@ pub const WEB_STUDIO_TECH_PROBE_JS: &str = r#"(function(){
       var wk = keys[wi];
       if (wk.indexOf('webpackChunk') === 0) { globals.push('webpackChunk'); break; }
     }
+  } catch (_) {}
+
+  try {
+    if (document.querySelector('react-partial, react-app, [data-reactroot]')) globals.push('__zenko_react_partial__');
+    if (document.querySelector('turbo-frame, [data-turbo], [data-turbo-track]')) globals.push('__zenko_turbo_found__');
+    if (document.querySelector('astro-island')) globals.push('__zenko_astro_found__');
+    if (document.querySelector('link[rel="manifest"]')) globals.push('__zenko_pwa_manifest__');
+    if (document.querySelector('link[rel="search"][type*="opensearch"]')) globals.push('__zenko_opensearch__');
+    if (document.querySelector('script[type="application/ld+json"]')) globals.push('__zenko_jsonld__');
   } catch (_) {}
 
   var root = document.documentElement;

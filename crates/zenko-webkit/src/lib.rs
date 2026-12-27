@@ -861,6 +861,7 @@ fn run_audit_cli(raw_args: &[String]) -> i32 {
             "zenko-browser audit — Native Web Studio CLI (A11y, SEO Pro, Tech v2, Redirect Path, JSON Studio, Canvas)\n\n\
 USAGE:\n  \
   zenko-browser audit redirects <url> [--allow-local]\n  \
+  zenko-browser audit robots <url> [--allow-local]\n  \
   zenko-browser audit json <file|-> [--path '$.items[*]'] [--ts|--rust|--schema|--csv] [--name Root]\n  \
   zenko-browser audit a11y [--socket <path>]          (queries active desktop tab)\n  \
   zenko-browser audit seo [--socket <path>]           (queries active desktop tab)\n  \
@@ -918,6 +919,18 @@ CANVAS ACTIONS:\n  \
                 return 1;
             };
             let report = home_feeds::trace_redirect_chain_desktop(url, allow_local);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
+            );
+            0
+        }
+        "robots" => {
+            let Some(url) = pos.first() else {
+                eprintln!("{}", serde_json::json!({ "ok": false, "error": "missing <url>" }));
+                return 1;
+            };
+            let report = home_feeds::fetch_robots_txt_desktop(url, allow_local);
             println!(
                 "{}",
                 serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())

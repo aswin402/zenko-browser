@@ -65,10 +65,11 @@ use zenko_browser_core::{
     build_a11y_tab_order_overlay_js, build_fullpage_autoscroll_prep_js, build_seo_pro_report,
     build_typography_probe_js, build_visbug_toolkit_js, build_vision_simulator_js,
     build_webdev_action_js, delete_agent_env_handle, detect_tech_stack, detect_tech_stack_v2,
-    extract_env_handle_aliases, extract_meta_refresh_target, flatten_json_table,
-    generate_json_schema, generate_rust_serde_structs, generate_typescript_interfaces,
-    infer_json_semantic_hint, json_table_to_csv, list_agent_env_handles, list_agent_env_manifest,
-    load_vault_audit_log, query_jsonpath, resolve_env_template_for_origin,
+    diff_json, extract_env_handle_aliases, extract_meta_refresh_target, flatten_json_table,
+    generate_json_graph_svg, generate_json_schema, generate_rust_serde_structs,
+    generate_typescript_interfaces, infer_json_semantic_hint, json_table_to_csv,
+    list_agent_env_handles, list_agent_env_manifest, load_vault_audit_log, query_jsonpath,
+    analyze_robots_txt, export_a11y_markdown, resolve_env_template_for_origin,
     resolve_env_templates_batch_for_origin, resolve_redirect_location, sanitize_asset_filename,
     sanitize_bulk_folder_name, sanitize_untrusted_markup, scrub_secrets, upsert_agent_env_handle,
     verify_vault_audit_chain, write_owner_only_atomic,
@@ -3040,6 +3041,16 @@ impl BrowserManager {
             Value::Bool(_) => "boolean",
             Value::Null => "null",
         };
+        let theme = BrowserThemeColors::default();
+        let graph_svg = generate_json_graph_svg(
+            &parsed,
+            &theme.bg,
+            &theme.surface,
+            &theme.border,
+            &theme.text,
+            &theme.muted,
+            &theme.accent,
+        );
         Ok(self.scrub_json_value(json!({
             "ok": true,
             "source": source,
@@ -3051,7 +3062,60 @@ impl BrowserManager {
             "csv": csv,
             "semantic_hints": semantic_hints,
             "codegen": cg_obj,
+            "graph_svg": graph_svg,
         })))
+    }
+
+    /// Computes a deterministic structural diff (`added`, `removed`, `changed`) between two JSON
+    /// values for AI agents comparing API versions or state snapshots.
+    pub fn diff_json_values(&self, left: &Value, right: &Value) -> Value {
+        let diffs = diff_json(left, right);
+        self.scrub_json_value(json!({
+            "ok": true,
+            "diff_count": diffs.len(),
+            "diffs": diffs,
+        }))
+    }
+
+    /// Fetches and audits `<origin>/robots.txt` for `url` (SSRF-guarded, RFC 9309 longest-prefix
+    /// matching, sitemap discovery, and crawl-delay extraction).
+    pub async fn audit_robots_txt(&self, url: &str) -> Result<Value> {
+        let cfg_snapshot = self.config.read().map(|g| g.clone()).unwrap_or_default();
+        let trimmed = url.trim();
+        let (scheme, rest) = trimmed
+            .split_once("://")
+            .ok_or_else(|| BrowserError::Tool("expected http:// or https:// URL".into()))?;
+        let origin_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let robots_url = format!("{scheme}://{}/robots.txt", &rest[..origin_end]);
+        let target_path = rest[origin_end..]
+            .split(['?', '#'])
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("/");
+        validate_browser_url(&robots_url, &cfg_snapshot).await?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(6))
+            .redirect(reqwest::redirect::Policy::limited(3))
+            .user_agent("ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)")
+            .build()
+            .map_err(|e| BrowserError::Tool(format!("robots client error: {e}")))?;
+        let report = match client.get(&robots_url).send().await {
+            Ok(resp) => {
+                let st = resp.status().as_u16();
+                let body = resp.text().await.unwrap_or_default();
+                let bounded = body.get(..65_536).unwrap_or(&body);
+                analyze_robots_txt(&robots_url, st, bounded, target_path)
+            }
+            Err(_) => analyze_robots_txt(&robots_url, 0, "", target_path),
+        };
+        Ok(self.scrub_json_value(serde_json::to_value(report)?))
+    }
+
+    /// Formats a previously returned `audit_a11y` JSON report into shareable Markdown.
+    pub fn format_a11y_markdown(&self, report_val: &Value) -> Result<String> {
+        let rep: zenko_browser_core::A11yAuditReport = serde_json::from_value(report_val.clone())
+            .map_err(|e| BrowserError::Tool(format!("invalid A11yAuditReport: {e}")))?;
+        Ok(export_a11y_markdown(&rep))
     }
 
     /// Executes a VisBug or Chris Pederick Web Developer diagnostic canvas tool on the active page

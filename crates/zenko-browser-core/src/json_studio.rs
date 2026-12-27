@@ -667,6 +667,254 @@ pub fn generate_json_schema(root: &Value) -> Value {
     top
 }
 
+/// Structural diff entry between two JSON documents (`added`, `removed`, `changed`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JsonDiffEntry {
+    pub path: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub before: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after: Option<Value>,
+}
+
+/// Computes a bounded deterministic structural diff between two JSON documents.
+#[must_use]
+pub fn diff_json(left: &Value, right: &Value) -> Vec<JsonDiffEntry> {
+    fn walk(path: &str, a: &Value, b: &Value, out: &mut Vec<JsonDiffEntry>) {
+        if out.len() >= 250 || a == b {
+            return;
+        }
+        match (a, b) {
+            (Value::Object(ma), Value::Object(mb)) => {
+                for (k, va) in ma {
+                    let p = format!("{path}.{k}");
+                    match mb.get(k) {
+                        Some(vb) => walk(&p, va, vb, out),
+                        None => out.push(JsonDiffEntry {
+                            path: p,
+                            kind: "removed".into(),
+                            before: Some(va.clone()),
+                            after: None,
+                        }),
+                    }
+                }
+                for (k, vb) in mb {
+                    if !ma.contains_key(k) {
+                        out.push(JsonDiffEntry {
+                            path: format!("{path}.{k}"),
+                            kind: "added".into(),
+                            before: None,
+                            after: Some(vb.clone()),
+                        });
+                    }
+                }
+            }
+            (Value::Array(aa), Value::Array(ab)) => {
+                let n = aa.len().max(ab.len());
+                for i in 0..n {
+                    let p = format!("{path}[{i}]");
+                    match (aa.get(i), ab.get(i)) {
+                        (Some(va), Some(vb)) => walk(&p, va, vb, out),
+                        (Some(va), None) => out.push(JsonDiffEntry {
+                            path: p,
+                            kind: "removed".into(),
+                            before: Some(va.clone()),
+                            after: None,
+                        }),
+                        (None, Some(vb)) => out.push(JsonDiffEntry {
+                            path: p,
+                            kind: "added".into(),
+                            before: None,
+                            after: Some(vb.clone()),
+                        }),
+                        (None, None) => {}
+                    }
+                }
+            }
+            _ => out.push(JsonDiffEntry {
+                path: path.to_string(),
+                kind: "changed".into(),
+                before: Some(a.clone()),
+                after: Some(b.clone()),
+            }),
+        }
+    }
+    let mut out = Vec::new();
+    walk("$", left, right, &mut out);
+    out
+}
+
+/// Pure-Rust BracketView / JSON Crack visual node-graph SVG generator (60/30/10 theme-aware,
+/// zero external JS graph libraries, bounded to 48 nodes for instant rendering).
+#[must_use]
+pub fn generate_json_graph_svg(
+    root: &Value,
+    bg: &str,
+    surface: &str,
+    border: &str,
+    text: &str,
+    muted: &str,
+    accent: &str,
+) -> String {
+    struct GNode {
+        id: usize,
+        depth: usize,
+        row: usize,
+        title: String,
+        lines: Vec<String>,
+        parent: Option<usize>,
+    }
+    fn xml_esc(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for ch in s.chars() {
+            match ch {
+                '&' => out.push_str("&amp;"),
+                '<' => out.push_str("&lt;"),
+                '>' => out.push_str("&gt;"),
+                '"' => out.push_str("&quot;"),
+                _ => out.push(ch),
+            }
+        }
+        out
+    }
+    fn collect(
+        val: &Value,
+        title: String,
+        depth: usize,
+        parent: Option<usize>,
+        nodes: &mut Vec<GNode>,
+        row_cursor: &mut usize,
+    ) {
+        if nodes.len() >= 42 || depth > 5 {
+            return;
+        }
+        let id = nodes.len();
+        let row = *row_cursor;
+        *row_cursor += 1;
+        let mut lines = Vec::new();
+        let mut children: Vec<(String, &Value)> = Vec::new();
+        match val {
+            Value::Object(map) => {
+                // Prioritize nested objects/arrays first so wide REST payloads (e.g. GitHub API)
+                // render full multi-level visual trees instead of stopping on flat scalar fields.
+                for (k, v) in map {
+                    match v {
+                        Value::Object(cm) if children.len() < 8 => {
+                            lines.push(format!("{k}: {{{}}}", cm.len()));
+                            children.push((k.clone(), v));
+                        }
+                        Value::Array(ca) if children.len() < 8 => {
+                            lines.push(format!("{k}: [{}]", ca.len()));
+                            children.push((k.clone(), v));
+                        }
+                        _ => {}
+                    }
+                }
+                for (k, v) in map {
+                    if lines.len() >= 10 {
+                        break;
+                    }
+                    if !v.is_object() && !v.is_array() {
+                        let s = match v {
+                            Value::String(st) => {
+                                format!("\"{}\"", st.chars().take(24).collect::<String>())
+                            }
+                            _ => v.to_string(),
+                        };
+                        lines.push(format!("{k}: {s}"));
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                lines.push(format!("Array ({} items)", arr.len()));
+                for (i, item) in arr.iter().take(6).enumerate() {
+                    if item.is_object() || item.is_array() {
+                        children.push((format!("[{i}]"), item));
+                    } else {
+                        lines.push(format!("[{i}]: {}", item.to_string().chars().take(26).collect::<String>()));
+                    }
+                }
+            }
+            other => lines.push(other.to_string().chars().take(30).collect()),
+        }
+        nodes.push(GNode {
+            id,
+            depth,
+            row,
+            title,
+            lines,
+            parent,
+        });
+        for (ck, cv) in children {
+            collect(cv, ck, depth + 1, Some(id), nodes, row_cursor);
+        }
+    }
+
+    let mut nodes = Vec::new();
+    let mut row_cursor = 0usize;
+    collect(root, "$ (root)".into(), 0, None, &mut nodes, &mut row_cursor);
+
+    let col_w = 230usize;
+    let node_w = 192usize;
+    let mut y_pos = vec![0usize; nodes.len()];
+    let mut heights = vec![0usize; nodes.len()];
+    let mut cur_y = 18usize;
+    for n in &nodes {
+        let h = 28 + n.lines.len().min(6) * 14 + 10;
+        heights[n.id] = h;
+        y_pos[n.id] = cur_y;
+        cur_y += h + 14;
+    }
+    let max_depth = nodes.iter().map(|n| n.depth).max().unwrap_or(0);
+    let svg_w = (max_depth + 1) * col_w + 36;
+    let svg_h = cur_y.max(120) + 16;
+
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{svg_w}\" height=\"{svg_h}\" viewBox=\"0 0 {svg_w} {svg_h}\" style=\"background:{bg};font-family:ui-monospace,monospace\">\n"
+    );
+    // Edges first
+    for n in &nodes {
+        if let Some(pid) = n.parent {
+            let x1 = 18 + nodes[pid].depth * col_w + node_w;
+            let y1 = y_pos[pid] + heights[pid] / 2;
+            let x2 = 18 + n.depth * col_w;
+            let y2 = y_pos[n.id] + heights[n.id] / 2;
+            let mx = (x1 + x2) / 2;
+            svg.push_str(&format!(
+                "<path d=\"M {x1} {y1} C {mx} {y1}, {mx} {y2}, {x2} {y2}\" fill=\"none\" stroke=\"{accent}\" stroke-width=\"1.4\" opacity=\"0.7\"/>\n"
+            ));
+        }
+    }
+    // Nodes
+    for n in &nodes {
+        let x = 18 + n.depth * col_w;
+        let y = y_pos[n.id];
+        let h = heights[n.id];
+        svg.push_str(&format!(
+            "<rect x=\"{x}\" y=\"{y}\" width=\"{node_w}\" height=\"{h}\" rx=\"9\" fill=\"{surface}\" stroke=\"{border}\"/>\n"
+        ));
+        svg.push_str(&format!(
+            "<text x=\"{}\" y=\"{}\" fill=\"{accent}\" font-size=\"11\" font-weight=\"700\">{}</text>\n",
+            x + 10,
+            y + 18,
+            xml_esc(&n.title.chars().take(24).collect::<String>())
+        ));
+        for (li, line) in n.lines.iter().take(6).enumerate() {
+            let color = if li == 0 && n.depth == 0 { text } else { muted };
+            svg.push_str(&format!(
+                "<text x=\"{}\" y=\"{}\" fill=\"{color}\" font-size=\"10\">{}</text>\n",
+                x + 10,
+                y + 34 + li * 14,
+                xml_esc(&line.chars().take(27).collect::<String>())
+            ));
+        }
+        let _ = n.row;
+    }
+    svg.push_str("</svg>");
+    svg
+}
+
 /// Small JS probe that extracts raw JSON text from an active page (either a raw `application/json`
 /// document, our Auto JSON Studio `window.__zenkoRawJson`, or `<script type="application/json">`
 /// / `<script type="application/ld+json">` / `<pre>` blocks).
@@ -762,23 +1010,39 @@ pub fn build_auto_json_viewer_js(
     var bTree = mkBtn('Tree', true);
     var bTable = mkBtn('Table', false);
     var bRaw = mkBtn('Raw', false);
+    var bExp = mkBtn('Expand All', false);
+    var bCol = mkBtn('Collapse', false);
     var qIn = document.createElement('input');
     qIn.type = 'text';
-    qIn.placeholder = 'Filter keys / values...';
+    qIn.placeholder = 'Filter keys / values or $.path...';
     qIn.style.cssText = 'flex:1;min-width:160px;max-width:340px;height:28px;padding:0 11px;border-radius:999px;border:1px solid '+P.border+';background:'+P.bg+';color:'+P.text+';font:12px ui-monospace,monospace;outline:none;';
     var bCopy = mkBtn('Copy Pretty', false);
+    var bMin = mkBtn('Minify', false);
+    var bDl = mkBtn('Download', false);
+    var nodeCount = 0, maxDepth = 0;
+    (function countStats(v, d) {{
+      if (nodeCount > 25000) return;
+      nodeCount++;
+      if (d > maxDepth) maxDepth = d;
+      if (v && typeof v === 'object') {{
+        var arr = Array.isArray(v) ? v : Object.values(v);
+        for (var i = 0; i < arr.length && nodeCount <= 25000; i++) countStats(arr[i], d + 1);
+      }}
+    }})(parsed, 0);
     var stat = document.createElement('span');
     stat.style.cssText = 'margin-left:auto;font:500 11px ui-monospace,monospace;color:'+P.muted+';';
-    stat.textContent = (rawText.length >= 1024 ? (rawText.length / 1024).toFixed(1) + ' KB' : rawText.length + ' B') + ' · Zenko JSON Studio';
+    stat.textContent = (rawText.length >= 1024 ? (rawText.length / 1024).toFixed(1) + ' KB' : rawText.length + ' B') + ' · ' + nodeCount + ' nodes · depth ' + maxDepth;
 
     bar.appendChild(bTree); bar.appendChild(bTable); bar.appendChild(bRaw);
-    bar.appendChild(qIn); bar.appendChild(bCopy); bar.appendChild(stat);
+    bar.appendChild(bExp); bar.appendChild(bCol);
+    bar.appendChild(qIn); bar.appendChild(bCopy); bar.appendChild(bMin); bar.appendChild(bDl); bar.appendChild(stat);
 
     var main = document.createElement('div');
     main.style.cssText = 'padding:14px 18px;flex:1;overflow:auto;';
 
     var mode = 'tree';
     var expanded = Object.create(null);
+    var defaultExpandDepth = 2;
 
     function setActiveBtn(m) {{
       [[bTree, 'tree'], [bTable, 'table'], [bRaw, 'raw']].forEach(function(pair) {{
@@ -857,7 +1121,7 @@ pub fn build_auto_json_viewer_js(
         if (isObj) {{
           var keys = isArr ? val : Object.keys(val);
           var count = keys.length;
-          var isOpen = q ? true : (expanded[path] !== undefined ? expanded[path] : depth < 2);
+          var isOpen = q ? true : (expanded[path] !== undefined ? expanded[path] : depth < defaultExpandDepth);
           var tog = document.createElement('span');
           tog.textContent = count > 0 ? (isOpen ? '▾' : '▸') : '·';
           tog.style.cssText = 'cursor:pointer;color:'+P.muted+';width:12px;display:inline-block;user-select:none;';
@@ -995,8 +1259,21 @@ pub fn build_auto_json_viewer_js(
     bTree.onclick = function() {{ mode = 'tree'; render(); }};
     bTable.onclick = function() {{ mode = 'table'; render(); }};
     bRaw.onclick = function() {{ mode = 'raw'; render(); }};
+    bExp.onclick = function() {{ expanded = Object.create(null); defaultExpandDepth = 12; mode = 'tree'; render(); }};
+    bCol.onclick = function() {{ expanded = Object.create(null); defaultExpandDepth = 1; mode = 'tree'; render(); }};
     qIn.oninput = function() {{ if (mode !== 'tree') mode = 'tree'; render(); }};
     bCopy.onclick = function() {{ copyText(JSON.stringify(parsed, null, 2), bCopy); }};
+    bMin.onclick = function() {{ copyText(JSON.stringify(parsed), bMin); }};
+    bDl.onclick = function() {{
+      try {{
+        var blob = new Blob([JSON.stringify(parsed, null, 2)], {{ type: 'application/json' }});
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'zenko-data.json';
+        a.click();
+        setTimeout(function() {{ URL.revokeObjectURL(a.href); }}, 2000);
+      }} catch(_) {{}}
+    }};
 
     shell.appendChild(bar);
     shell.appendChild(main);
@@ -1071,5 +1348,13 @@ mod tests {
         assert!(rs.contains("pub struct ApiPayload"));
         let schema = generate_json_schema(&doc);
         assert_eq!(schema["$schema"], "https://json-schema.org/draft/2020-12/schema");
+
+        let svg = generate_json_graph_svg(&doc, "#0a0a0b", "#141417", "#26262b", "#f5f5f6", "#a1a1aa", "#ea5829");
+        assert!(svg.starts_with("<svg ") && svg.contains("$ (root)") && svg.contains("items"));
+
+        let diffs = diff_json(&json!({"a": 1, "b": 2}), &json!({"a": 1, "b": 3, "c": 4}));
+        assert_eq!(diffs.len(), 2);
+        assert!(diffs.iter().any(|d| d.path == "$.b" && d.kind == "changed"));
+        assert!(diffs.iter().any(|d| d.path == "$.c" && d.kind == "added"));
     }
 }

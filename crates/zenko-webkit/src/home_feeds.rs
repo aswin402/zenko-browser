@@ -957,27 +957,142 @@ pub fn prefetch_local_cdn_core_pack(data_dir: &Path) -> (usize, usize) {
     (cached.load(std::sync::atomic::Ordering::Relaxed), total)
 }
 
+fn is_allowed_audit_http_url(url: &str, allow_local: bool) -> bool {
+    let low = url.trim().to_ascii_lowercase();
+    if !(low.starts_with("http://") || low.starts_with("https://")) {
+        return false;
+    }
+    if low.contains("169.254.169.254") || low.contains("metadata.google.internal") {
+        return false;
+    }
+    allow_local || is_safe_remote_image_url(url)
+}
+
+/// Spawns `curl` and reads at most `max_bytes` from stdout before terminating the child so servers
+/// that ignore `Range` can never stall downloading multi-megabyte HTML payloads.
+/// When `stop_after_headers` is true, reading stops immediately once the final HTTP header block
+/// terminates (`\r\n\r\n` or `\n\n`), achieving zero body download without `405` HEAD rejections.
+fn curl_read_bounded(args: &[&str], max_bytes: usize, stop_after_headers: bool) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = Command::new("curl")
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut buf = Vec::with_capacity(max_bytes.min(16_384));
+    if let Some(mut stdout) = child.stdout.take() {
+        if stop_after_headers {
+            let mut chunk = [0u8; 1024];
+            while buf.len() < max_bytes {
+                let Ok(n) = stdout.read(&mut chunk) else { break };
+                if n == 0 {
+                    break;
+                }
+                let take = n.min(max_bytes - buf.len());
+                buf.extend_from_slice(&chunk[..take]);
+                // Stop once we have a non-3xx/non-1xx header block ending with CRLFCRLF.
+                if let Some(sep) = buf.windows(4).rposition(|w| w == b"\r\n\r\n") {
+                    let head_txt = String::from_utf8_lossy(&buf[..sep]);
+                    let last_st = head_txt
+                        .lines()
+                        .rev()
+                        .find(|l| l.starts_with("HTTP/"))
+                        .and_then(|l| l.split_whitespace().nth(1))
+                        .and_then(|s| s.parse::<u16>().ok())
+                        .unwrap_or(0);
+                    if last_st >= 200 && !matches!(last_st, 301 | 302 | 303 | 307 | 308) {
+                        buf.truncate(sep + 4);
+                        break;
+                    }
+                }
+            }
+        } else {
+            let _ = stdout.take(max_bytes as u64).read_to_end(&mut buf);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Some(buf)
+}
+
+/// Parses an HTTP response buffer (handling `100 Continue` or multi-hop `-I -L` header chains by
+/// returning the final header block + optional body prefix).
+fn parse_final_http_response(
+    raw: &str,
+) -> (u16, std::collections::BTreeMap<String, String>, Option<String>, &str) {
+    let mut rest = raw;
+    let mut last_head = raw;
+    let mut body = "";
+
+    for _ in 0..8 {
+        let trimmed = rest.trim_start_matches(['\r', '\n']);
+        if !trimmed.starts_with("HTTP/") {
+            break;
+        }
+        if let Some((h, b)) = trimmed
+            .split_once("\r\n\r\n")
+            .or_else(|| trimmed.split_once("\n\n"))
+        {
+            last_head = h;
+            body = b;
+            let next_trim = b.trim_start_matches(['\r', '\n']);
+            if next_trim.starts_with("HTTP/") {
+                rest = next_trim;
+                continue;
+            }
+            break;
+        } else {
+            last_head = trimmed;
+            body = "";
+            break;
+        }
+    }
+
+    let mut lines = last_head.lines();
+    let status_line = lines.next().unwrap_or("");
+    let raw_status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(0);
+    let logical_status = match raw_status {
+        206 => 200,
+        other => other,
+    };
+
+    let mut headers: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    let mut location: Option<String> = None;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            if key.is_empty() {
+                continue;
+            }
+            if key.eq_ignore_ascii_case("location") {
+                location = Some(val.to_string());
+            }
+            if !key.eq_ignore_ascii_case("set-cookie") && headers.len() < 48 {
+                headers.insert(key.to_string(), val.chars().take(240).collect());
+            }
+        }
+    }
+    (logical_status, headers, location, body)
+}
+
 /// Traces an HTTP(S) redirect chain hop-by-hop (up to 10 hops, zero `Referer`, zero `Cookie`,
-/// blocks cloud metadata `169.254.169.254` and non-HTTP schemes), capturing status codes,
-/// `Location` targets, full HTTP response headers, and `<meta http-equiv="refresh">` client redirects.
+/// bounded 12 KB read per hop so servers ignoring `Range` never stall), capturing status codes,
+/// `Location` targets, full HTTP response headers, and `<meta http-equiv="refresh">` redirects.
 pub fn trace_redirect_chain_desktop(
     start_url: &str,
     allow_local: bool,
 ) -> zenko_browser_core::RedirectChainReport {
     let trimmed = start_url.trim();
     let mut hops: Vec<zenko_browser_core::RedirectHop> = Vec::new();
-    let is_allowed_hop = |u: &str| -> bool {
-        let low = u.trim().to_ascii_lowercase();
-        if !(low.starts_with("http://") || low.starts_with("https://")) {
-            return false;
-        }
-        if low.contains("169.254.169.254") || low.contains("metadata.google.internal") {
-            return false;
-        }
-        allow_local || is_safe_remote_image_url(u)
-    };
 
-    if !is_allowed_hop(trimmed) {
+    if !is_allowed_audit_http_url(trimmed, allow_local) {
         return zenko_browser_core::analyze_redirect_chain(
             trimmed,
             vec![zenko_browser_core::RedirectHop {
@@ -1007,16 +1122,16 @@ pub fn trace_redirect_chain_desktop(
             break;
         }
 
-        let out = Command::new("curl")
-            .args([
-                "-sS",
+        // Use fast zero-body HEAD first for redirect hops (avoids Range/stream stalls on 301s).
+        let head_bytes = curl_read_bounded(
+            &[
+                "-sSI",
                 "--proto",
                 "=http,https",
+                "--connect-timeout",
+                "3",
                 "--max-time",
-                "6",
-                "-i",
-                "--range",
-                "0-8191",
+                "5",
                 "-H",
                 "Referer:",
                 "-H",
@@ -1024,58 +1139,100 @@ pub fn trace_redirect_chain_desktop(
                 "-A",
                 "ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)",
                 &current,
-            ])
-            .output();
+            ],
+            8_192,
+            false,
+        );
+        let head_raw = head_bytes
+            .as_deref()
+            .map(String::from_utf8_lossy)
+            .unwrap_or_default();
+        let (h_status, h_headers, h_loc, _) = parse_final_http_response(&head_raw);
 
-        let Ok(res) = out else {
-            hops.push(zenko_browser_core::RedirectHop {
-                index: idx,
-                url: current.clone(),
-                status: 0,
-                hop_kind: "error".into(),
-                location: None,
-                headers: std::collections::BTreeMap::new(),
-            });
-            break;
-        };
-
-        let raw = String::from_utf8_lossy(&res.stdout);
-        let (head_block, body_prefix) = raw
-            .split_once("\r\n\r\n")
-            .or_else(|| raw.split_once("\n\n"))
-            .unwrap_or((raw.as_ref(), ""));
-        let mut lines = head_block.lines();
-        let status_line = lines.next().unwrap_or("");
-        let status: u16 = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse::<u16>().ok())
-            .unwrap_or(0);
-
-        let mut headers: std::collections::BTreeMap<String, String> =
-            std::collections::BTreeMap::new();
-        let mut location: Option<String> = None;
-        for line in lines {
-            if let Some((k, v)) = line.split_once(':') {
-                let key = k.trim();
-                let val = v.trim();
-                if key.is_empty() {
-                    continue;
+        let (logical_status, headers, location, body_prefix_owned) =
+            if matches!(h_status, 301 | 302 | 303 | 307 | 308) {
+                (h_status, h_headers, h_loc, String::new())
+            } else if matches!(h_status, 200)
+                && h_headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                    .is_none_or(|(_, v)| v.to_ascii_lowercase().contains("html"))
+            {
+                // Final 200 HTML: peek up to 8 KB to detect `<meta http-equiv="refresh">` if any.
+                let body_peek = curl_read_bounded(
+                    &[
+                        "-sS",
+                        "-i",
+                        "--proto",
+                        "=http,https",
+                        "--connect-timeout",
+                        "3",
+                        "--max-time",
+                        "5",
+                        "--range",
+                        "0-4095",
+                        "-H",
+                        "Referer:",
+                        "-H",
+                        "Cookie:",
+                        "-A",
+                        "ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)",
+                        &current,
+                    ],
+                    10_240,
+                    false,
+                );
+                if let Some(b) = body_peek {
+                    let s = String::from_utf8_lossy(&b);
+                    let (st, hdrs, loc, bp) = parse_final_http_response(&s);
+                    let merged_hdrs = if hdrs.is_empty() { h_headers } else { hdrs };
+                    let merged_st = if st == 0 { h_status } else { st };
+                    (merged_st, merged_hdrs, loc.or(h_loc), bp.to_string())
+                } else {
+                    (h_status, h_headers, h_loc, String::new())
                 }
-                if key.eq_ignore_ascii_case("location") {
-                    location = Some(val.to_string());
-                }
-                if !key.eq_ignore_ascii_case("set-cookie") && headers.len() < 48 {
-                    headers.insert(key.to_string(), val.chars().take(240).collect());
-                }
-            }
-        }
-
-        // Handle 206 Partial Content from `--range 0-8191` as 200 OK logically for SEO auditing.
-        let logical_status = match status {
-            206 => 200,
-            other => other,
-        };
+            } else if matches!(h_status, 0 | 403 | 405 | 501) {
+                // Server rejected HEAD -> single bounded GET fallback.
+                let Some(b) = curl_read_bounded(
+                    &[
+                        "-sS",
+                        "-i",
+                        "--proto",
+                        "=http,https",
+                        "--connect-timeout",
+                        "3",
+                        "--max-time",
+                        "5",
+                        "--range",
+                        "0-4095",
+                        "-H",
+                        "Referer:",
+                        "-H",
+                        "Cookie:",
+                        "-A",
+                        "ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)",
+                        &current,
+                    ],
+                    10_240,
+                    false,
+                ) else {
+                    hops.push(zenko_browser_core::RedirectHop {
+                        index: idx,
+                        url: current.clone(),
+                        status: 0,
+                        hop_kind: "error".into(),
+                        location: None,
+                        headers: std::collections::BTreeMap::new(),
+                    });
+                    break;
+                };
+                let s = String::from_utf8_lossy(&b);
+                let (st, hdrs, loc, bp) = parse_final_http_response(&s);
+                (st, hdrs, loc, bp.to_string())
+            } else {
+                (h_status, h_headers, h_loc, String::new())
+            };
+        let body_prefix = body_prefix_owned.as_str();
 
         if matches!(logical_status, 301 | 302 | 303 | 307 | 308)
             && let Some(loc_raw) = location.as_deref()
@@ -1089,7 +1246,7 @@ pub fn trace_redirect_chain_desktop(
                 location: Some(next_url.clone()),
                 headers,
             });
-            if !is_allowed_hop(&next_url) {
+            if !is_allowed_audit_http_url(&next_url, allow_local) {
                 break;
             }
             current = next_url;
@@ -1110,7 +1267,7 @@ pub fn trace_redirect_chain_desktop(
                 location: Some(next_url.clone()),
                 headers,
             });
-            if !is_allowed_hop(&next_url) {
+            if !is_allowed_audit_http_url(&next_url, allow_local) {
                 break;
             }
             current = next_url;
@@ -1135,16 +1292,244 @@ pub fn trace_redirect_chain_desktop(
     zenko_browser_core::analyze_redirect_chain(trimmed, hops)
 }
 
-/// Fetches final HTTP response headers for `url` cleanly (reusing `trace_redirect_chain_desktop`).
+/// Fast zero-body HEAD response header fetcher with 60-second in-memory TTL cache (automatic
+/// bounded GET fallback when servers reject HEAD with 405/501/403).
 pub fn fetch_response_headers_desktop(
     url: &str,
     allow_local: bool,
 ) -> std::collections::BTreeMap<String, String> {
-    trace_redirect_chain_desktop(url, allow_local)
-        .hops
-        .pop()
-        .map(|h| h.headers)
-        .unwrap_or_default()
+    use std::collections::{BTreeMap, HashMap};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, BTreeMap<String, String>)>>> =
+        OnceLock::new();
+    let trimmed = url.trim();
+    if !is_allowed_audit_http_url(trimmed, allow_local) {
+        return BTreeMap::new();
+    }
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some((ts, cached)) = guard.get(trimmed)
+        && ts.elapsed().as_secs() < 60
+    {
+        return cached.clone();
+    }
+
+    // Single-RTT GET that aborts reading immediately at CRLFCRLF (zero body download + zero 405 HEAD retries!).
+    let mut hdrs = BTreeMap::new();
+    if let Some(bytes) = curl_read_bounded(
+        &[
+            "-sS",
+            "-i",
+            "-L",
+            "--max-redirs",
+            "4",
+            "--proto",
+            "=http,https",
+            "--connect-timeout",
+            "3",
+            "--max-time",
+            "4",
+            "-H",
+            "Referer:",
+            "-H",
+            "Cookie:",
+            "-A",
+            "ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)",
+            trimmed,
+        ],
+        16_384,
+        true,
+    ) {
+        let raw = String::from_utf8_lossy(&bytes);
+        let (_, parsed_hdrs, _, _) = parse_final_http_response(&raw);
+        hdrs = parsed_hdrs;
+    }
+
+    if !hdrs.is_empty()
+        && let Ok(mut guard) = cache.lock()
+    {
+        if guard.len() >= 64 {
+            guard.clear();
+        }
+        guard.insert(trimmed.to_string(), (Instant::now(), hdrs.clone()));
+    }
+    hdrs
+}
+
+/// Fetches and evaluates `<origin>/robots.txt` for `page_url` (RFC 9309, bounded 32 KB).
+pub fn fetch_robots_txt_desktop(
+    page_url: &str,
+    allow_local: bool,
+) -> zenko_browser_core::RobotsTxtAudit {
+    let trimmed = page_url.trim();
+    let Some((scheme, rest)) = trimmed.split_once("://") else {
+        return zenko_browser_core::analyze_robots_txt("", 0, "", "/");
+    };
+    let origin_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let origin = format!("{scheme}://{}", &rest[..origin_end]);
+    let target_path = rest[origin_end..]
+        .split(['?', '#'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("/");
+    let robots_url = format!("{origin}/robots.txt");
+    if !is_allowed_audit_http_url(&robots_url, allow_local) {
+        return zenko_browser_core::analyze_robots_txt(&robots_url, 0, "", target_path);
+    }
+    let Some(bytes) = curl_read_bounded(
+        &[
+            "-sS",
+            "-i",
+            "-L",
+            "--max-redirs",
+            "3",
+            "--proto",
+            "=http,https",
+            "--max-time",
+            "4",
+            "-H",
+            "Referer:",
+            "-H",
+            "Cookie:",
+            "-A",
+            "ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)",
+            &robots_url,
+        ],
+        36_864,
+        false,
+    ) else {
+        return zenko_browser_core::analyze_robots_txt(&robots_url, 0, "", target_path);
+    };
+    let raw = String::from_utf8_lossy(&bytes);
+    let (status, _, _, body) = parse_final_http_response(&raw);
+    zenko_browser_core::analyze_robots_txt(&robots_url, status, body, target_path)
+}
+
+/// Checks up to 30 unique page links in a bounded 6-worker thread pool (SEO Minion / Ahrefs
+/// Broken Link Checker parity — zero `Referer`, zero `Cookie`, SSRF-guarded).
+pub fn check_page_links_desktop(urls: &[String], allow_local: bool) -> Value {
+    let mut unique: Vec<String> = Vec::new();
+    for u in urls {
+        let t = u.trim();
+        if is_allowed_audit_http_url(t, allow_local)
+            && !unique.iter().any(|x| x == t)
+            && unique.len() < 30
+        {
+            unique.push(t.to_string());
+        }
+    }
+    let total = unique.len();
+    if total == 0 {
+        return json!({ "checked": 0, "ok": 0, "redirects": 0, "broken": 0, "items": [] });
+    }
+    let workers = total.clamp(1, 6);
+    let queue = std::sync::Arc::new(std::sync::Mutex::new(unique.into_iter()));
+    let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::with_capacity(total)));
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let q = queue.clone();
+        let out = results.clone();
+        handles.push(std::thread::spawn(move || {
+            loop {
+                let next = q.lock().ok().and_then(|mut g| g.next());
+                let Some(u) = next else { break };
+                // Follow up to 4 redirects to verify final destination status (catches 404 behind 301 www->apex).
+                let cmd_out = Command::new("curl")
+                    .args([
+                        "-sS",
+                        "-I",
+                        "-L",
+                        "--max-redirs",
+                        "4",
+                        "--proto",
+                        "=http,https",
+                        "--connect-timeout",
+                        "3",
+                        "--max-time",
+                        "5",
+                        "-o",
+                        "/dev/null",
+                        "-w",
+                        "%{http_code}\n%{url_effective}",
+                        "-H",
+                        "Referer:",
+                        "-H",
+                        "Cookie:",
+                        "-A",
+                        "ZenkoBrowser/1.0 (+https://github.com/aswin402/zenko-browser)",
+                        &u,
+                    ])
+                    .output();
+                let (mut code, mut final_u) = match cmd_out {
+                    Ok(o) => {
+                        let s = String::from_utf8_lossy(&o.stdout);
+                        let mut ls = s.lines();
+                        let c = ls.next().and_then(|x| x.trim().parse::<u16>().ok()).unwrap_or(0);
+                        let fu = ls.next().map(|x| x.trim().to_string()).unwrap_or_default();
+                        (c, fu)
+                    }
+                    Err(_) => (0, String::new()),
+                };
+                if matches!(code, 403 | 405 | 501)
+                    && let Some(b) = curl_read_bounded(
+                        &[
+                            "-sS", "-i", "-L", "--max-redirs", "4", "--proto", "=http,https",
+                            "--connect-timeout", "3", "--max-time", "5", "-H", "Referer:", "-H", "Cookie:", &u,
+                        ],
+                        8_192,
+                        true,
+                    )
+                {
+                    let raw = String::from_utf8_lossy(&b);
+                    let (st, _, _, _) = parse_final_http_response(&raw);
+                    if st > 0 {
+                        code = st;
+                    }
+                }
+                if final_u == u {
+                    final_u.clear();
+                }
+                let state = match code {
+                    200..=299 | 304 => "ok",
+                    300..=399 => "redirect",
+                    _ => "broken",
+                };
+                if let Ok(mut g) = out.lock() {
+                    g.push(json!({
+                        "url": u,
+                        "status": code,
+                        "state": state,
+                        "redirect": if final_u.is_empty() { Value::Null } else { json!(final_u) },
+                        "detail": if code > 0 { format!("HTTP {code}") } else { "Connection error".into() },
+                    }));
+                }
+            }
+        }));
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    let items = results.lock().map(|g| g.clone()).unwrap_or_default();
+    let mut ok_n = 0usize;
+    let mut redir_n = 0usize;
+    let mut broken_n = 0usize;
+    for it in &items {
+        let st = it.get("status").and_then(Value::as_u64).unwrap_or(0);
+        match st {
+            200..=299 | 304 => ok_n += 1,
+            300..=399 => redir_n += 1,
+            _ => broken_n += 1,
+        }
+    }
+    json!({
+        "checked": items.len(),
+        "ok": ok_n,
+        "redirects": redir_n,
+        "broken": broken_n,
+        "items": items,
+    })
 }
 
 #[cfg(test)]

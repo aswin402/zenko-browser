@@ -22,6 +22,7 @@ struct HeaderTechRule {
 
 const HEADER_TECH_RULES: &[HeaderTechRule] = &[
     HeaderTechRule { header_lc: "cf-ray", needle_lc: "", name: "Cloudflare", category: "CDN", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "cf-cache-status", needle_lc: "", name: "Cloudflare", category: "CDN", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "x-vercel-id", needle_lc: "", name: "Vercel", category: "Hosting / PaaS", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "x-nextjs-cache", needle_lc: "", name: "Next.js", category: "Framework", confidence: 100, implies: &["React", "Node.js"] },
     HeaderTechRule { header_lc: "x-powered-by", needle_lc: "next.js", name: "Next.js", category: "Framework", confidence: 100, implies: &["React", "Node.js"] },
@@ -29,17 +30,30 @@ const HEADER_TECH_RULES: &[HeaderTechRule] = &[
     HeaderTechRule { header_lc: "x-powered-by", needle_lc: "php", name: "PHP", category: "Language", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "x-powered-by", needle_lc: "asp.net", name: "ASP.NET", category: "Framework", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "server", needle_lc: "nginx", name: "Nginx", category: "Web Server", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "server", needle_lc: "openresty", name: "OpenResty", category: "Web Server", confidence: 100, implies: &["Nginx"] },
     HeaderTechRule { header_lc: "server", needle_lc: "apache", name: "Apache HTTP Server", category: "Web Server", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "server", needle_lc: "ats/", name: "Apache Traffic Server", category: "CDN / Proxy", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "server", needle_lc: "haproxy", name: "HAProxy", category: "Proxy", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "server", needle_lc: "envoy", name: "Envoy", category: "Proxy", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "server", needle_lc: "litespeed", name: "LiteSpeed", category: "Web Server", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "server", needle_lc: "microsoft-iis", name: "Microsoft IIS", category: "Web Server", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "server", needle_lc: "caddy", name: "Caddy", category: "Web Server", confidence: 100, implies: &["Go"] },
     HeaderTechRule { header_lc: "server", needle_lc: "cloudflare", name: "Cloudflare", category: "CDN", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "server", needle_lc: "cloudfront", name: "Amazon CloudFront", category: "CDN", confidence: 100, implies: &["AWS"] },
+    HeaderTechRule { header_lc: "server", needle_lc: "github.com", name: "GitHub", category: "Hosting / PaaS", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "via", needle_lc: "varnish", name: "Varnish", category: "Cache / Proxy", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "x-varnish", needle_lc: "", name: "Varnish", category: "Cache / Proxy", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "x-amz-cf-id", needle_lc: "", name: "Amazon CloudFront", category: "CDN", confidence: 100, implies: &["AWS"] },
     HeaderTechRule { header_lc: "x-fastly-request-id", needle_lc: "", name: "Fastly", category: "CDN", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "x-served-by", needle_lc: "cache-", name: "Fastly", category: "CDN", confidence: 90, implies: &[] },
+    HeaderTechRule { header_lc: "x-akamai-transformed", needle_lc: "", name: "Akamai", category: "CDN", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "x-nf-request-id", needle_lc: "", name: "Netlify", category: "Hosting / PaaS", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "fly-request-id", needle_lc: "", name: "Fly.io", category: "Hosting / PaaS", confidence: 100, implies: &[] },
     HeaderTechRule { header_lc: "x-shopify-stage", needle_lc: "", name: "Shopify", category: "Ecommerce", confidence: 100, implies: &["Cloudflare"] },
     HeaderTechRule { header_lc: "x-drupal-cache", needle_lc: "", name: "Drupal", category: "CMS", confidence: 100, implies: &["PHP"] },
-    HeaderTechRule { header_lc: "x-github-request-id", needle_lc: "", name: "GitHub Pages / GitHub", category: "Hosting / PaaS", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "x-github-request-id", needle_lc: "", name: "GitHub", category: "Hosting / PaaS", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "alt-svc", needle_lc: "h3", name: "HTTP/3", category: "Protocol", confidence: 100, implies: &[] },
+    HeaderTechRule { header_lc: "strict-transport-security", needle_lc: "", name: "HSTS", category: "Security", confidence: 100, implies: &[] },
 ];
 
 const COOKIE_TECH_RULES: &[(&str, &str, &str, &[&str])] = &[
@@ -62,8 +76,10 @@ const TECH_IMPLIES_TABLE: &[(&str, &[(&str, &str)])] = &[
     ("gatsby", &[("React", "Framework"), ("GraphQL", "API")]),
     ("remix", &[("React", "Framework")]),
     ("wordpress", &[("PHP", "Language")]),
+    ("mediawiki", &[("PHP", "Language")]),
     ("drupal", &[("PHP", "Language")]),
     ("laravel", &[("PHP", "Language")]),
+    ("ruby on rails", &[("Ruby", "Language")]),
     ("shopify", &[("Cloudflare", "CDN")]),
 ];
 
@@ -206,6 +222,32 @@ pub fn detect_tech_stack_v2(
         }
         if !entry.evidence.contains(&ev) && entry.evidence.len() < 4 {
             entry.evidence.push(ev);
+        }
+    }
+
+    // Parse `<meta name="generator">` version strings (e.g., "MediaWiki 1.44.0", "WordPress 6.7.1", "Hugo 0.140.2")
+    if let Some(gen_raw) = dom_raw.get("generator").and_then(Value::as_str) {
+        let g = gen_raw.trim();
+        let g_lc = g.to_ascii_lowercase();
+        for &(needle, name, cat) in &[
+            ("mediawiki", "MediaWiki", "Wiki / CMS"),
+            ("wordpress", "WordPress", "CMS"),
+            ("hugo", "Hugo", "Static Site"),
+            ("drupal", "Drupal", "CMS"),
+            ("ghost", "Ghost", "CMS"),
+            ("docusaurus", "Docusaurus", "Docs"),
+        ] {
+            if g_lc.contains(needle) {
+                let ver = extract_header_version(g, needle);
+                upsert_tech(
+                    &mut by_name,
+                    name,
+                    cat,
+                    100,
+                    format!("meta:generator({g})"),
+                    ver,
+                );
+            }
         }
     }
 
@@ -561,6 +603,24 @@ pub struct KeywordReadabilityReport {
     pub trigrams: Vec<KeywordPhraseStat>,
 }
 
+/// Strictly sorted boilerplate / URL / unit noise tokens excluded from SEO keyword phrases.
+const KEYWORD_NOISE_TOKENS: &[&str] = &[
+    "com", "css", "gif", "htm", "html", "http", "https", "jpg", "js", "md", "net", "org", "pdf",
+    "php", "png", "px", "svg", "webp", "www",
+];
+
+fn is_keyword_noise(w: &str) -> bool {
+    if is_stop_word(w) || KEYWORD_NOISE_TOKENS.binary_search(&w).is_ok() {
+        return true;
+    }
+    // Reject pure numbers or compact metric counters like `16`, `3k`, `24px`, `2026`.
+    let bytes = w.as_bytes();
+    if bytes.first().is_some_and(u8::is_ascii_digit) {
+        return true;
+    }
+    false
+}
+
 /// Computes SEOquake / Keywords Everywhere-style 1-gram, 2-gram, 3-gram keyword density &
 /// prominence + Flesch-Kincaid Readability locally in pure Rust.
 #[must_use]
@@ -572,11 +632,15 @@ pub fn analyze_keywords_and_readability(
 ) -> KeywordReadabilityReport {
     let words = tokenize_words(body_text);
     let word_count = words.len();
-    let sentence_count = body_text
+    let punct_sentences = body_text
         .chars()
         .filter(|&c| matches!(c, '.' | '!' | '?'))
-        .count()
-        .max(1);
+        .count();
+    let line_blocks = body_text
+        .lines()
+        .filter(|l| l.split_whitespace().count() >= 4)
+        .count();
+    let sentence_count = punct_sentences.max(line_blocks / 2).max(1);
     let syllables: u64 = words.iter().map(|w| u64::from(count_syllables_en(w))).sum();
     let w_f = (word_count.max(1)) as f64;
     let s_f = sentence_count as f64;
@@ -601,10 +665,10 @@ pub fn analyze_keywords_and_readability(
         let mut counts: HashMap<String, usize> = HashMap::new();
         if words.len() >= n {
             for win in words.windows(n) {
-                if is_stop_word(&win[0]) || is_stop_word(&win[n - 1]) {
+                if is_keyword_noise(&win[0]) || is_keyword_noise(&win[n - 1]) {
                     continue;
                 }
-                if win.iter().all(|w| w.bytes().all(|b| b.is_ascii_digit())) {
+                if win.iter().any(|w| w.as_bytes().first().is_some_and(u8::is_ascii_digit)) {
                     continue;
                 }
                 let phrase = win.join(" ");
@@ -765,6 +829,124 @@ pub fn extract_meta_refresh_target(html_prefix: &str) -> Option<String> {
     None
 }
 
+/// RFC 9309 `robots.txt` audit report (Detailed SEO / Ahrefs SEO Toolbar parity).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RobotsTxtAudit {
+    pub robots_url: String,
+    pub found: bool,
+    pub http_status: u16,
+    pub target_path: String,
+    pub allowed: bool,
+    pub matched_rule: String,
+    pub sitemaps: Vec<String>,
+    pub crawl_delay: Option<String>,
+    pub rule_count: usize,
+}
+
+/// Deterministic zero-regex RFC 9309 `robots.txt` evaluator matching `User-agent: *` (and
+/// `Googlebot` fallback) rules by longest-prefix match against `target_path`.
+#[must_use]
+pub fn analyze_robots_txt(
+    robots_url: &str,
+    http_status: u16,
+    body: &str,
+    target_path: &str,
+) -> RobotsTxtAudit {
+    let path = if target_path.starts_with('/') {
+        target_path.to_string()
+    } else {
+        format!("/{target_path}")
+    };
+    if http_status == 0 || http_status >= 400 || body.trim().is_empty() {
+        return RobotsTxtAudit {
+            robots_url: robots_url.to_string(),
+            found: false,
+            http_status,
+            target_path: path,
+            allowed: true,
+            matched_rule: "No robots.txt — all paths allowed by default".into(),
+            sitemaps: Vec::new(),
+            crawl_delay: None,
+            rule_count: 0,
+        };
+    }
+
+    let mut sitemaps: Vec<String> = Vec::new();
+    let mut crawl_delay: Option<String> = None;
+    let mut in_star_group = false;
+    let mut saw_rule_in_group = false;
+    let mut best_len = 0usize;
+    let mut best_allow = true;
+    let mut best_rule = "Allowed (no matching Disallow rule)".to_string();
+    let mut rule_count = 0usize;
+
+    for raw_line in body.lines().take(2000) {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        let Some((k_raw, v_raw)) = line.split_once(':') else {
+            continue;
+        };
+        let key = k_raw.trim().to_ascii_lowercase();
+        let val = v_raw.trim();
+        match key.as_str() {
+            "user-agent" => {
+                if saw_rule_in_group {
+                    in_star_group = false;
+                    saw_rule_in_group = false;
+                }
+                if val == "*" || val.eq_ignore_ascii_case("googlebot") {
+                    in_star_group = true;
+                }
+            }
+            "sitemap" => {
+                if !val.is_empty() && !sitemaps.contains(&val.to_string()) && sitemaps.len() < 20 {
+                    sitemaps.push(val.to_string());
+                }
+            }
+            "crawl-delay" if in_star_group => {
+                saw_rule_in_group = true;
+                if crawl_delay.is_none() && !val.is_empty() {
+                    crawl_delay = Some(val.to_string());
+                }
+            }
+            "allow" | "disallow" if in_star_group => {
+                saw_rule_in_group = true;
+                rule_count += 1;
+                if val.is_empty() {
+                    continue;
+                }
+                let prefix = val.trim_end_matches('$');
+                let end_anchor = val.ends_with('$');
+                let matched = match prefix.split_once('*') {
+                    Some((head, tail)) => path.starts_with(head) && path.contains(tail),
+                    None if end_anchor => path == prefix,
+                    None => path.starts_with(prefix),
+                };
+                if matched && val.len() >= best_len {
+                    let is_allow = key == "allow";
+                    if val.len() > best_len || is_allow {
+                        best_len = val.len();
+                        best_allow = is_allow;
+                        best_rule = format!("{}: {}", if is_allow { "Allow" } else { "Disallow" }, val);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    RobotsTxtAudit {
+        robots_url: robots_url.to_string(),
+        found: true,
+        http_status,
+        target_path: path,
+        allowed: best_allow,
+        matched_rule: best_rule,
+        sitemaps,
+        crawl_delay,
+        rule_count,
+    }
+}
+
 /// Combines the base SEO probe (`WEB_STUDIO_SEO_PROBE_JS`) and SEO Pro probe
 /// (`WEB_STUDIO_SEO_PRO_PROBE_JS`) plus optional redirect-chain data into one unified JSON
 /// report shared by DevTools UI, AI agents (`BrowserManager::seo_audit_pro`), and CLI.
@@ -819,7 +1001,39 @@ pub fn build_seo_pro_report(
     let keywords = analyze_keywords_and_readability(body_text, title, h1, url);
 
     let mut merged = serde_json::to_value(&base).unwrap_or_else(|_| json!({}));
+    let x_robots = redirects
+        .and_then(|r| r.hops.last())
+        .and_then(|h| {
+            h.headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("x-robots-tag"))
+                .map(|(_, v)| v.clone())
+        })
+        .unwrap_or_default();
+    let meta_noindex = base.robots.to_ascii_lowercase().contains("noindex");
+    let hdr_noindex = x_robots.to_ascii_lowercase().contains("noindex");
+    let canonical_mismatch = !base.canonical.is_empty()
+        && !url.is_empty()
+        && base.canonical.trim_end_matches('/') != url.trim_end_matches('/');
+    let (indexable, indexability_status) = if meta_noindex {
+        (false, "Noindex (meta robots)")
+    } else if hdr_noindex {
+        (false, "Noindex (X-Robots-Tag header)")
+    } else if canonical_mismatch {
+        (false, "Canonicalized to another URL")
+    } else {
+        (true, "Indexable")
+    };
     if let Some(obj) = merged.as_object_mut() {
+        obj.insert(
+            "indexability".into(),
+            json!({
+                "indexable": indexable,
+                "status": indexability_status,
+                "x_robots_tag": x_robots,
+                "canonical_mismatch": canonical_mismatch,
+            }),
+        );
         obj.insert(
             "serp_preview".into(),
             json!({
@@ -834,6 +1048,13 @@ pub fn build_seo_pro_report(
         obj.insert("schemas".into(), json!(schemas));
         obj.insert("cwv".into(), json!(cwv));
         obj.insert("keywords".into(), json!(keywords));
+        obj.insert(
+            "page_links".into(),
+            pro_raw
+                .get("pageLinks")
+                .cloned()
+                .unwrap_or_else(|| json!([])),
+        );
         obj.insert(
             "hreflangs".into(),
             pro_raw
@@ -932,6 +1153,8 @@ pub const WEB_STUDIO_SEO_PRO_PROBE_JS: &str = r#"(function(){
   if(mr)metaRefresh=mr.getAttribute('content')||'';
   var host=location.hostname.toLowerCase();
   var linkStats={internal:0,external:0,nofollow:0,sponsored:0,ugc:0};
+  var pageLinks=[];
+  var seenLink={};
   document.querySelectorAll('a[href]').forEach(function(a){
     var rel=(a.getAttribute('rel')||'').toLowerCase();
     if(rel.indexOf('nofollow')>=0)linkStats.nofollow++;
@@ -940,15 +1163,44 @@ pub const WEB_STUDIO_SEO_PRO_PROBE_JS: &str = r#"(function(){
     try{
       var u=new URL(a.href,location.href);
       if(u.hostname.toLowerCase()===host)linkStats.internal++; else linkStats.external++;
+      if((u.protocol==='http:'||u.protocol==='https:')&&!seenLink[u.href]&&pageLinks.length<30){
+        seenLink[u.href]=1;
+        pageLinks.push(u.href);
+      }
     }catch(_){}
   });
   var nav=performance.getEntriesByType&&performance.getEntriesByType('navigation')[0];
   var paints=performance.getEntriesByType?performance.getEntriesByType('paint'):[];
   var fcp=null;
   paints.forEach(function(p){if(p.name==='first-contentful-paint')fcp=Math.round(p.startTime);});
-  var lcpEntries=performance.getEntriesByType?performance.getEntriesByType('largest-contentful-paint'):[];
-  var lcp=lcpEntries&&lcpEntries.length?Math.round(lcpEntries[lcpEntries.length-1].startTime):null;
-  var ttfb=nav?Math.round(nav.responseStart):null;
+  var lcp=null, cls=null;
+  try{
+    if(typeof PerformanceObserver!=='undefined'){
+      var po1=new PerformanceObserver(function(){});
+      po1.observe({type:'largest-contentful-paint',buffered:true});
+      var lrecs=po1.takeRecords(); po1.disconnect();
+      if(lrecs&&lrecs.length)lcp=Math.round(lrecs[lrecs.length-1].startTime);
+    }
+  }catch(_){}
+  try{
+    if(typeof PerformanceObserver!=='undefined'){
+      var po2=new PerformanceObserver(function(){});
+      po2.observe({type:'layout-shift',buffered:true});
+      var crecs=po2.takeRecords(); po2.disconnect();
+      if(crecs&&crecs.length){
+        var csum=0;
+        crecs.forEach(function(e){if(!e.hadRecentInput)csum+=Number(e.value||0);});
+        cls=Math.round(csum*1000)/1000;
+      } else { cls=0; }
+    }
+  }catch(_){}
+  if(lcp===null){
+    var lcpEntries=performance.getEntriesByType?performance.getEntriesByType('largest-contentful-paint'):[];
+    if(lcpEntries&&lcpEntries.length)lcp=Math.round(lcpEntries[lcpEntries.length-1].startTime);
+    else if(nav&&nav.domContentLoadedEventEnd>0)lcp=Math.round(nav.domContentLoadedEventEnd);
+  }
+  var ttfb=nav?Math.max(0,Math.round((nav.responseStart||0)-(nav.requestStart||0))):null;
+  if(ttfb===0&&nav&&nav.responseStart>0)ttfb=Math.round(nav.responseStart);
   var paa=[];
   document.querySelectorAll('[data-q], .related-question-pair, [jsname="yEVEwb"]').forEach(function(el){
     var t=(el.getAttribute('data-q')||el.textContent||'').trim().split('\n')[0];
@@ -966,7 +1218,8 @@ pub const WEB_STUDIO_SEO_PRO_PROBE_JS: &str = r#"(function(){
     hreflangs:hreflangs,
     metaRefresh:metaRefresh,
     linkStats:linkStats,
-    cwv:{ttfb:ttfb,fcp:fcp,lcp:lcp,cls:null},
+    pageLinks:pageLinks,
+    cwv:{ttfb:ttfb,fcp:fcp,lcp:lcp,cls:cls},
     paa:paa
   };
 })()"#;
@@ -981,6 +1234,24 @@ mod tests {
         for pair in STOP_WORDS.windows(2) {
             assert!(pair[0] < pair[1], "STOP_WORDS unsorted: {} >= {}", pair[0], pair[1]);
         }
+        for pair in KEYWORD_NOISE_TOKENS.windows(2) {
+            assert!(pair[0] < pair[1], "KEYWORD_NOISE_TOKENS unsorted: {} >= {}", pair[0], pair[1]);
+        }
+        let rb = analyze_robots_txt(
+            "https://example.com/robots.txt",
+            200,
+            "User-agent: *\nDisallow: /private/\nAllow: /private/public\nSitemap: https://example.com/sitemap.xml\n",
+            "/private/secret",
+        );
+        assert!(rb.found && !rb.allowed);
+        assert_eq!(rb.sitemaps, vec!["https://example.com/sitemap.xml"]);
+        let rb_allow = analyze_robots_txt(
+            "https://example.com/robots.txt",
+            200,
+            "User-agent: *\nDisallow: /private/\nAllow: /private/public\n",
+            "/private/public/doc",
+        );
+        assert!(rb_allow.allowed);
 
         // Tech Stack v2: HTTP headers + cookies + implies + security grade
         let mut hdrs = BTreeMap::new();

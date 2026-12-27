@@ -17,9 +17,12 @@ use serde::{Deserialize, Serialize};
 pub enum CanvasToolAction {
     VisbugToggle,
     DisableCss,
+    DisableImages,
+    ReloadCss,
     OutlineHeadings,
     OutlineBlocks,
     ShowIdsClasses,
+    ShowFormDetails,
     ImageAltOverlay,
     HighlightLinks,
     FillDummyForms,
@@ -32,9 +35,12 @@ impl CanvasToolAction {
         match raw.trim().to_ascii_lowercase().as_str() {
             "visbug" | "visbug_toggle" => Some(Self::VisbugToggle),
             "disable_css" => Some(Self::DisableCss),
+            "disable_images" => Some(Self::DisableImages),
+            "reload_css" => Some(Self::ReloadCss),
             "outline_headings" => Some(Self::OutlineHeadings),
             "outline_blocks" => Some(Self::OutlineBlocks),
             "show_ids_classes" => Some(Self::ShowIdsClasses),
+            "show_form_details" => Some(Self::ShowFormDetails),
             "image_alt_overlay" => Some(Self::ImageAltOverlay),
             "highlight_links" => Some(Self::HighlightLinks),
             "fill_dummy_forms" => Some(Self::FillDummyForms),
@@ -94,12 +100,15 @@ pub fn build_visbug_toolkit_js(
 
   const tools = [
     ['guides', 'Guides'],
+    ['inspect', 'Inspect'],
     ['spacing', 'Spacing'],
     ['move', 'Move'],
     ['text', 'Edit Text'],
     ['layout', 'Flex/Grid'],
     ['search', 'Search'],
   ];
+  const undoStack = [];
+  const editedEls = new Set();
 
   const btns = new Map();
   for (const [id, lbl] of tools) {{
@@ -119,9 +128,27 @@ pub fn build_visbug_toolkit_js(
   root.appendChild(searchIn);
 
   const info = document.createElement('span');
-  info.style.cssText = 'font:500 10.5px ui-monospace,monospace;color:'+P.muted+';padding:0 6px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+  info.style.cssText = 'font:500 10.5px ui-monospace,monospace;color:'+P.muted+';padding:0 6px;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
   info.textContent = 'Click element · Esc closes';
   root.appendChild(info);
+
+  const copyCssBtn = document.createElement('button');
+  copyCssBtn.type = 'button';
+  copyCssBtn.textContent = 'Copy CSS';
+  copyCssBtn.title = 'Copy live style edits as CSS';
+  copyCssBtn.style.cssText = 'height:26px;padding:0 8px;border-radius:8px;border:1px solid '+P.border+';background:'+P.bg+';color:'+P.text+';cursor:pointer;font:600 10.5px inherit;';
+  copyCssBtn.onclick = () => {{
+    const lines = [];
+    editedEls.forEach((el) => {{
+      const sel = el.id ? ('#' + el.id) : el.tagName.toLowerCase();
+      if (el.getAttribute('style')) lines.push(sel + ' {{ ' + el.getAttribute('style') + ' }}');
+    }});
+    const out = lines.join('\n') || (selected ? (selected.tagName.toLowerCase() + ' {{ font-size: ' + getComputedStyle(selected).fontSize + '; color: ' + getComputedStyle(selected).color + '; }}') : '/* No edits yet */');
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(out).catch(() => {{}});
+    copyCssBtn.textContent = 'Copied';
+    setTimeout(() => {{ copyCssBtn.textContent = 'Copy CSS'; }}, 900);
+  }};
+  root.appendChild(copyCssBtn);
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
@@ -179,8 +206,9 @@ pub fn build_visbug_toolkit_js(
     if (mode === 'search') searchIn.focus();
     const hints = {{
       guides: 'Click A, hover B for px gap',
-      spacing: 'Arrows: padding · Alt+Arrows: margin',
-      move: 'Arrows: nudge position (Shift=10px)',
+      inspect: 'Click element for font, color & ARIA',
+      spacing: 'Arrows: padding · Alt+Arrows: margin · Ctrl+Z undo',
+      move: 'Arrows: nudge position (Shift=10px) · Ctrl+Z undo',
       text: 'Click any text to edit live',
       layout: 'Flex & Grid containers outlined',
       search: 'Type selector or text'
@@ -228,6 +256,11 @@ pub fn build_visbug_toolkit_js(
       selected.contentEditable = 'true';
       selected.focus();
       info.textContent = 'Editing text live';
+    }} else if (mode === 'inspect') {{
+      const cs = getComputedStyle(selected);
+      const role = selected.getAttribute('role') || selected.tagName.toLowerCase();
+      const fam = cs.fontFamily.split(',')[0].split('"').join('').split("'").join('').trim();
+      info.textContent = role + ' · ' + cs.fontSize + ' ' + fam + ' · ' + cs.color;
     }} else {{
       const cs = getComputedStyle(selected);
       info.textContent = selected.tagName.toLowerCase() + ' · ' + Math.round(selected.getBoundingClientRect().width) + '×' + Math.round(selected.getBoundingClientRect().height) + ' · pad ' + cs.paddingTop;
@@ -236,19 +269,34 @@ pub fn build_visbug_toolkit_js(
 
   function onKey(e) {{
     if (e.key === 'Escape') {{ teardown(); return; }}
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && undoStack.length) {{
+      e.preventDefault();
+      const prev = undoStack.pop();
+      if (prev && prev.el) {{
+        prev.el.style[prev.prop] = prev.oldVal;
+        paintSelected();
+        info.textContent = 'Undid ' + prev.prop;
+      }}
+      return;
+    }}
     if (!selected || mode === 'text' || document.activeElement === searchIn) return;
     const step = e.shiftKey ? 10 : 1;
     if (mode === 'spacing' && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) {{
       e.preventDefault();
       const prop = e.altKey ? 'margin' : 'padding';
       const side = e.key === 'ArrowUp' ? 'Top' : e.key === 'ArrowDown' ? 'Bottom' : e.key === 'ArrowLeft' ? 'Left' : 'Right';
-      const cur = parseFloat(getComputedStyle(selected)[prop + side]) || 0;
+      const fullProp = prop + side;
+      undoStack.push({{ el: selected, prop: fullProp, oldVal: selected.style[fullProp] || '' }});
+      editedEls.add(selected);
+      const cur = parseFloat(getComputedStyle(selected)[fullProp]) || 0;
       const next = Math.max(0, cur + (e.ctrlKey ? -step : step));
-      selected.style[prop + side] = next + 'px';
+      selected.style[fullProp] = next + 'px';
       paintSelected();
       info.textContent = prop + '-' + side.toLowerCase() + ': ' + next + 'px';
     }} else if (mode === 'move' && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) {{
       e.preventDefault();
+      undoStack.push({{ el: selected, prop: 'transform', oldVal: selected.style.transform || '' }});
+      editedEls.add(selected);
       const dx = Number(selected.dataset.__zvbX || 0) + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0);
       const dy = Number(selected.dataset.__zvbY || 0) + (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0);
       selected.dataset.__zvbX = String(dx);
@@ -319,6 +367,47 @@ pub fn build_webdev_action_js(action: CanvasToolAction, accent_hex: &str) -> Str
   document.querySelectorAll('style, link[rel="stylesheet"]').forEach((el) => { el.disabled = off; });
   return { disabled: off };
 })()"##.into(),
+        CanvasToolAction::DisableImages => format!(
+            r##"(() => {{
+  const id = '__zenko_wd_noimg';
+  const cur = document.getElementById(id);
+  if (cur) {{
+    cur.remove();
+    document.querySelectorAll('[data-zenko-alt-badge]').forEach((b) => b.remove());
+    return {{ active: false }};
+  }}
+  const st = document.createElement('style');
+  st.id = id;
+  st.textContent = 'img, picture, svg, video {{ visibility: hidden !important; }}';
+  document.head.appendChild(st);
+  const ACC = {acc};
+  let n = 0;
+  document.querySelectorAll('img').forEach((img) => {{
+    if (n >= 80) return;
+    const alt = (img.getAttribute('alt') || '').trim();
+    const badge = document.createElement('span');
+    badge.setAttribute('data-zenko-alt-badge', '1');
+    badge.textContent = alt ? ('[IMG: ' + alt.slice(0, 40) + ']') : '[IMG: missing alt]';
+    badge.style.cssText = 'display:inline-block;padding:1px 5px;margin:2px;border-radius:4px;background:#141417;color:'+(alt?'#f5f5f6':ACC)+';border:1px solid '+ACC+';font:600 10px ui-monospace,monospace;';
+    img.insertAdjacentElement('afterend', badge);
+    n++;
+  }});
+  return {{ active: true, count: n }};
+}})()"##
+        ),
+        CanvasToolAction::ReloadCss => r##"(() => {
+  let reloaded = 0;
+  const ts = String(Date.now());
+  document.querySelectorAll('link[rel="stylesheet"][href]').forEach((el) => {
+    try {
+      const u = new URL(el.href, location.href);
+      u.searchParams.set('__zcss', ts);
+      el.href = u.toString();
+      reloaded++;
+    } catch (_) {}
+  });
+  return { reloaded };
+})()"##.into(),
         CanvasToolAction::OutlineHeadings => format!(
             r##"(() => {{
   const id = '__zenko_wd_headings';
@@ -326,8 +415,9 @@ pub fn build_webdev_action_js(action: CanvasToolAction, accent_hex: &str) -> Str
   if (cur) {{ cur.remove(); return {{ active: false }}; }}
   const host = document.createElement('div');
   host.id = id;
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483644;';
+  host.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483644;';
   const ACC = {acc};
+  const sx = window.scrollX || 0, sy = window.scrollY || 0;
   let n = 0;
   document.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach((h) => {{
     if (n >= 80) return;
@@ -335,7 +425,7 @@ pub fn build_webdev_action_js(action: CanvasToolAction, accent_hex: &str) -> Str
     if (r.width <= 0 || r.height <= 0) return;
     n++;
     const box = document.createElement('div');
-    box.style.cssText = 'position:fixed;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px;border:1.5px solid '+ACC+';';
+    box.style.cssText = 'position:absolute;left:'+(r.left+sx)+'px;top:'+(r.top+sy)+'px;width:'+r.width+'px;height:'+r.height+'px;border:1.5px solid '+ACC+';';
     const b = document.createElement('span');
     b.textContent = h.tagName;
     b.style.cssText = 'position:absolute;top:-15px;left:0;background:'+ACC+';color:#0a0a0b;font:700 10px ui-monospace,monospace;padding:0 4px;border-radius:3px;';
@@ -364,23 +454,64 @@ pub fn build_webdev_action_js(action: CanvasToolAction, accent_hex: &str) -> Str
   if (cur) {{ cur.remove(); return {{ active: false }}; }}
   const host = document.createElement('div');
   host.id = id;
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483644;';
+  host.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483644;';
   const ACC = {acc};
+  const sx = window.scrollX || 0, sy = window.scrollY || 0;
   let n = 0;
   document.querySelectorAll('[id], [class]').forEach((el) => {{
     if (n >= 70) return;
     const r = el.getBoundingClientRect();
-    if (r.width < 24 || r.height < 14 || r.top < 0 || r.top > innerHeight) return;
-    const lbl = (el.id ? '#' + el.id : '') + (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0,2).join('.') : '');
+    if (r.width < 24 || r.height < 14) return;
+    const clsParts = typeof el.className === 'string' ? el.className.trim().split(' ').filter(Boolean).slice(0,2) : [];
+    const lbl = (el.id ? '#' + el.id : '') + (clsParts.length ? '.' + clsParts.join('.') : '');
     if (!lbl) return;
     n++;
     const tag = document.createElement('span');
     tag.textContent = lbl.slice(0, 36);
-    tag.style.cssText = 'position:fixed;left:'+r.left+'px;top:'+r.top+'px;background:#141417;color:'+ACC+';border:1px solid '+ACC+';font:600 9.5px ui-monospace,monospace;padding:0 4px;border-radius:3px;';
+    tag.style.cssText = 'position:absolute;left:'+(r.left+sx)+'px;top:'+(r.top+sy)+'px;background:#141417;color:'+ACC+';border:1px solid '+ACC+';font:600 9.5px ui-monospace,monospace;padding:0 4px;border-radius:3px;white-space:nowrap;';
     host.appendChild(tag);
   }});
   document.documentElement.appendChild(host);
   return {{ active: true, count: n }};
+}})()"##
+        ),
+        CanvasToolAction::ShowFormDetails => format!(
+            r##"(() => {{
+  const id = '__zenko_wd_forms';
+  const cur = document.getElementById(id);
+  if (cur) {{ cur.remove(); return {{ active: false }}; }}
+  const host = document.createElement('div');
+  host.id = id;
+  host.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483644;';
+  const ACC = {acc};
+  const sx = window.scrollX || 0, sy = window.scrollY || 0;
+  let forms = 0, inputs = 0;
+  document.querySelectorAll('form').forEach((f) => {{
+    if (forms >= 20) return;
+    const r = f.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    forms++;
+    const tag = document.createElement('span');
+    const m = (f.getAttribute('method') || 'GET').toUpperCase();
+    const act = (f.getAttribute('action') || '(same-page)').slice(0, 48);
+    tag.textContent = 'FORM ' + m + ' → ' + act;
+    tag.style.cssText = 'position:absolute;left:'+(r.left+sx)+'px;top:'+Math.max(0, r.top+sy-16)+'px;background:'+ACC+';color:#0a0a0b;font:700 9.5px ui-monospace,monospace;padding:1px 5px;border-radius:3px;white-space:nowrap;';
+    host.appendChild(tag);
+  }});
+  document.querySelectorAll('input, select, textarea').forEach((el) => {{
+    if (inputs >= 80) return;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+    inputs++;
+    const t = (el.getAttribute('type') || el.tagName.toLowerCase()).toLowerCase();
+    const nm = el.getAttribute('name') || el.id || '(unnamed)';
+    const tag = document.createElement('span');
+    tag.textContent = t + ' · ' + nm.slice(0, 28);
+    tag.style.cssText = 'position:absolute;left:'+(r.left+sx)+'px;top:'+(r.top+sy)+'px;background:#141417;color:#f5f5f6;border:1px solid '+ACC+';font:600 9px ui-monospace,monospace;padding:0 4px;border-radius:3px;white-space:nowrap;';
+    host.appendChild(tag);
+  }});
+  document.documentElement.appendChild(host);
+  return {{ active: true, forms, inputs }};
 }})()"##
         ),
         CanvasToolAction::ImageAltOverlay => format!(
@@ -390,8 +521,9 @@ pub fn build_webdev_action_js(action: CanvasToolAction, accent_hex: &str) -> Str
   if (cur) {{ cur.remove(); return {{ active: false }}; }}
   const host = document.createElement('div');
   host.id = id;
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483644;';
+  host.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483644;';
   const ACC = {acc};
+  const sx = window.scrollX || 0, sy = window.scrollY || 0;
   let n = 0;
   document.querySelectorAll('img').forEach((img) => {{
     if (n >= 80) return;
@@ -402,7 +534,7 @@ pub fn build_webdev_action_js(action: CanvasToolAction, accent_hex: &str) -> Str
     const alt = (img.getAttribute('alt') || '').trim();
     const tag = document.createElement('div');
     tag.textContent = `${{img.naturalWidth}}×${{img.naturalHeight}} · ${{missing ? 'MISSING ALT' : alt ? 'alt="' + alt.slice(0, 28) + '"' : 'alt="" (decorative)'}}`;
-    tag.style.cssText = 'position:fixed;left:'+r.left+'px;top:'+r.top+'px;background:'+(missing ? ACC : '#141417')+';color:'+(missing ? '#0a0a0b' : '#f5f5f6')+';border:1px solid '+ACC+';font:700 10px ui-monospace,monospace;padding:2px 5px;border-radius:4px;';
+    tag.style.cssText = 'position:absolute;left:'+(r.left+sx)+'px;top:'+(r.top+sy)+'px;background:'+(missing ? ACC : '#141417')+';color:'+(missing ? '#0a0a0b' : '#f5f5f6')+';border:1px solid '+ACC+';font:700 10px ui-monospace,monospace;padding:2px 5px;border-radius:4px;white-space:nowrap;';
     host.appendChild(tag);
   }});
   document.documentElement.appendChild(host);
@@ -416,27 +548,29 @@ pub fn build_webdev_action_js(action: CanvasToolAction, accent_hex: &str) -> Str
   if (cur) {{ cur.remove(); return {{ active: false }}; }}
   const host = document.createElement('div');
   host.id = id;
-  host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483644;';
+  host.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483644;';
   const ACC = {acc};
+  const sx = window.scrollX || 0, sy = window.scrollY || 0;
   const h = location.hostname.toLowerCase();
   let c = {{ internal: 0, external: 0, nofollow: 0 }};
   document.querySelectorAll('a[href]').forEach((a) => {{
     const r = a.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0 || r.top < 0 || r.top > innerHeight) return;
+    if (r.width <= 0 || r.height <= 0) return;
     const rel = (a.getAttribute('rel') || '').toLowerCase();
     const nf = rel.includes('nofollow') || rel.includes('sponsored') || rel.includes('ugc');
     let ext = false;
     try {{ ext = new URL(a.href, location.href).hostname.toLowerCase() !== h; }} catch (_) {{}}
     if (nf) c.nofollow++; else if (ext) c.external++; else c.internal++;
+    if (c.internal + c.external + c.nofollow > 220) return;
     const box = document.createElement('div');
     const col = nf ? ACC : (ext ? '#f5f5f6' : '#a1a1aa');
     const sty = nf ? 'dashed' : 'solid';
-    box.style.cssText = 'position:fixed;left:'+r.left+'px;top:'+r.top+'px;width:'+r.width+'px;height:'+r.height+'px;border:1.5px '+sty+' '+col+';border-radius:2px;';
+    box.style.cssText = 'position:absolute;left:'+(r.left+sx)+'px;top:'+(r.top+sy)+'px;width:'+r.width+'px;height:'+r.height+'px;border:1.5px '+sty+' '+col+';border-radius:2px;';
     host.appendChild(box);
   }});
   const leg = document.createElement('div');
   leg.textContent = `Links · Internal: ${{c.internal}} · External: ${{c.external}} · Nofollow/UGC: ${{c.nofollow}}`;
-  leg.style.cssText = 'position:fixed;right:16px;bottom:16px;background:#141417;color:#f5f5f6;border:1px solid '+ACC+';padding:6px 10px;border-radius:10px;font:600 11px ui-monospace,monospace;';
+  leg.style.cssText = 'position:fixed;right:16px;bottom:16px;background:#141417;color:#f5f5f6;border:1px solid '+ACC+';padding:6px 10px;border-radius:10px;font:600 11px ui-monospace,monospace;z-index:2147483645;';
   host.appendChild(leg);
   document.documentElement.appendChild(host);
   return {{ active: true, counts: c }};
@@ -473,10 +607,14 @@ pub fn build_webdev_action_js(action: CanvasToolAction, accent_hex: &str) -> Str
 })()"##.into(),
         CanvasToolAction::ResetAll => r##"(() => {
   if (window.__zenkoVisbugTeardown) window.__zenkoVisbugTeardown();
-  for (const id of ['__zenko_wd_headings','__zenko_wd_blocks','__zenko_wd_idcls','__zenko_wd_imgalt','__zenko_wd_links','__zenko_tab_order_ov','__zenko_vision_svg']) {
+  for (const id of ['__zenko_wd_headings','__zenko_wd_blocks','__zenko_wd_idcls','__zenko_wd_forms','__zenko_wd_imgalt','__zenko_wd_noimg','__zenko_wd_links','__zenko_tab_order_ov','__zenko_vision_svg']) {
     document.getElementById(id)?.remove();
   }
-  document.documentElement.style.filter = '';
+  document.querySelectorAll('[data-zenko-alt-badge]').forEach((b) => b.remove());
+  if (window.__zenkoVisionActive) {
+    document.documentElement.style.filter = '';
+    window.__zenkoVisionActive = false;
+  }
   if (window.__zenkoCssDisabled) {
     window.__zenkoCssDisabled = false;
     for (const s of Array.from(document.styleSheets || [])) { try { s.disabled = false; } catch (_) {} }

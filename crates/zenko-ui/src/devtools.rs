@@ -1133,9 +1133,11 @@ button, input {{ font-family: inherit; }}
     </section>
 
     <section class="pane" id="pane-seo">
-      <div class="sub-bar">
+      <div class="sub-bar" style="flex-wrap:wrap;height:auto;min-height:34px;padding:4px 10px;gap:5px">
         <span class="st-sub" id="seoSummary">SERP pixels, JSON-LD schema, Core Web Vitals, keywords &amp; readability</span>
         <span style="flex:1"></span>
+        <button class="pill" id="btnSeoRobots">Robots.txt</button>
+        <button class="pill" id="btnSeoBrokenLinks">Check Links</button>
         <button class="pill" id="btnScanSeo">Rescan</button>
       </div>
       <div class="scroll" id="seoHost">
@@ -1147,6 +1149,7 @@ button, input {{ font-family: inherit; }}
       <div class="sub-bar" style="flex-wrap:wrap;height:auto;min-height:34px;padding:4px 10px;gap:5px">
         <span class="st-sub" id="a11ySummary">WCAG 2.2 AA/AAA + APCA perceptual contrast auditor</span>
         <span style="flex:1"></span>
+        <button class="pill" id="btnA11yCopyMd">Copy MD</button>
         <button class="pill" id="btnA11yTabOrder" title="Toggle numbered SVG keyboard tab-order overlay">Tab Order</button>
         <button class="pill active" data-vision="none">Normal</button>
         <button class="pill" data-vision="protanopia">Protan</button>
@@ -1167,6 +1170,7 @@ button, input {{ font-family: inherit; }}
         <input class="in" id="jsonPathIn" type="text" placeholder="JSONPath (e.g. $.items[*].name or $..email)" />
         <button class="pill active" id="btnJsonQuery">Run</button>
         <button class="pill active" data-json-v="tree">Tree</button>
+        <button class="pill" data-json-v="graph">Graph</button>
         <button class="pill" data-json-v="table">Table</button>
         <button class="pill" data-json-v="ts">TypeScript</button>
         <button class="pill" data-json-v="rust">Rust</button>
@@ -1372,7 +1376,8 @@ button, input {{ font-family: inherit; }}
     var serp = s.serp_preview || null;
     var kw = s.keywords || null;
     var cwv = s.cwv || null;
-    sum.textContent = 'Score ' + s.score + '/100 · ' + s.word_count + ' words'
+    var idx = s.indexability || null;
+    sum.textContent = 'Score ' + s.score + '/100' + (idx ? (' · ' + idx.status) : '') + ' · ' + s.word_count + ' words'
       + (kw ? (' · Readability ' + kw.flesch_reading_ease + ' (' + kw.readability_label + ') · ' + kw.reading_time_mins + 'm read') : '')
       + ' · ' + s.images_total + ' imgs';
     host.textContent = '';
@@ -1380,15 +1385,47 @@ button, input {{ font-family: inherit; }}
     var hd = document.createElement('div'); hd.className = 'seo-head';
     var sc = document.createElement('div'); sc.className = 'seo-score'; sc.textContent = String(s.score);
     var meta = document.createElement('div'); meta.style.minWidth = '0'; meta.style.flex = '1';
+    var ttRow = document.createElement('div'); ttRow.className = 'st-card-hd';
     var tt = document.createElement('div'); tt.className = 'st-title'; tt.textContent = s.title || '(Missing <title>)';
+    ttRow.appendChild(tt);
+    if (idx) {{
+      var ib = document.createElement('span'); ib.className = 'st-badge' + (idx.indexable ? '' : ' acc');
+      ib.textContent = idx.status;
+      ttRow.appendChild(ib);
+    }}
     var ds = document.createElement('div'); ds.className = 'st-sub'; ds.style.whiteSpace = 'normal'; ds.textContent = s.description || '(Missing meta description)';
     var lnTxt = 'Title ' + s.title_len + ' ch' + (serp ? (' (' + serp.title_px + '/580px' + (serp.title_truncated ? ' TRUNC' : '') + ')') : '')
       + ' · Desc ' + s.description_len + ' ch' + (serp ? (' (' + serp.description_px + '/920px' + (serp.description_truncated ? ' TRUNC' : '') + ')') : '')
       + ' · H1: ' + s.h1_count + ' · Lang: ' + (s.lang || '—');
     var ln = document.createElement('div'); ln.className = 'st-sub'; ln.textContent = lnTxt;
-    meta.appendChild(tt); meta.appendChild(ds); meta.appendChild(ln);
+    meta.appendChild(ttRow); meta.appendChild(ds); meta.appendChild(ln);
     hd.appendChild(sc); hd.appendChild(meta);
     host.appendChild(hd);
+
+    if (s._robots) {{
+      var rb = s._robots;
+      var rc = document.createElement('div'); rc.className = 'hop-card';
+      var rt = document.createElement('div'); rt.className = 'st-card-hd';
+      var rTitle = document.createElement('span'); rTitle.className = 'st-title'; rTitle.textContent = 'robots.txt (' + rb.target_path + ')';
+      var rBadge = document.createElement('span'); rBadge.className = 'st-badge' + (rb.allowed ? '' : ' acc'); rBadge.textContent = rb.allowed ? 'Allowed' : 'Disallowed';
+      rt.appendChild(rTitle); rt.appendChild(rBadge);
+      var rSub = document.createElement('div'); rSub.className = 'st-sub'; rSub.textContent = rb.matched_rule + (rb.sitemaps && rb.sitemaps.length ? (' · ' + rb.sitemaps.length + ' sitemap(s): ' + rb.sitemaps.join(', ')) : '');
+      rc.appendChild(rt); rc.appendChild(rSub); host.appendChild(rc);
+    }}
+    if (s._broken) {{
+      var bl = s._broken;
+      var bc = document.createElement('div'); bc.className = 'hop-card';
+      var bt = document.createElement('div'); bt.className = 'st-card-hd';
+      var bTitle = document.createElement('span'); bTitle.className = 'st-title'; bTitle.textContent = 'Page Link Health (' + bl.checked + ' checked)';
+      var bBadge = document.createElement('span'); bBadge.className = 'st-badge' + (bl.broken > 0 ? ' acc' : ''); bBadge.textContent = bl.broken + ' broken · ' + bl.redirects + ' redirect · ' + bl.ok + ' ok';
+      bt.appendChild(bTitle); bt.appendChild(bBadge); bc.appendChild(bt);
+      (bl.items || []).filter(function(x) {{ return x.status === 0 || x.status >= 400; }}).slice(0, 12).forEach(function(bad) {{
+        var row = document.createElement('div'); row.className = 'log-row error';
+        row.textContent = '[' + (bad.status || 'ERR') + '] ' + bad.url;
+        bc.appendChild(row);
+      }});
+      host.appendChild(bc);
+    }}
 
     if (cwv) {{
       var cg = document.createElement('div'); cg.className = 'cwv-grid';
@@ -1568,6 +1605,13 @@ button, input {{ font-family: inherit; }}
         if (f.suggestion) {{
           var sg = document.createElement('div'); sg.className = 'st-sub'; sg.style.whiteSpace = 'normal'; sg.textContent = 'Fix: ' + f.suggestion;
           card.appendChild(sg);
+          var hxIdx = f.suggestion.indexOf('`#');
+          if (hxIdx >= 0) {{
+            var hxVal = f.suggestion.slice(hxIdx + 1, hxIdx + 8);
+            var hbtn = document.createElement('button'); hbtn.className = 'pill'; hbtn.textContent = 'Copy ' + hxVal;
+            hbtn.addEventListener('click', function() {{ copyClip(hxVal, hbtn); }});
+            row.appendChild(hbtn);
+          }}
         }}
         card.appendChild(row);
         host.appendChild(card);
@@ -1636,7 +1680,23 @@ button, input {{ font-family: inherit; }}
     }}
 
     var cg = STUDIO_JSON.codegen || {{}};
-    if (JSON_VIEW === 'ts' || JSON_VIEW === 'rust' || JSON_VIEW === 'schema') {{
+    if (JSON_VIEW === 'graph') {{
+      var box = document.createElement('div');
+      box.style.cssText = 'overflow:auto;border:1px solid var(--rule);border-radius:10px;background:var(--bg);padding:6px';
+      if (STUDIO_JSON.graph_svg) {{
+        var img = document.createElement('img');
+        img.alt = 'JSON Node Graph';
+        img.style.cssText = 'display:block;max-width:none;';
+        try {{
+          img.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(STUDIO_JSON.graph_svg)));
+        }} catch(_) {{}}
+        box.appendChild(img);
+      }} else {{
+        var emG = document.createElement('div'); emG.className = 'empty'; emG.textContent = 'No graph generated.';
+        box.appendChild(emG);
+      }}
+      out.appendChild(box);
+    }} else if (JSON_VIEW === 'ts' || JSON_VIEW === 'rust' || JSON_VIEW === 'schema') {{
       var pre = document.createElement('pre'); pre.className = 'code-pre';
       pre.textContent = JSON_VIEW === 'ts' ? (cg.typescript || '// Empty')
         : JSON_VIEW === 'rust' ? (cg.rust || '// Empty')
@@ -1724,11 +1784,14 @@ button, input {{ font-family: inherit; }}
     if (!host) return;
     host.textContent = '';
     var tools = [
-      ['visbug_toggle', 'VisBug Canvas Dock', 'Floating Guides distance rulers, arrow-key Spacing nudger, Move, Live Edit Text, Flex/Grid overlay & Selector Search'],
+      ['visbug_toggle', 'VisBug Canvas Dock', 'Floating Guides distance rulers, Inspect, arrow-key Spacing nudger, Move, Live Edit Text, Flex/Grid, Undo & Copy CSS'],
       ['disable_css', 'Disable All CSS', 'Strip stylesheets to inspect raw semantic HTML reading order and heading flow'],
-      ['outline_headings', 'Outline Headings (H1–H6)', 'Pin H1–H6 badges and highlight document heading hierarchy directly on the page'],
+      ['disable_images', 'Disable Images (Show Alt)', 'Hide images and reveal inline [IMG: alt] badges to verify text-only accessibility'],
+      ['reload_css', 'Hot-Reload CSS', 'Cache-bust and reload all page stylesheets without reloading the full page'],
+      ['outline_headings', 'Outline Headings (H1–H6)', 'Pin scroll-locked H1–H6 badges and highlight document heading hierarchy'],
       ['outline_blocks', 'Outline Layout Blocks', 'Reveal div, section, nav, main, header, footer, and container bounds'],
       ['show_ids_classes', 'Show IDs & Classes', 'Display #id and .class pills directly over matching DOM elements'],
+      ['show_form_details', 'Show Form Details', 'Reveal form method/action and input name/type badges (masks secrets)'],
       ['image_alt_overlay', 'Image Alt & Sizes', 'Highlight images missing alt text and show intrinsic W×H dimensions'],
       ['highlight_links', 'Highlight SEO Links', 'Color-code Internal, External, nofollow, sponsored, and UGC anchor links'],
       ['fill_dummy_forms', 'Fill Safe Dummy Forms', 'Populate text/email/number inputs for QA testing (never touches password/vault fields)']
@@ -2196,6 +2259,8 @@ button, input {{ font-family: inherit; }}
     if (Array.isArray(picked)) PICKED_COLORS = picked;
     if (kind === 'tech') {{ STUDIO_TECH = payload; renderTech(); }}
     else if (kind === 'seo') {{ STUDIO_SEO = payload; renderSeo(); }}
+    else if (kind === 'seo_robots') {{ if (!STUDIO_SEO) STUDIO_SEO = {{}}; STUDIO_SEO._robots = payload; renderSeo(); }}
+    else if (kind === 'seo_broken') {{ if (!STUDIO_SEO) STUDIO_SEO = {{}}; STUDIO_SEO._broken = payload; renderSeo(); }}
     else if (kind === 'a11y') {{ STUDIO_A11Y = payload; renderA11y(); }}
     else if (kind === 'json') {{
       STUDIO_JSON = payload;
@@ -2284,7 +2349,20 @@ button, input {{ font-family: inherit; }}
   }});
   document.getElementById('btnScanTech').addEventListener('click', function() {{ send({{ op: 'devtools_studio_scan', kind: 'tech' }}); }});
   document.getElementById('btnScanSeo').addEventListener('click', function() {{ send({{ op: 'devtools_studio_scan', kind: 'seo' }}); }});
+  document.getElementById('btnSeoRobots').addEventListener('click', function() {{
+    send({{ op: 'devtools_seo_robots', url: (STUDIO_SEO && STUDIO_SEO.url) || (SNAP && SNAP.url) || '' }});
+  }});
+  document.getElementById('btnSeoBrokenLinks').addEventListener('click', function() {{
+    var links = (STUDIO_SEO && STUDIO_SEO.page_links) || [];
+    send({{ op: 'devtools_seo_broken_links', links: links }});
+  }});
   document.getElementById('btnScanA11y').addEventListener('click', function() {{ send({{ op: 'devtools_studio_scan', kind: 'a11y' }}); }});
+  document.getElementById('btnA11yCopyMd').addEventListener('click', function() {{
+    if (!STUDIO_A11Y) return;
+    send({{ op: 'devtools_a11y_copy_md', report: STUDIO_A11Y }});
+    var b = document.getElementById('btnA11yCopyMd');
+    b.textContent = 'Copied'; setTimeout(function() {{ b.textContent = 'Copy MD'; }}, 1000);
+  }});
   document.getElementById('btnA11yTabOrder').addEventListener('click', function() {{
     A11Y_TAB_ORDER = !A11Y_TAB_ORDER;
     var b = document.getElementById('btnA11yTabOrder');

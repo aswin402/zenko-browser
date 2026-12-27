@@ -79,9 +79,10 @@ use crate::ffi::{
 };
 use crate::customize::{CustomizeApplyEffect, execute_customize_op};
 use crate::home_feeds::{
-    cached_shell_bg_remote_path, fetch_and_cache_shell_bg_remote, fetch_enabled_home_feeds,
-    fetch_response_headers_desktop, geocode_weather_city, import_remote_image_to_asset,
-    materialize_shell_bg_data_url, trace_redirect_chain_desktop,
+    cached_shell_bg_remote_path, check_page_links_desktop, fetch_and_cache_shell_bg_remote,
+    fetch_enabled_home_feeds, fetch_response_headers_desktop, fetch_robots_txt_desktop,
+    geocode_weather_city, import_remote_image_to_asset, materialize_shell_bg_data_url,
+    trace_redirect_chain_desktop,
 };
 use crate::icons::{
     ChromeIcon, IconPackStyle, build_custom_fonts_face_css, icon_inner_svg,
@@ -172,10 +173,10 @@ use zenko_browser_core::{
     compute_effective_memory_budget, create_bookmark_category, current_utc_rfc3339,
     deduplicate_bookmarks, delete_agent_env_handle, delete_bookmark_category, delete_bookmark_item,
     delete_custom_bang, delete_pinned_shortcut, detect_idn_spoof, detect_tech_stack,
-    detect_tech_stack_v2, expand_local_asset_path, extract_url_host, find_browser_search_engine,
-    find_container_preset, find_memory_saver_preset, flatten_json_table, generate_json_schema,
-    generate_rust_serde_structs, generate_typescript_interfaces, infer_json_semantic_hint,
-    json_table_to_csv, query_jsonpath,
+    detect_tech_stack_v2, diff_json, expand_local_asset_path, export_a11y_markdown,
+    extract_url_host, find_browser_search_engine, find_container_preset, find_memory_saver_preset,
+    flatten_json_table, generate_json_graph_svg, generate_json_schema, generate_rust_serde_structs,
+    generate_typescript_interfaces, infer_json_semantic_hint, json_table_to_csv, query_jsonpath,
     generate_default_strong_password, generate_live_totp, generate_session_farble_seed,
     import_image_asset_from_data_url, import_image_asset_from_local_path,
     is_credential_origin_match, is_domain_in_list, is_local_or_private_host,
@@ -5240,7 +5241,12 @@ enum RpcStudioKind {
     RawValue,
 }
 
-fn build_json_studio_payload(raw_str: &str, jsonpath: Option<&str>, include_raw: bool) -> Value {
+fn build_json_studio_payload(
+    raw_str: &str,
+    jsonpath: Option<&str>,
+    include_raw: bool,
+    theme: &BrowserThemeColors,
+) -> Value {
     let trimmed = raw_str.trim();
     if trimmed.is_empty() {
         return json!({ "ok": false, "error": "No JSON content found on page. Paste JSON above and click Run." });
@@ -5302,6 +5308,15 @@ fn build_json_studio_payload(raw_str: &str, jsonpath: Option<&str>, include_raw:
     } else {
         json!({})
     };
+    let graph_svg = generate_json_graph_svg(
+        &parsed,
+        &theme.bg,
+        &theme.surface,
+        &theme.border,
+        &theme.text,
+        &theme.muted,
+        &theme.accent,
+    );
     let mut out = json!({
         "ok": true,
         "size_bytes": trimmed.len(),
@@ -5311,6 +5326,7 @@ fn build_json_studio_payload(raw_str: &str, jsonpath: Option<&str>, include_raw:
         "csv": csv,
         "semantic_hints": semantic_hints,
         "codegen": codegen,
+        "graph_svg": graph_svg,
     });
     if include_raw && let Some(obj) = out.as_object_mut() {
         obj.insert(
@@ -5873,7 +5889,7 @@ extern "C" fn on_devtools_probe_done(
                     }
                     RpcStudioKind::Json { jsonpath } => {
                         let raw_s = raw_val.get("raw").and_then(Value::as_str).unwrap_or("");
-                        build_json_studio_payload(raw_s, jsonpath.as_deref(), false)
+                        build_json_studio_payload(raw_s, jsonpath.as_deref(), false, &state.theme)
                     }
                     RpcStudioKind::Palette => {
                         serde_json::to_value(analyze_page_palette(&raw_val)).unwrap_or(Value::Null)
@@ -6037,7 +6053,7 @@ extern "C" fn on_devtools_probe_done(
                     }
                     "json" => {
                         let raw_s = raw_val.get("raw").and_then(Value::as_str).unwrap_or("");
-                        build_json_studio_payload(raw_s, None, true)
+                        build_json_studio_payload(raw_s, None, true, &state.theme)
                     }
                     "palette" => {
                         serde_json::to_value(analyze_page_palette(&raw_val)).unwrap_or(Value::Null)
@@ -6147,12 +6163,62 @@ extern "C" fn on_devtools_script_message(
             "devtools_json_op" => {
                 let raw = obj.get("raw").and_then(Value::as_str).unwrap_or("");
                 let jp = obj.get("jsonpath").and_then(Value::as_str);
-                let payload = build_json_studio_payload(raw, jp, false);
+                let payload = build_json_studio_payload(raw, jp, false, &state.theme);
                 let p_js = safe_json_for_script(&payload);
                 let js = format!(
                     "window.__zenkoDevtoolsStudio && window.__zenkoDevtoolsStudio('json', {p_js}, null);"
                 );
                 push_js_to_devtools_view(state.api, state.devtools_view, &js);
+            }
+            "devtools_seo_robots" => {
+                let requested = obj.get("url").and_then(Value::as_str).unwrap_or("").trim();
+                let target_url = if !requested.is_empty() {
+                    requested.to_string()
+                } else {
+                    state
+                        .tabs
+                        .get(state.active_idx)
+                        .map(|t| state.tab_effective_url_and_title(t).0)
+                        .unwrap_or_default()
+                };
+                let idle_fn = state.api.g_idle_add;
+                std::thread::spawn(move || {
+                    let rep = fetch_robots_txt_desktop(&target_url, true);
+                    let val = serde_json::to_value(rep).unwrap_or(Value::Null);
+                    let ptr =
+                        Box::into_raw(Box::new(("seo_robots".to_string(), val))) as *mut c_void;
+                    unsafe { (idle_fn)(on_devtools_async_studio_idle, ptr) };
+                });
+            }
+            "devtools_seo_broken_links" => {
+                let links: Vec<String> = obj
+                    .get("links")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                    .unwrap_or_default();
+                let idle_fn = state.api.g_idle_add;
+                std::thread::spawn(move || {
+                    let val = check_page_links_desktop(&links, true);
+                    let ptr =
+                        Box::into_raw(Box::new(("seo_broken".to_string(), val))) as *mut c_void;
+                    unsafe { (idle_fn)(on_devtools_async_studio_idle, ptr) };
+                });
+            }
+            "devtools_a11y_copy_md" => {
+                if let Some(rep_val) = obj.get("report")
+                    && let Ok(rep) = serde_json::from_value::<zenko_browser_core::A11yAuditReport>(
+                        rep_val.clone(),
+                    )
+                {
+                    let md = export_a11y_markdown(&rep);
+                    if copy_text_to_clipboard(&state.api, &md) {
+                        update_download_pill(
+                            &state.api,
+                            &state.chrome,
+                            Some("✓ A11y Markdown report copied"),
+                        );
+                    }
+                }
             }
             "devtools_trace_redirects" => {
                 let requested = obj.get("url").and_then(Value::as_str).unwrap_or("").trim();
@@ -16154,7 +16220,7 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                 .and_then(Value::as_str)
                 .map(String::from);
             if let Some(raw) = params.get("raw").and_then(Value::as_str) {
-                let out = build_json_studio_payload(raw, jsonpath.as_deref(), false);
+                let out = build_json_studio_payload(raw, jsonpath.as_deref(), false, &state.theme);
                 send_response(RpcResponse::ok(id, out));
                 return;
             }
@@ -16172,6 +16238,50 @@ fn handle_rpc(state: &mut EngineState, req: RpcRequest) {
                     kind: RpcStudioKind::Json { jsonpath },
                 },
             );
+        }
+        "diff_json" => {
+            let left = params.get("left").cloned().unwrap_or(Value::Null);
+            let right = params.get("right").cloned().unwrap_or(Value::Null);
+            let diffs = diff_json(&left, &right);
+            send_response(RpcResponse::ok(
+                id,
+                json!({ "diff_count": diffs.len(), "diffs": diffs }),
+            ));
+        }
+        "audit_robots_txt" => {
+            let url = params
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .unwrap_or_else(|| {
+                    state
+                        .tabs
+                        .get(state.active_idx)
+                        .map(|t| state.tab_effective_url_and_title(t).0)
+                        .unwrap_or_default()
+                });
+            let idle_fn = state.api.g_idle_add;
+            std::thread::spawn(move || {
+                let rep = fetch_robots_txt_desktop(&url, true);
+                let val = serde_json::to_value(rep).unwrap_or(Value::Null);
+                let ptr = Box::into_raw(Box::new((id, val))) as *mut c_void;
+                unsafe { (idle_fn)(on_rpc_async_result_idle, ptr) };
+            });
+        }
+        "check_broken_links" => {
+            let links: Vec<String> = params
+                .get("links")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                .unwrap_or_default();
+            let idle_fn = state.api.g_idle_add;
+            std::thread::spawn(move || {
+                let val = check_page_links_desktop(&links, true);
+                let ptr = Box::into_raw(Box::new((id, val))) as *mut c_void;
+                unsafe { (idle_fn)(on_rpc_async_result_idle, ptr) };
+            });
         }
         "canvas_tool" => {
             let Some(view) = state.active_view() else {

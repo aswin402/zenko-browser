@@ -456,6 +456,8 @@ pub fn analyze_a11y_signals(raw: &Value) -> A11yAuditReport {
             let w = c.get("w").and_then(Value::as_f64).unwrap_or(0.0);
             let h = c.get("h").and_then(Value::as_f64).unwrap_or(0.0);
             let visible = c.get("visible").and_then(Value::as_bool).unwrap_or(true);
+            let sr_only = c.get("srOnly").and_then(Value::as_bool).unwrap_or(false);
+            let ua_exempt = c.get("uaExempt").and_then(Value::as_bool).unwrap_or(false);
             let inline_text_link = c.get("inlineLink").and_then(Value::as_bool).unwrap_or(false);
             let tabindex = c.get("tabindex").and_then(Value::as_i64).unwrap_or(0);
             let aria_hidden = c.get("inAriaHidden").and_then(Value::as_bool).unwrap_or(false);
@@ -501,8 +503,16 @@ pub fn analyze_a11y_signals(raw: &Value) -> A11yAuditReport {
                 });
             }
 
-            // WCAG 2.2 SC 2.5.8 Target Size (Minimum): >= 24x24 CSS px (exempting inline sentence links)
-            if visible && !inline_text_link && w > 0.0 && h > 0.0 && (w < 24.0 || h < 24.0) {
+            // WCAG 2.2 SC 2.5.8 Target Size (Minimum): >= 24x24 CSS px
+            // Exempts inline sentence links, visually-hidden sr-only skip links, and native UA controls.
+            if visible
+                && !sr_only
+                && !ua_exempt
+                && !inline_text_link
+                && w > 0.0
+                && h > 0.0
+                && (w < 24.0 || h < 24.0)
+            {
                 push_v(
                     "target-size",
                     "WCAG 2.2 2.5.8 (AA)",
@@ -575,6 +585,26 @@ pub fn analyze_a11y_signals(raw: &Value) -> A11yAuditReport {
     // 13. WCAG 2.2 AA + APCA 0.98G Color Contrast checks
     if let Some(samples) = raw.get("contrastSamples").and_then(Value::as_array) {
         for s in samples.iter().take(120) {
+            if s.get("srOnly").and_then(Value::as_bool).unwrap_or(false) {
+                continue;
+            }
+            let sel = s.get("selector").and_then(Value::as_str).unwrap_or("").to_string();
+            let text = s.get("text").and_then(Value::as_str).unwrap_or("").chars().take(48).collect::<String>();
+            // axe-core zero-false-positive rule: text over CSS gradients/background-images routes to needs_review.
+            if s.get("bgImage").and_then(Value::as_bool).unwrap_or(false) {
+                if needs_review.len() < 40 {
+                    needs_review.push(A11yFinding {
+                        rule_id: "color-contrast-bg-image".into(),
+                        wcag: "WCAG 1.4.3 (AA)".into(),
+                        impact: A11yImpact::Minor,
+                        message: "Text sits over a CSS gradient or background image — verify contrast visually.".into(),
+                        selector: sel,
+                        snippet: text,
+                        suggestion: "Confirm foreground text achieves >= 4.5:1 (or >= 3.0:1 large) against every pixel behind it.".into(),
+                    });
+                }
+                continue;
+            }
             let Some(fg) = s.get("fg").and_then(Value::as_str).and_then(parse_css_color) else {
                 continue;
             };
@@ -590,8 +620,6 @@ pub fn analyze_a11y_signals(raw: &Value) -> A11yAuditReport {
             };
             let ratio = fg.wcag_contrast_ratio(bg);
             let lc = apca_contrast_lc(fg, bg);
-            let sel = s.get("selector").and_then(Value::as_str).unwrap_or("").to_string();
-            let text = s.get("text").and_then(Value::as_str).unwrap_or("").chars().take(48).collect::<String>();
 
             if ratio < min_ratio {
                 let sug_hex = suggest_accessible_fg(fg, bg, min_ratio)
@@ -789,14 +817,72 @@ pub fn analyze_a11y_signals(raw: &Value) -> A11yAuditReport {
     }
 }
 
-/// Zero-dependency DOM collector executed on the active tab for `analyze_a11y_signals`.
+/// Formats an `A11yAuditReport` into a concise, shareable Markdown accessibility report.
+#[must_use]
+pub fn export_a11y_markdown(rep: &A11yAuditReport) -> String {
+    let mut out = format!(
+        "# Accessibility Audit — {}\n\n- **Score:** {}/100 ({} rules passed)\n- **Violations:** {} (Critical: {}, Serious: {}, Moderate: {}, Minor: {})\n- **Needs Manual Review:** {}\n- **Landmarks:** {} · **Tab Stops:** {}\n\n",
+        rep.url,
+        rep.score,
+        rep.passed_rules,
+        rep.violations.len(),
+        rep.critical_count,
+        rep.serious_count,
+        rep.moderate_count,
+        rep.minor_count,
+        rep.needs_review.len(),
+        rep.landmarks.len(),
+        rep.tab_stops.len()
+    );
+    if !rep.violations.is_empty() {
+        out.push_str("## Violations\n");
+        for v in &rep.violations {
+            out.push_str(&format!(
+                "- **[{:?}] `{}`** ({}) at `{}`: {} — *Fix:* {}\n",
+                v.impact, v.rule_id, v.wcag, v.selector, v.message, v.suggestion
+            ));
+        }
+        out.push('\n');
+    }
+    if !rep.needs_review.is_empty() {
+        out.push_str("## Needs Manual Review\n");
+        for n in &rep.needs_review {
+            out.push_str(&format!(
+                "- **`{}`** ({}) at `{}`: {}\n",
+                n.rule_id, n.wcag, n.selector, n.message
+            ));
+        }
+    }
+    out
+}
+
+/// Zero-dependency, zero-regex DOM collector executed on the active tab for `analyze_a11y_signals`.
 pub const WEB_STUDIO_A11Y_PROBE_JS: &str = r#"(function(){
+  function splitWs(s){
+    var out=[], cur='';
+    for(var i=0;i<s.length;i++){
+      var c=s.charCodeAt(i);
+      if(c<=32){if(cur){out.push(cur);cur='';}} else cur+=s[i];
+    }
+    if(cur)out.push(cur);
+    return out;
+  }
+  function normWs(s){return splitWs(String(s||'')).join(' ');}
   function cssSel(el){
     if(!el||el.nodeType!==1)return '';
     if(el.id)return '#'+el.id.slice(0,40);
     var t=el.tagName.toLowerCase();
-    var cls=typeof el.className==='string'?el.className.trim().split(/\s+/).filter(Boolean).slice(0,2).join('.'):'';
+    var cls=typeof el.className==='string'?splitWs(el.className).slice(0,2).join('.'):'';
     return cls?t+'.'+cls:t;
+  }
+  function isSrOnly(el,cs,r){
+    if(r.width<=2&&r.height<=2&&cs.overflow==='hidden')return true;
+    var clip=String(cs.clip||'');
+    if(clip==='rect(0px, 0px, 0px, 0px)'||clip==='rect(1px, 1px, 1px, 1px)')return true;
+    var cp=String(cs.clipPath||'');
+    if(cp.indexOf('inset(50%')>=0||cp.indexOf('inset(100%')>=0)return true;
+    if(r.right<0||r.bottom<0)return true;
+    return false;
   }
   function vis(el){
     var cs=getComputedStyle(el);
@@ -807,75 +893,146 @@ pub const WEB_STUDIO_A11Y_PROBE_JS: &str = r#"(function(){
   function accName(el){
     var al=el.getAttribute('aria-label'); if(al&&al.trim())return al.trim();
     var alb=el.getAttribute('aria-labelledby');
-    if(alb){var parts=alb.trim().split(/\s+/).map(function(id){var n=document.getElementById(id);return n?(n.textContent||'').trim():'';}).filter(Boolean); if(parts.length)return parts.join(' ');}
-    var img=el.querySelector&&el.querySelector('img[alt]');
-    if(img&&img.getAttribute('alt'))return img.getAttribute('alt').trim();
-    var txt=(el.innerText||el.textContent||'').replace(/\s+/g,' ').trim();
+    if(alb){
+      var parts=splitWs(alb).map(function(id){var n=document.getElementById(id);return n?normWs(n.textContent):'';}).filter(Boolean);
+      if(parts.length)return parts.join(' ');
+    }
+    var txt=normWs(el.textContent||'');
     if(txt)return txt.slice(0,80);
+    if(el.querySelectorAll){
+      var imgs=el.querySelectorAll('img[alt]');
+      for(var i=0;i<imgs.length;i++){
+        var a=(imgs[i].getAttribute('alt')||'').trim();
+        if(a)return a.slice(0,80);
+      }
+      var svgs=el.querySelectorAll('svg[aria-label],svg title');
+      for(var j=0;j<svgs.length;j++){
+        var sv=(svgs[j].tagName.toLowerCase()==='title'?(svgs[j].textContent||''):(svgs[j].getAttribute('aria-label')||'')).trim();
+        if(sv)return sv.slice(0,80);
+      }
+      var titled=el.querySelector('[title]');
+      if(titled&&titled.getAttribute('title'))return titled.getAttribute('title').trim().slice(0,80);
+    }
     return (el.getAttribute('title')||'').trim();
   }
-  function effBg(el){
+  function parseRgba(str){
+    if(!str||str==='transparent')return null;
+    var lp=str.indexOf('('), rp=str.lastIndexOf(')');
+    if(lp<0||rp<0)return null;
+    var nums=str.slice(lp+1,rp).split(',').map(function(x){return parseFloat(x.trim());});
+    if(nums.length<3||isNaN(nums[0]))return null;
+    var a=nums.length>=4&&!isNaN(nums[3])?nums[3]:1;
+    return [nums[0],nums[1],nums[2],a];
+  }
+  var rootCs=getComputedStyle(document.documentElement);
+  var bodyCs=document.body?getComputedStyle(document.body):null;
+  var darkCanvas=false;
+  try{
+    var csScheme=String(rootCs.colorScheme||'').toLowerCase();
+    var prefDark=window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches;
+    if(csScheme.indexOf('dark')>=0&&csScheme!=='only light'&&(prefDark||csScheme.trim()==='dark'))darkCanvas=true;
+  }catch(_){}
+  var defaultBase=darkCanvas?[18,18,18]:[255,255,255];
+  var bodyRgba=parseRgba(bodyCs?bodyCs.backgroundColor:'')||parseRgba(rootCs.backgroundColor);
+  if(bodyRgba&&bodyRgba[3]>=0.99)defaultBase=[bodyRgba[0],bodyRgba[1],bodyRgba[2]];
+  function effBgInfo(el){
+    var layers=[];
+    var hasBgImg=false;
     var cur=el;
     while(cur&&cur.nodeType===1){
-      var c=getComputedStyle(cur).backgroundColor;
-      if(c&&c!=='transparent'&&c!=='rgba(0, 0, 0, 0)'&&!/rgba\([^)]*,\s*0\s*\)/.test(c))return c;
+      var cs=getComputedStyle(cur);
+      if(cs.backgroundImage&&cs.backgroundImage!=='none')hasBgImg=true;
+      var rgba=parseRgba(cs.backgroundColor);
+      if(rgba&&rgba[3]>0.01){
+        layers.push(rgba);
+        if(rgba[3]>=0.99)break;
+      }
       cur=cur.parentElement;
     }
-    return getComputedStyle(document.documentElement).backgroundColor||'rgb(255, 255, 255)';
+    var base=[defaultBase[0],defaultBase[1],defaultBase[2]];
+    if(layers.length){
+      var last=layers[layers.length-1];
+      if(last[3]>=0.99){base=[last[0],last[1],last[2]]; layers.pop();}
+    }
+    for(var k=layers.length-1;k>=0;k--){
+      var l=layers[k], a=l[3];
+      base=[Math.round(l[0]*a+base[0]*(1-a)),Math.round(l[1]*a+base[1]*(1-a)),Math.round(l[2]*a+base[2]*(1-a))];
+    }
+    return {bg:'rgb('+base[0]+', '+base[1]+', '+base[2]+')', bgImage:hasBgImg};
   }
   var landmarks=[];
   var lmMap={MAIN:'main',NAV:'navigation',HEADER:'banner',FOOTER:'contentinfo',ASIDE:'complementary',SEARCH:'search'};
-  document.querySelectorAll('main,nav,header,footer,aside,search,[role="main"],[role="navigation"],[role="banner"],[role="contentinfo"],[role="complementary"],[role="search"],[role="region"][aria-label]').forEach(function(el){
-    if(landmarks.length>=40||!vis(el))return;
+  var lmEls=document.querySelectorAll('main,nav,header,footer,aside,search,[role="main"],[role="navigation"],[role="banner"],[role="contentinfo"],[role="complementary"],[role="search"],[role="region"][aria-label]');
+  for(var li=0;li<lmEls.length&&landmarks.length<40;li++){
+    var el=lmEls[li];
+    if(!vis(el))continue;
     landmarks.push({role:el.getAttribute('role')||lmMap[el.tagName]||'region',tag:el.tagName.toLowerCase(),label:el.getAttribute('aria-label')||'',selector:cssSel(el)});
-  });
+  }
   var headings=[];
-  document.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach(function(h){
-    if(headings.length>=80||!vis(h))return;
-    headings.push({level:parseInt(h.tagName.slice(1),10)||1,text:(h.textContent||'').trim().slice(0,80),selector:cssSel(h)});
-  });
+  var hEls=document.querySelectorAll('h1,h2,h3,h4,h5,h6');
+  for(var hi=0;hi<hEls.length&&headings.length<80;hi++){
+    var h=hEls[hi];
+    if(!vis(h))continue;
+    headings.push({level:parseInt(h.tagName.slice(1),10)||1,text:normWs(h.textContent).slice(0,80),selector:cssSel(h)});
+  }
   var images=[];
-  document.querySelectorAll('img').forEach(function(i){
-    if(images.length>=120||!vis(i))return;
-    images.push({hasAlt:i.hasAttribute('alt'),alt:i.getAttribute('alt')||'',src:(i.currentSrc||i.src||'').slice(0,100),selector:cssSel(i)});
-  });
+  var imgEls=document.querySelectorAll('img');
+  for(var ii=0;ii<imgEls.length&&images.length<120;ii++){
+    var im=imgEls[ii];
+    if(!vis(im))continue;
+    images.push({hasAlt:im.hasAttribute('alt'),alt:im.getAttribute('alt')||'',src:(im.currentSrc||im.src||'').slice(0,100),selector:cssSel(im)});
+  }
   var controls=[];
   var tabStops=[];
-  document.querySelectorAll('a[href],button,input:not([type="hidden"]),select,textarea,[role="button"],[role="link"],[tabindex]').forEach(function(el){
-    if(controls.length>=180)return;
-    var r=el.getBoundingClientRect();
-    var isV=vis(el);
-    var ti=el.hasAttribute('tabindex')?parseInt(el.getAttribute('tabindex'),10)||0:0;
-    var inHid=!!el.closest('[aria-hidden="true"]');
-    var inlineLink=el.tagName==='A'&&getComputedStyle(el).display==='inline';
-    var nm=accName(el);
-    controls.push({tag:el.tagName.toLowerCase(),role:el.getAttribute('role')||'',name:nm,selector:cssSel(el),w:r.width,h:r.height,visible:isV,inlineLink:inlineLink,tabindex:ti,inAriaHidden:inHid});
-    if(isV&&ti>=0&&!el.disabled&&tabStops.length<60){
-      tabStops.push({tag:el.tagName.toLowerCase(),name:nm.slice(0,48),selector:cssSel(el),tabindex:ti});
+  var ctlEls=document.querySelectorAll('a[href],button,input:not([type="hidden"]),select,textarea,[role="button"],[role="link"],[tabindex]');
+  for(var ci=0;ci<ctlEls.length&&controls.length<180;ci++){
+    var cel=ctlEls[ci];
+    var cs=getComputedStyle(cel);
+    if(cs.display==='none'||cs.visibility==='hidden'||parseFloat(cs.opacity)===0)continue;
+    var r=cel.getBoundingClientRect();
+    if(r.width<=0||r.height<=0)continue;
+    var sr=isSrOnly(cel,cs,r);
+    var ti=cel.hasAttribute('tabindex')?parseInt(cel.getAttribute('tabindex'),10)||0:0;
+    var inHid=!!cel.closest('[aria-hidden="true"]');
+    var tagL=cel.tagName.toLowerCase();
+    var inlineLink=tagL==='a'&&(cs.display==='inline'||!!cel.closest('p,li,dd,blockquote'));
+    var uaEx=tagL==='select'||(tagL==='input'&&(cel.type==='checkbox'||cel.type==='radio'));
+    var nm=accName(cel);
+    controls.push({tag:tagL,role:cel.getAttribute('role')||'',name:nm,selector:cssSel(cel),w:r.width,h:r.height,visible:true,srOnly:sr,uaExempt:uaEx,inlineLink:inlineLink,tabindex:ti,inAriaHidden:inHid});
+    if(ti>=0&&!cel.disabled&&tabStops.length<60){
+      tabStops.push({tag:tagL,name:nm.slice(0,48),selector:cssSel(cel),tabindex:ti});
     }
-  });
+  }
   var inputs=[];
-  document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]),select,textarea').forEach(function(inp){
-    if(inputs.length>=100||!vis(inp))return;
+  var inpEls=document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]),select,textarea');
+  for(var pi=0;pi<inpEls.length&&inputs.length<100;pi++){
+    var inp=inpEls[pi];
+    if(!vis(inp))continue;
     var hasLbl=!!(inp.getAttribute('aria-label')||inp.getAttribute('aria-labelledby')||inp.closest('label')||(inp.id&&document.querySelector('label[for="'+CSS.escape(inp.id)+'"]')));
     inputs.push({type:(inp.getAttribute('type')||inp.tagName.toLowerCase()).toLowerCase(),hasLabel:hasLbl,autocomplete:inp.getAttribute('autocomplete')||'',selector:cssSel(inp)});
-  });
+  }
   var contrastSamples=[];
-  document.querySelectorAll('p,a,button,h1,h2,h3,h4,li,label,span').forEach(function(el){
-    if(contrastSamples.length>=90||!vis(el))return;
+  var txEls=document.querySelectorAll('p,a,button,h1,h2,h3,h4,li,label,span');
+  for(var ti2=0;ti2<txEls.length&&contrastSamples.length<90;ti2++){
+    var tel=txEls[ti2];
     var own='';
-    for(var i=0;i<el.childNodes.length;i++){if(el.childNodes[i].nodeType===3)own+=el.childNodes[i].nodeValue;}
-    own=own.trim();
-    if(own.length<2)return;
-    var cs=getComputedStyle(el);
-    var fw=parseInt(cs.fontWeight,10)||400;
-    contrastSamples.push({fg:cs.color,bg:effBg(el),fontSize:parseFloat(cs.fontSize)||16,bold:fw>=700,selector:cssSel(el),text:own.slice(0,48)});
-  });
+    for(var cn=0;cn<tel.childNodes.length;cn++){if(tel.childNodes[cn].nodeType===3)own+=tel.childNodes[cn].nodeValue;}
+    own=normWs(own);
+    if(own.length<2)continue;
+    var tcs=getComputedStyle(tel);
+    if(tcs.display==='none'||tcs.visibility==='hidden'||parseFloat(tcs.opacity)===0)continue;
+    var tr=tel.getBoundingClientRect();
+    if(tr.width<=0||tr.height<=0)continue;
+    if(isSrOnly(tel,tcs,tr))continue;
+    var fw=parseInt(tcs.fontWeight,10)||400;
+    var bgInfo=effBgInfo(tel);
+    contrastSamples.push({fg:tcs.color,bg:bgInfo.bg,bgImage:bgInfo.bgImage,srOnly:false,fontSize:parseFloat(tcs.fontSize)||16,bold:fw>=700,selector:cssSel(tel),text:own.slice(0,48)});
+  }
   var ariaRoles=[];
-  document.querySelectorAll('[role]').forEach(function(el){
-    if(ariaRoles.length>=80)return;
-    ariaRoles.push({role:el.getAttribute('role')||'',selector:cssSel(el)});
-  });
+  var arEls=document.querySelectorAll('[role]');
+  for(var ri=0;ri<arEls.length&&ariaRoles.length<80;ri++){
+    ariaRoles.push({role:arEls[ri].getAttribute('role')||'',selector:cssSel(arEls[ri])});
+  }
   var seenId={}; var dupIds=[];
   document.querySelectorAll('[id]').forEach(function(el){
     var id=el.id; if(!id)return;
@@ -986,10 +1143,10 @@ pub fn build_vision_simulator_js(mode: &str) -> String {
         _ => None,
     };
     if m == "blur" {
-        return "(() => { document.getElementById('__zenko_vision_svg')?.remove(); document.documentElement.style.filter = 'blur(2.2px)'; return 'blur'; })()".into();
+        return "(() => { document.getElementById('__zenko_vision_svg')?.remove(); document.documentElement.style.filter = 'blur(2.2px)'; window.__zenkoVisionActive = true; return 'blur'; })()".into();
     }
     let Some(mat) = matrix else {
-        return "(() => { document.getElementById('__zenko_vision_svg')?.remove(); document.documentElement.style.filter = ''; return 'none'; })()".into();
+        return "(() => { document.getElementById('__zenko_vision_svg')?.remove(); if (window.__zenkoVisionActive) { document.documentElement.style.filter = ''; window.__zenkoVisionActive = false; } return 'none'; })()".into();
     };
     let mat_json = serde_json::to_string(mat).unwrap_or_else(|_| "\"\"".into());
     format!(
@@ -1008,6 +1165,7 @@ pub fn build_vision_simulator_js(mode: &str) -> String {
   flt.appendChild(cm); defs.appendChild(flt); svg.appendChild(defs);
   document.documentElement.appendChild(svg);
   document.documentElement.style.filter = 'url(#__zenko_cvd_flt)';
+  window.__zenkoVisionActive = true;
   return '{m}';
 }})()"##
     )
